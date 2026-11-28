@@ -850,3 +850,178 @@ class LabelFormForecastBridgeTests(unittest.TestCase):
         self.assertEqual(
             risk_evidence_from_forecasts("XNSE:RELIANCE", [row])["forecasts"], []
         )
+
+
+class ForecastTrainingSessionUniquenessTests(unittest.TestCase):
+    """C2: a training series holds ONE observation per exchange session.
+
+    The store's unique key includes the provider, so one session can be stored
+    twice -- and the rows can disagree.  Counting both would fabricate an extra
+    observation and could satisfy the 140-bar minimum with duplicate sessions.
+    """
+
+    @staticmethod
+    def _bar(
+        observed_at: datetime, *, provider: str, close: float, bar_id: str
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            observed_at=observed_at,
+            source_timezone="Asia/Kolkata",
+            provider=provider,
+            bar_id=bar_id,
+            quality="valid",
+            partial=False,
+            open=close,
+            high=close,
+            low=close,
+            close=close,
+            volume=1.0,
+        )
+
+    def _engine(self, items: list[SimpleNamespace]) -> Any:
+        from novacontrol.novamarket.forecasting.engine import ForecastEngine
+        from novacontrol.novamarket.forecasting.store import ForecastStore
+
+        class _Market:
+            def bars(
+                self,
+                instrument_id: str,
+                *,
+                interval: Any = None,
+                limit: int = 100,
+                ascending: bool = False,
+                **_: Any,
+            ) -> SimpleNamespace:
+                return SimpleNamespace(items=tuple(items))
+
+            def get_instrument(self, instrument_id: str) -> SimpleNamespace:
+                return SimpleNamespace(
+                    to_dict=lambda: {"instrument_id": instrument_id}
+                )
+
+        store = ForecastStore(":memory:")
+        self.addCleanup(store.close)
+        return ForecastEngine(
+            store,
+            market_data=_Market(),
+            clock=lambda: datetime(2026, 12, 1, tzinfo=UTC),
+        )
+
+    def test_two_providers_on_one_session_are_one_observation(self) -> None:
+        items = [
+            self._bar(
+                datetime(2026, 11, 20, 3, 0, tzinfo=UTC),
+                provider="yahoo",
+                close=100.0,
+                bar_id="y-20",
+            ),
+            self._bar(
+                datetime(2026, 11, 20, 10, 0, tzinfo=UTC),
+                provider="bse_bhavcopy",
+                close=101.0,
+                bar_id="b-20",
+            ),
+            self._bar(
+                datetime(2026, 11, 21, 3, 0, tzinfo=UTC),
+                provider="yahoo",
+                close=102.0,
+                bar_id="y-21",
+            ),
+        ]
+        bars = self._engine(items)._bars(
+            "XBOM:RELIANCE", datetime(2026, 12, 1, tzinfo=UTC)
+        )
+        self.assertEqual(len(bars), 2)
+        # Official bhavcopy wins the duplicated session; order is chronological.
+        self.assertEqual([bar.close for bar in bars], [101.0, 102.0])
+        self.assertEqual(
+            [bar.observed_at for bar in bars],
+            sorted(bar.observed_at for bar in bars),
+        )
+
+    def test_duplicate_sessions_cannot_satisfy_the_training_minimum(self) -> None:
+        import asyncio
+
+        from novacontrol.novamarket.contracts import ForecastDataError
+
+        # 101 sessions stored twice == 202 rows.  Rows are not observations.
+        items: list[SimpleNamespace] = []
+        for index in range(101):
+            day = datetime(2026, 6, 1, tzinfo=UTC) + timedelta(days=index)
+            early = datetime(day.year, day.month, day.day, 3, 0, tzinfo=UTC)
+            late = early + timedelta(hours=6)
+            items.append(
+                self._bar(early, provider="yahoo", close=100.0 + index, bar_id=f"y{index}")
+            )
+            items.append(
+                self._bar(
+                    late,
+                    provider="bse_bhavcopy",
+                    close=100.5 + index,
+                    bar_id=f"b{index}",
+                )
+            )
+        engine = self._engine(items)
+        with self.assertRaises(ForecastDataError) as caught:
+            asyncio.run(engine.train("XBOM:RELIANCE", "one_week"))
+        # The refusal names the INDEPENDENT count, not the row count.
+        self.assertIn("101 bars", str(caught.exception))
+        self.assertIn("140", str(caught.exception))
+
+    def test_the_minimum_alone_does_not_guarantee_validation_windows(self) -> None:
+        import asyncio
+
+        from novacontrol.novamarket.contracts import ForecastDataError
+
+        # 161 independent sessions clear the 140-bar gate, but a 5-session
+        # horizon then yields origins 140..155 step 5 == 4 windows, of which
+        # int(4*0.7)=2 are validation origins -- fewer than
+        # min_validation_samples (5).  Training must refuse, not fabricate
+        # windows or lower a threshold.
+        items = []
+        for index in range(161):
+            day = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=index)
+            items.append(
+                self._bar(
+                    datetime(day.year, day.month, day.day, 10, 0, tzinfo=UTC),
+                    provider="bse_bhavcopy",
+                    close=100.0 + index,
+                    bar_id=f"b{index}",
+                )
+            )
+        engine = self._engine(items)
+        with self.assertRaises(ForecastDataError) as caught:
+            asyncio.run(engine.train("XBOM:RELIANCE", "one_week"))
+        self.assertIn("chronological windows", str(caught.exception))
+
+    def test_two_hundred_sessions_train_without_lowering_any_threshold(self) -> None:
+        import asyncio
+
+        items = []
+        for index in range(200):
+            day = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=index)
+            items.append(
+                self._bar(
+                    datetime(day.year, day.month, day.day, 10, 0, tzinfo=UTC),
+                    provider="bse_bhavcopy",
+                    close=100.0 + (index % 7),
+                    bar_id=f"b{index}",
+                )
+            )
+        engine = self._engine(items)
+        trained = asyncio.run(engine.train("XBOM:RELIANCE", "one_week"))
+        self.assertTrue(trained.get("selected_model"))
+        self.assertEqual(trained.get("horizon"), "one_week")
+
+    def test_a_bar_without_a_session_date_is_refused(self) -> None:
+        from novacontrol.novamarket.contracts import ForecastDataError
+
+        naive = self._bar(
+            datetime(2026, 11, 20, 3, 0),  # naive: no exchange session
+            provider="yahoo",
+            close=100.0,
+            bar_id="y-naive",
+        )
+        engine = self._engine([naive])
+        with self.assertRaises(ForecastDataError):
+            engine._bars("XNSE:RELIANCE", datetime(2026, 12, 1, tzinfo=UTC))

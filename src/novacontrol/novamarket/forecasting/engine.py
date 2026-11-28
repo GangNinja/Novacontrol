@@ -59,6 +59,10 @@ from novacontrol.novamarket.forecasting.validation import (
     evaluate_models,
     walk_forward_origins,
 )
+from novacontrol.novamarket.marketdata.dedupe import (
+    bar_session_date,
+    one_close_per_session,
+)
 
 _LOGGER = logging.getLogger("novacontrol.novamarket.forecasting")
 
@@ -174,25 +178,40 @@ class ForecastEngine:
             raise ForecastDataError(
                 f"historical bars are unavailable: {type(exc).__name__}"
             ) from exc
-        bars: list[PriceBar] = []
+        eligible = []
         for bar in page.items:
             if getattr(bar, "partial", False):
                 continue
-            quality = str(getattr(bar, "quality", "valid"))
-            if quality in {"invalid", "rejected"}:
+            if str(getattr(bar, "quality", "valid")) in {"invalid", "rejected"}:
                 continue
+            # The session date is checked FIRST: a bar with no exchange session
+            # cannot be placed in a series, and comparing a naive stamp to the
+            # cutoff would raise TypeError instead of a typed refusal.
+            if bar_session_date(bar) is None:
+                raise ForecastDataError(
+                    "daily bars carry no exchange session date; refusing an "
+                    "ambiguous training series"
+                )
             if bar.observed_at > cutoff:
                 continue
-            bars.append(
-                PriceBar(
-                    observed_at=bar.observed_at,
-                    open=float(bar.open),
-                    high=float(bar.high),
-                    low=float(bar.low),
-                    close=float(bar.close),
-                    volume=float(bar.volume) if bar.volume is not None else None,
-                )
+            eligible.append(bar)
+        # The store's unique key includes the provider, so one exchange session
+        # can be stored twice -- and the two rows can disagree on the close.  A
+        # training series must count each session ONCE, with the official
+        # bhavcopy row winning over a quote provider (marketdata.dedupe decides
+        # by provider rank, never by row order).  Without this a duplicated
+        # session is an extra, fabricated observation.
+        bars = [
+            PriceBar(
+                observed_at=bar.observed_at,
+                open=float(bar.open),
+                high=float(bar.high),
+                low=float(bar.low),
+                close=float(bar.close),
+                volume=float(bar.volume) if bar.volume is not None else None,
             )
+            for bar in one_close_per_session(eligible)
+        ]
         bars.sort(key=lambda item: item.observed_at)
         return bars
 

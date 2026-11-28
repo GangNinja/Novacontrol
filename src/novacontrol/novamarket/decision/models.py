@@ -260,6 +260,12 @@ class DecisionEvaluation:
     explanation: str
     conditions: tuple[str, ...]
     created_at: datetime
+    # REL-03 provenance: the decision cycle's date and the exact completed bar
+    # session it evaluated.  Defaults keep older constructors readable.
+    cycle_trading_date: str = ""
+    bar_session: str = ""
+    session_eligible: bool = False
+    daily_bar_completeness: Mapping[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -280,6 +286,10 @@ class DecisionEvaluation:
             "explanation": self.explanation,
             "conditions": list(self.conditions),
             "created_at": self.created_at.isoformat(),
+            "cycle_trading_date": self.cycle_trading_date,
+            "bar_session": self.bar_session,
+            "session_eligible": self.session_eligible,
+            "daily_bar_completeness": dict(self.daily_bar_completeness),
             "is_evaluation": True,
         }
 

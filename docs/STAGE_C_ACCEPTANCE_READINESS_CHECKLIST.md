@@ -1,10 +1,24 @@
 # NovaMarket — Stage C Acceptance Readiness Checklist
 
-Date: 2026-11-27. **Prepared, not executed.** No live session, proposal, order or
-fill was produced by this work. Ticking every box below authorizes nothing; the
-operator must still authorize the run itself.
+Date: 2026-11-27, updated 2026-11-28. **C1 and C2 are now closed; C7 is prepared
+and not executed.** No live session, proposal, order or fill has been produced.
+Ticking every box below authorizes nothing; the operator must still authorize
+the C7 session itself.
 
 Scope: Indian exchanges only (XNSE, XBOM). NYSE remains deferred and untouched.
+
+## Closeout status (2026-11-28)
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| C1 | **PASS** | Operator Option A; `drun_bc6d29c70a787e8f` → `sig_cdf6474bdccdb5c0` → `deval_d0009632fe4e21c1`; independent SMA recomputation (fast 1373.70 > slow 1365.41, no fresh cross); measured/fresh, no error, zero downstream records |
+| C2 | **PASS** | 200 independent BSE candles; `ewma` active; `fc_33a91daf96df1338b64f` consumed by PI-12; production strategy evaluation `sig_cfa30a7fc98cfad0` (measured HOLD) supersedes the 27 Nov `insufficient_history` block |
+| C3–C6 | **PASS** | unchanged; C3 re-verified 250/250 + 1000/1000 on both current stores |
+| C7 | **NOT VERIFIED** | no 3/9 SMA crossover on 2026-11-26; market closed; none forced |
+
+Evidence: `docs/STAGE_C_C1_C2_C7_FINAL_EVIDENCE.md`,
+`tmp/stage_c_remediation_evidence/{c1_genuine_hold,c2_bse_strategy_run,c2_bse_decision_run}.json`,
+`tmp/stage_c_remediation_evidence/c3_20m_recheck_{xnse,xbom}.json`.
 
 ## 0. Non-negotiable invariants for the run
 
@@ -32,7 +46,7 @@ Scope: Indian exchanges only (XNSE, XBOM). NYSE remains deferred and untouched.
       independent recomputes on both exchanges.
 - [ ] R-06 20m grid anchored on the exchange session open.
 - [ ] R-07 one transaction per provider page (696 ms → 31 ms peak loop lag).
-- [ ] SC-R08-01 canonical horizon map; NSE forecast selectable by PI-12.
+- [ ] SC-R08-01 canonical horizon map; **both** NSE and BSE forecasts selectable by PI-12 (see `STAGE_C_C1_C2_C7_FINAL_EVIDENCE.md` §2).
 - [ ] 35 focused Stage C tests green; per-file suite matrix recorded in
       `STAGE_C_FINAL_TEST_REPORT.md`.
 - [ ] Independent-recompute verifier tests green.
@@ -45,16 +59,19 @@ Run read-only; do not repair anything silently.
 
 - [ ] XNSE store: daily bars > 14, latest completed session is the previous
       trading day, `PRAGMA integrity_check` = ok.
-- [ ] XBOM store: daily bars > 14, latest official bhavcopy is the previous
-      trading day, `PRAGMA integrity_check` = ok.
+- [ ] XBOM store: 200 independent daily candles (207 rows, one per session),
+      latest official bhavcopy is the previous trading day,
+      `PRAGMA integrity_check` = ok, 0 OHLCV violations.
 - [ ] No duplicate session close in either store (`dedupe` report empty).
 - [ ] `2026-11-27` (or the run date) has a published bhavcopy **after** the
       close; if not, the session is intraday and C7 cannot be evaluated.
 - [ ] Exchange calendar says the run date is a trading day and shows any early
       close.
-- [ ] XNSE model `bootstrap` still `active`; stored forecast
-      `fc_42d151e421dd9f79a566` still present.
-- [ ] XBOM is still blocked at 108 < 140 — record it again; do **not** train.
+- [ ] XNSE selected model still `active`; its stored `one_week` forecast still
+      retrievable by id (`fc_42d151e421dd9f79a566`).
+- [ ] XBOM selected model `ewma` still `active`; forecast
+      `fc_33a91daf96df1338b64f` still retrievable; `models("5d")` still returns
+      all six models.
 
 ## 3. Pre-run captures (immutable evidence)
 
@@ -85,8 +102,8 @@ Run read-only; do not repair anything silently.
 
 | Criterion | Evidence that must exist before it can be marked PASS |
 |---|---|
-| C1 | Complete NSE decision record: bars + interval, strategy evaluation, signal, decision, non-actionable reason or proposal; operator's interpretation (R-09 A or B) recorded |
-| C2 | Same for XBOM on genuine BSE data; forecast leg either present or explicitly out of scope by operator decision |
+| C1 | Complete NSE decision record: bars + interval, strategy evaluation, signal, decision, non-actionable reason or proposal; operator's interpretation (R-09 A or B) recorded — **satisfied under Option A** |
+| C2 | Same for XBOM on genuine BSE data; forecast leg present (`ewma` active, `fc_33a91daf96df1338b64f`, bridge `one_week`) — **satisfied: measured decision evaluation on 200 candles** |
 | C3 | 20m verifier output re-run after the session; interval scoping still correct |
 | C4 | Official bhavcopy provenance for the session; no synthesised bar |
 | C5 | Control-event chain for pause/resume/stop incl. actor and refusals |
@@ -111,19 +128,94 @@ Stop and report, do not work around, if any of these occur:
 
 | Decision | Needed for | State |
 |---|---|---|
-| R-09 C1 interpretation A (correctness) or B (actionable trade) | C1 | **OPEN** |
-| C3 criterion confirmation (independent 5m, now satisfied) | C3 | recommended: accept as met |
-| BSE forecast scope (wait 32 sessions / lower minimum / exclude leg) | C2 | **OPEN** |
-| Authorization to run the after-close session | C2, C7 | **NOT GRANTED** |
+| R-09 C1 interpretation A (correctness) or B (actionable trade) | C1 | **DECIDED — OPTION A (2026-11-28)**; C1 PASS |
+| C3 criterion confirmation (independent 5m) | C3 | **CONFIRMED — 1000/1000 and 250/250 on both stores** |
+| BSE forecast scope (wait for sessions / lower minimum / exclude leg) | C2 | **RESOLVED** — 99 official sessions added, `ewma` trained on 200 candles, minimum unchanged; C2 PASS |
+| Authorization to run the C7 after-close session | C7 | **NOT GRANTED** (next window 2026-11-30 09:15 IST) |
 | Authorization to start Stage D | Stage D | **NOT GRANTED** |
 
-**Readiness verdict:** engineering and data are ready for an authorized
-after-close run on both exchanges; **no criterion is advanced by this
-checklist**, and C7 cannot be verified without a natural lifecycle.
+**Readiness verdict:** C1–C6 are closed on recorded evidence. C7 is the only
+open criterion and needs a genuine crossover during an authorized eligible
+session; this checklist advances nothing by itself.
 
 ## 8. What this checklist deliberately does not do
 
 - It does not schedule or start a collector, runtime or session.
 - It does not lower any minimum, relax any risk limit, or pre-approve a model.
-- It does not decide R-09 or the BSE forecast scope.
-- It does not claim C1, C2 or C7 as PASS.
+- It does not decide R-09 or the BSE forecast scope (both are closed above on
+the operator's decision and the recorded evidence).
+- It does not claim C7 as PASS, and it does not manufacture a signal for it.
+
+## Pre-session status - 2026-11-28 (independent reliability audit)
+
+**C7 readiness: BLOCKED. Do not run the 2026-11-30 acceptance as a lifecycle run.**
+
+- Both acceptance stores end at **2026-11-26**; **2026-11-27** was a completed
+  session. Preflight: `ready=false` (16 PASS / 4 FAIL / 3 NOT RUN / 2 WARN).
+- Remediation: ingest the official 27 November bhavcopy on both stores, then
+  re-run `tmp/stage_c_reliability_audit/c7_preflight.py` and require
+  `ready=true`. The import was proven on copies (249 NSE / 201 BSE sessions).
+- Download/import is **not** authorized by the audit and was not applied.
+- Even after the import, 27 November is **HOLD** on both exchanges, so Monday
+  30 November is a **NO-SIGNAL** session. Record it as NO SIGNAL; do not force
+  a trade and do not mark C7 PASS.
+- The earliest possible entry after that is a genuine crossover on Monday's
+  completed bar, evaluated after the close and executed on Tuesday.
+- Full checklist and abort conditions: `STAGE_C_C7_PRESESSION_READINESS_REPORT.md`.
+
+## Post-remediation status — 2026-11-28 (REL-01/02/03 applied)
+
+The BLOCKED pre-session entry above is historical. Current state:
+
+- Both acceptance stores contain the genuine completed **2026-11-27** session:
+  NSE 249 sessions, BSE 201 sessions (208 provider bars). Integrity `ok`,
+  duplicate keys 0, OHLCV violations 0. Official source checksums and row
+  verification are in `STAGE_C_REL01_DATA_COMPLETENESS_REMEDIATION_REPORT.md`.
+- `c7_preflight.py`: **`ready=true`**, 20 PASS / 0 FAIL / 0 BLOCKED / 3 NOT RUN /
+  2 WARN, generated 2026-11-28T18:28:50Z. The three NOT RUN checks are live
+  quote freshness, live provider availability and runtime lease; they must be
+  re-checked at execution time and are not passes.
+- The completed-bar guard is now in the decision path: a series missing the last
+  completed exchange session is refused with a persisted NO_ACTION before the
+  strategy runs (`STAGE_C_REL02_COMPLETED_BAR_GUARD_REPORT.md`).
+- Evaluations now record the decision cycle date and evaluated bar session
+  without changing the idempotency key (`STAGE_C_REL03_CYCLE_SESSION_BINDING_REPORT.md`).
+- 27 November is **HOLD** on both exchanges; Monday 30 November is a
+  **NO-SIGNAL** watch. Do not run it as a lifecycle, do not force a BUY, and do
+  not mark C7 PASS. Explicit operator authorization is required before any C7
+  lifecycle attempt.
+- C7 natural lifecycle: **NOT VERIFIED**. Stage C: **OPEN**.
+
+## C7 natural campaign — 2026-11-29
+
+- Last completed session is **2026-11-27**; **2026-11-30 has not completed**, so
+  there is no fresh bar for a new lifecycle.
+- Both exchanges are **HOLD** on the genuine 27 November data (NSE 3/9
+  1384.2333/1370.1778; BSE 1383.1667/1371.9222; prior bars also fast-above-slow).
+- Preflight: **ready=true** (20/0/3/2) at 2026-11-28T18:51:45Z. Live provider,
+  quote and lease remain **NOT RUN**, not PASS.
+- No lifecycle was attempted; 0 orders, 0 fills, 0 proposals, 0 positions; ledger
+  remains the four pre-existing 26 November funding entries.
+- Operator authorization was not requested or granted, because the NO-SIGNAL
+  gate stopped the campaign first.
+- **C7: NOT VERIFIED — NO SIGNAL.** Stage C remains **OPEN**.
+- Next condition: after the genuine 30 November close, ingest and verify the
+  official bar, use a fresh cycle, re-run the preflight and live checks, and only
+  then seek explicit authorization if a genuine BUY exists.
+
+## C7 30 November reassessment — 2026-11-29
+
+- 30 November is a valid trading day but had **not completed** at 00:31 IST.
+- NSE returned no 30 November bhavcopy; BSE returned an HTML page that fails the
+  bhavcopy parser. No 30 November data was imported.
+- At 30 November close the guard reports **`missing_session`** for both
+  exchanges (expected 2026-11-30, newest 2026-11-27).
+- Preflight: **ready=true** (20/0/3/2) at 2026-11-28T19:02:26Z; live quote,
+  provider and lease remain **NOT RUN**.
+- No lifecycle was attempted; 0 orders, 0 fills, 0 proposals, 0 positions.
+  Operator authorization was not requested or granted.
+- **C7: BLOCKED — 30 NOVEMBER DATA UNAVAILABLE.** Stage C remains **OPEN**.
+- Next condition: after the genuine 30 November close and official bhavcopy
+  publication, ingest and verify both exchanges, re-run completeness/preflight
+  and live checks, create a fresh cycle, then seek authorization only if a
+  genuine BUY exists.

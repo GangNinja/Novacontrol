@@ -4,6 +4,12 @@
 **Scope:** NSE (XNSE) and BSE (XBOM); NYSE deferred
 **Overall:** OPEN — Stage C is not closed
 
+> **Historical record.** This matrix records the 27 November live run. The
+> operator's Option A decision and the 2026-11-28 closure run are recorded in
+> [STAGE_C_C1_C2_C7_FINAL_EVIDENCE.md](STAGE_C_C1_C2_C7_FINAL_EVIDENCE.md):
+> **C1 PASS, C2 PASS, C3–C6 PASS, C7 NOT VERIFIED, Stage C OPEN.** The statuses
+> below are preserved unchanged.
+
 Statuses use the Stage C specification: PASS, PARTIAL, FAIL, BLOCKED, NOT VERIFIED or NOT APPLICABLE.
 
 ## C1 — Genuine NSE decision pipeline
@@ -113,3 +119,9 @@ Statuses use the Stage C specification: PASS, PARTIAL, FAIL, BLOCKED, NOT VERIFI
 Stage C does not meet its closure rule. C1–C5 remain PARTIAL, C7 remains NOT VERIFIED, and C2–C4 have unresolved provider/history limits. Preserve this state and do not advance to Stage D.
 
 Evidence index: [execution journal](STAGE_C_EXECUTION_JOURNAL.md), [NSE report](STAGE_C_NSE_REAL_MARKET_REPORT.md), [BSE report](STAGE_C_BSE_REAL_MARKET_REPORT.md), [decision path](STAGE_C_DECISION_PATH_ACCEPTANCE.md), [timeframe validation](STAGE_C_TIMEFRAME_DATA_VALIDATION.md), [runtime/recovery](STAGE_C_RUNTIME_RECOVERY_REPORT.md), [performance](STAGE_C_PERFORMANCE_REPORT.md), [defect register](STAGE_C_DEFECT_REGISTER.md).
+
+> **30 November reassessment (29 November 2026):** C7 is **BLOCKED — 30 November
+> data unavailable**. The campaign ran before the 30 November session closed;
+> NSE returned no bhavcopy and BSE returned a non-bhavcopy response. The last
+> completed 27 November session was HOLD on both exchanges. Stage C remains
+> **OPEN**. See [the C7 30 November report](STAGE_C_C7_2026_11_30_ACCEPTANCE_REPORT.md).

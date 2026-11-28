@@ -17,16 +17,18 @@ start was performed by this work.
 | R-02 | Pause/resume/stop had no durable control audit | CONFIRMED ROOT CAUSE | **FIXED AND VERIFIED** |
 | R-03 | A daily session could be stored by two providers and counted twice | CONFIRMED LATENT DEFECT | **FIXED AND VERIFIED** |
 | R-04 | BSE had only 8 genuine daily sessions and no 26 Nov bar | ENVIRONMENTAL (provider depth) | **FIXED — history restored** |
-| R-05 | 20m independent verification was incomplete for count-based reasons | ACCEPTANCE DECISION REQUIRED | **MEASURED — criterion open** |
+| R-05 | 20m independent verification was incomplete for count-based reasons | CONFIRMED (verifier + 5m coverage) | **PASS — 1000/1000 components, 250/250 recomputes** |
 | R-06 | 20m grid anchored on the page minimum, not the session open | CONFIRMED LATENT RISK | **FIXED AND VERIFIED** |
 | R-07 | One synchronous SQLite commit per bar on the event loop | CONFIRMED BLOCKING MECHANISM | **FIXED AND MEASURED** |
-| R-08 | No forecast models; PI-12 horizon vocabulary cannot match NM-06 | NEW DEFECT + DATA LIMIT | **NOT FIXED — decision required** |
-| R-09 | C1 acceptance ambiguity (legitimate HOLD vs required BUY/SELL) | ACCEPTANCE DECISION REQUIRED | **DOCUMENTED — open** |
-| R-10 | Full-session acceptance procedure | PREPARATION ONLY | **DOCUMENTED — not run** |
+| R-08 | No forecast models; PI-12 horizon vocabulary cannot match NM-06 | CONFIRMED DEFECT + DATA LIMIT | **SC-R08-01 FIXED; NSE and BSE both TRAINED** |
+| R-09 | C1 acceptance ambiguity (legitimate HOLD vs required BUY/SELL) | ACCEPTANCE DECISION — RESOLVED BY OPERATOR | **OPTION A APPLIED — C1 PASS** |
+| R-10 | Full-session acceptance procedure | PREPARATION ONLY | **PREPARED — C7 run not yet possible (no genuine signal)** |
 
-Two criteria improved on evidence: **C4 → PASS** and **C5 → PASS**; C6 retained
-PASS after regression. C1, C2 and C3 remain PARTIAL; C7 remains NOT VERIFIED;
-Stage C stays OPEN and Stage D stays NOT STARTED.
+Criteria improved on evidence: **C1 → PASS** under the operator's Option A,
+**C2 → PASS** with sufficient BSE history and a measured decision evaluation,
+**C3 → PASS**, **C4 → PASS**, **C5 → PASS**; C6 retained PASS after regression.
+C7 remains **NOT VERIFIED** because no genuine actionable signal occurred;
+Stage C stays **OPEN** and Stage D stays **NOT STARTED**.
 
 ---
 
@@ -319,20 +321,56 @@ all six models, bridge horizons resolved to `["one_week"]`, and stored forecast
 horizons were `["one_week"]`. Evidence:
 `tmp/stage_c_remediation_evidence/r08_train_xnse.json`.
 
-### 9.2 BSE training — BLOCKED by genuine history, not lowered
+### 9.2 BSE training — history extended, model TRAINED, minimum not lowered
 
-XBOM holds **108 daily rows across 101 distinct sessions** (100 official bhavcopy
-rows + 8 Yahoo rows, 6 sessions carrying both; 2026-07-01 … 2026-11-26); the
-policy minimum is 140. No model was trained, no bar was synthesised, and the
-minimum was not lowered. BSE forecasts stay unavailable until enough official
-sessions exist.
+**What the requirement actually is.** `train()` gates on 140 bars, but the series
+is one observation per exchange session, and training also needs ≥5 walk-forward
+validation origins after the 70/30 split. For `one_week`:
+`origins = floor((sessions - 145) / 5) + 1`, `validation = int(origins * 0.7)`.
+Observed: 161 sessions → 4 origins → 2 validation → refused; 200 sessions → 12
+origins → 8 validation → trained. The exact requirement is **≥140 independent
+candles and ≥180 sessions**, neither lowered.
+
+**Data.** Official BSE bhavcopy was imported for 2026-04-01…06-30 (60 sessions)
+and 2026-02-01…03-31 (39 sessions) after byte backups with SHA-256: **99 official
+sessions added, 0 conflicts, 0 rejected, 0 synthesised**. Eight sessions publish
+an older BSE column set and were refused with an explicit error rather than
+guessed. XBOM now holds 207 rows / **200 independent sessions**
+(2026-02-02 … 2026-11-26), 0 OHLCV violations, integrity `ok`.
+
+**Result.** Trained and registered: selected **`ewma`** active, with `bootstrap`,
+`drift`, `historical_mean` and `random_walk` validated and `zero_return`
+experimental, all under `one_week`. Generated and persisted
+`fc_33a91daf96df1338b64f`; `models("5d")` returns all six; the risk bridge
+resolves `["one_week"]`; PI-12 inference returns it; retrieval by id succeeds;
+advisory-only holds (orders 0→0, fills 0→0, ledger 4→4). Full evidence:
+`docs/STAGE_C_C1_C2_C7_FINAL_EVIDENCE.md` §2.
 
 Stage D was not started and no strategy/threshold was changed to manufacture a
 signal.
 
+### 9.3 Training-series session uniqueness (demonstrated defect, fixed)
+
+`ForecastEngine._bars` built the training series from raw store rows. The store's
+unique key includes the provider, so XBOM's 108 rows were 101 sessions: seven
+duplicate sessions and four sessions whose providers disagreed on the close were
+fed to training as if they were independent observations.
+
+**Fix.** The reader now applies the existing `marketdata.dedupe`
+one-close-per-session policy: a session is counted once, the official bhavcopy
+row wins over a quote provider (by provider rank, never row order), and a bar
+with no exchange session date raises a typed `ForecastDataError` instead of
+producing an ambiguous series. No threshold changed.
+
+**Tests (5).** Two providers on one session collapse to one observation with the
+official close; duplicated sessions cannot satisfy the 140-bar minimum (202 rows
+over 101 sessions still refuse with "101 bars"); a bar with no session date is
+refused; 161 sessions refuse for lack of validation windows while 200 train
+without lowering anything.
+
 ---
 
-## 10. R-09 — C1 interpretation (decision required)
+## 10. R-09 — C1 interpretation (resolved: Option A)
 
 **A. Correctness interpretation.** C1 passes when the real decision path is
 correct, including a legitimate `HOLD`/`NO_SIGNAL` with complete upstream
@@ -347,7 +385,17 @@ Consequence: C1 cannot pass until the market produces a non-HOLD signal; no
 threshold, strategy or data may be altered to manufacture one. C7 remains the
 natural-lifecycle criterion.
 
-The acceptance documents were **not** modified and C1 was **not** marked PASS.
+**Operator decision (2026-11-28): Option A is final.** A correct decision path
+that legitimately ends in `HOLD`/`NO_SIGNAL` satisfies C1; a HOLD caused by
+missing/stale data, a broken strategy, a failed indicator, an exception, an
+unavailable model or an incomplete pipeline does not.
+
+C1 is therefore **PASS**, verified against the recorded chain
+(`drun_bc6d29c70a787e8f` → `sig_cdf6474bdccdb5c0` → `deval_d0009632fe4e21c1`) and
+an independent SMA recomputation from all 248 sessions (fast 1373.70 > slow
+1365.41, no fresh cross, measured quality, `error_code ""`, zero downstream
+records). The original PARTIAL result is preserved in §1 and in the 2026-11-27
+reports; only the interpretation changed. C7 still requires the lifecycle.
 
 ---
 
@@ -364,9 +412,19 @@ unchanged; restart and lease recovery covered by the AT-01 suite.
 The procedure, abort criteria and per-criterion evidence list are in
 `docs/STAGE_C_ACCEPTANCE_READINESS_CHECKLIST.md`.
 
-Not started and not authorized: a live session, unattended collector, or any
-proposal/order/fill. `2026-11-27` remains an intraday day with no official
-bhavcopy; a full-session run must follow the close.
+On 2026-11-28 the BSE decision path was executed on a backup copy of the
+acceptance store: the production NM-09 engine evaluated 200 genuine BSE candles
+and produced a measured `hold` (`sig_cfa30a7fc98cfad0`: fast 1374.0000 > slow
+1364.4056, close 1386.0, cutoff `2026-11-27T04:44:17Z`, no fresh cross), which
+supersedes the 27 November `insufficient_history` block. No proposal, order or
+fill was created, and the source store's checksum was unchanged afterwards. The
+AT-03 pipeline re-run on the existing cycle (`drun_ff586622193fa8ed`) completed
+with 0 evaluations by design (a decision already exists for that cycle and
+data cutoff); it did not fail and did not duplicate a decision.
+
+Still not possible: a natural C7 lifecycle. The 3/9 SMA did not cross on
+2026-11-26, the market is closed (weekend; next open 2026-11-30 09:15 IST), and
+no signal was forced. The next eligible session is the readiness checkpoint.
 
 ---
 
@@ -384,11 +442,24 @@ bhavcopy; a full-session run must follow the close.
 | mypy (Windows view) | `mypy src --platform win32` | **Success: no issues in 729 source files** |
 | API reference | `python scripts/generate_api_reference.py --check` | **in sync (936 routes)** |
 | DB integrity | `PRAGMA integrity_check` on both isolated stores | **ok / ok** |
+| Closure component tests | `pytest test_novamarket_strategies.py test_novamarket_forecasting.py test_novamarket_execution.py test_novamarket_risk.py test_stage_c_remediation.py -q` | **236 passed, 35 subtests** |
+| C1 independent recomputation | `tmp/stage_c_closure_2026_11_28/c1_independent_hold_check.py` | **10/10 checks, passed** |
+| C2 BSE strategy evaluation | `tmp/stage_c_closure_2026_11_28/run_c2_bse_strategy.py` | **8/8 checks, measured HOLD on 200 candles** |
+| C2 BSE decision-pipeline re-run | `tmp/stage_c_closure_2026_11_28/run_c2_bse_decision.py` | completed, 0 evaluations (idempotent), 0 orders |
+| 20m verifier after closure | `scripts/stage_c_20m_verify.py` both stores | **250/250, 1000/1000, 250/250, 0 problems** |
+| mypy after closure | `mypy src` | **clean, 729 files** |
+| API reference after closure | `generate_api_reference.py --check` | **in sync, 936 routes** |
+| Independent closure audit | `tmp/stage_c_closure_2026_11_28/closure_audit.py` | **23 checks, 0 contradictions; C1–C6 true, C7 false → Stage C OPEN** |
 | Broad affected-module regression | 19 files: `test_novamarket*.py`, `test_novamarket_at0[2-6].py`, `test_bse_bhavcopy.py`, `test_nse_bhavcopy.py`, `test_novamarket_marketdata.py`, `test_novamarket_strategies.py`, `test_novamarket_pi12.py`, `test_novamarket_pi1[78]*.py`, `test_novamarket_workbench_scan.py`, `test_novamarket_forecasting.py`, `test_stage_c_remediation.py` | **685 passed, 2 skipped, 2 failed** — both failures were the old v4 schema-version expectation (now v5); `test_novamarket_at02.py` rerun **67/67 passed** |
 | Per-file suite matrix | `bash tmp/run_suite_matrix.sh` (216 files) | **216/216 files pass**; 8,189 passed tests + 6,426 subtests, 3 skipped, 0 failed — see §12.1 |
 | 20m verifier | `stage_c_20m_verify.py` on both stores | **1000/1000 independent 5m components, 250/250 independent recomputes, 0 problems** each |
 | NSE forecast end to end | `tmp/r08_train_nse.py` | **TRAINED**, `fc_42d151e421dd9f79a566`, `models("5d")` returns 6, bridge `["one_week"]` |
 | Desktop capture regression | `pytest tests/test_desktop.py -q` | **81 passed, 20 subtests** (pre-existing desync fixed) |
+| C2 training-series dedupe + requirement math | `pytest tests/test_stage_c_remediation.py -q` | **40 passed** |
+| NM-06 forecasting | `pytest tests/test_novamarket_forecasting.py -q` | **80 passed, 35 subtests** |
+| NM-08/NM-10 safety | `pytest tests/test_novamarket_execution.py tests/test_novamarket_risk.py -q` | **73 passed** |
+| C3/C4/C5/C6 regression group | marketdata, multitimeframe, both bhavcopy, autonomy, at02, at03 | **206 passed, 2 skipped, 9 subtests** |
+| Store isolation + integrity | `tmp/c3_c4_isolation_check.py` | no foreign ids, 0 OHLCV violations, integrity ok, orders/fills 0 |
 
 Pre-existing Ruff findings in untouched regions of `app.py`, `service.py`,
 `pipeline.py` and the autonomy package (import ordering, long lines, quoted
@@ -453,15 +524,17 @@ is claimed.
 
 ## 13. Remaining limitations
 
-1. BSE has 108 genuine daily rows across 101 sessions but one weekday gap
-   (`2026-07-08`) and no
-   `2026-11-27` bar (not yet published). No bar was synthesised.
-2. BSE cannot train a forecast model (108 < 140). NSE can train and PI-12 now
-   selects its stored forecast, but BSE stays blocked by genuine history.
-3. The generated NSE forecast has `validity = null`: no matured outcome window
-   was observed, so no forecast accuracy is claimed.
-4. C1 interpretation is open; C2 needs an authorized decision run; C7 needs a
-   natural lifecycle. C3–C6 are PASS.
+1. BSE has 200 independent daily candles (207 rows) from 2026-02-02, with one
+   weekday gap (`2026-07-08`) and eight older-format sessions the importer
+   refuses, and no `2026-11-27` bar (not yet published). No bar was synthesised.
+2. Both exchanges now train (NSE 248 candles, BSE 200); BSE needs ≥180 sessions
+   for `one_week`, so its margin is 20 candles. Eight unpublished older-format
+   sessions would raise it but are not required.
+3. Both stored forecasts have `validity = null`: no matured outcome window was
+   observed, so no forecast accuracy is claimed.
+4. C1 is PASS under Option A; C2 is PASS on the measured BSE evaluation. C7
+   still needs a natural lifecycle, which requires a genuine crossover in an
+   eligible session. C3–C6 are PASS.
 5. Pre-existing Ruff findings outside the changed code were left untouched
    (21 long lines in `desktop/capture.py` predate the one desync fix there).
 6. The 485.799 ms acceptance lag sample was not reproduced; the mechanism is
@@ -472,19 +545,56 @@ is claimed.
 
 ## 14. Next required operator actions
 
-1. Decide C1 interpretation A or B (R-09).
-2. Confirm C3 as met: independent 5m corroboration is now 1000/1000 and 250/250
-   recomputes on both exchanges (the earlier open decision is satisfied).
-3. Decide the BSE forecast scope: wait for 32 more official sessions, change the
-   training minimum under a separate validation plan, or exclude the BSE forecast
-   leg from C2.
-4. Authorize an after-close acceptance run for C2/C7 once the above are settled
-   (`docs/STAGE_C_ACCEPTANCE_READINESS_CHECKLIST.md`).
-5. Authorize Stage D only after every Stage C criterion is PASS.
+1. ~~Decide C1 interpretation~~ — **done: Option A**; C1 PASS.
+2. ~~Confirm C3~~ — **done**: 1000/1000 and 250/250 on both exchanges.
+3. ~~Authorize the C2 BSE decision run~~ — **done**: measured HOLD on 200
+   candles, no minimum change.
+4. Run C7 in the next eligible session (2026-11-30 09:15 IST) **only if** the
+   3/9 SMA crosses naturally; otherwise leave C7 NOT VERIFIED and record the
+   window. Follow `docs/STAGE_C_ACCEPTANCE_READINESS_CHECKLIST.md`.
+5. Authorize Stage D only after **C7** is PASS; C1–C6 already are.
 
 ## 15. Integrity of existing work
 
-No commit, push, deploy, reset, clean or stash. The original diagnosis and all
-Stage C evidence/reports are unchanged. The normal user financial store was not
-opened. Only the isolated acceptance stores received additive writes (XBOM daily
-bars), after a byte backup.
+No commit, push, deploy, reset, clean or stash was performed. The original
+diagnosis and all prior Stage C evidence are unchanged. The normal user financial
+store was not opened. Only the isolated acceptance stores received additive writes
+(99 official XBOM daily sessions, plus the two forecast records produced by
+training), each after a byte backup with SHA-256. The one source change is the
+forecasting training-series dedupe (§9.3), required by "duplicate sessions are not
+independent observations"; it is covered by five new tests and does not alter any
+threshold.
+
+The 2026-11-28 closure runs (C1 recomputation, C2 decision re-run, C2 strategy
+evaluation) all executed on SQLite backup copies under
+`tmp/stage_c_closure_2026_11_28/` and verified the source store checksum after
+the run, so the acceptance stores are byte-identical to their recorded state
+(XBOM `4734330a43892ffd9ec772d9630d1ec2b6dc88b02d0cdbf7803ac46adb141c2f`).
+
+## 16. Independent reliability audit (2026-11-28)
+
+A pre-C7 reliability audit was run before the planned 2026-11-30 session. It did
+not start C7, create orders/fills/positions/ledger entries, or modify either
+acceptance store (checksums unchanged).
+
+- **C1-C6 remain PASS; C7 remains NOT VERIFIED.**
+- **C7 readiness is BLOCKED:** both stores end at 2026-11-26 while 2026-11-27
+  was a completed NSE/BSE session. The gate reports `ready=false`
+  (16 PASS / 4 FAIL / 3 NOT RUN / 2 WARN).
+- The official 27 November bhavcopy imports cleanly on probe copies (XNSE 249
+  sessions, XBOM 201), after which the gate reports `ready=true`; the fix is
+  proven but **not applied** to the acceptance stores.
+- With the missing session added, both exchanges are **HOLD** on 27 November
+  (no 3/9 crossover), so **Monday 30 November is a NO-SIGNAL session**, not a
+  lifecycle-acceptance session.
+- Finding REL-02: no component checks that the newest daily bar is the last
+  completed session; NM-08 measures price age, not bar completeness. The
+  preflight gate is the mandatory control until a `bars_current` check exists.
+- 518 tests passed (64 subtests, 2 skipped); mypy clean in 729 files; API
+  reference in sync at 936 routes; ruff has 2,573 pre-existing repo-wide
+  findings (no ruff gate).
+- No product code changed in this audit; no commit/push/deploy.
+
+Reports: `STAGE_C_FINAL_RELIABILITY_AUDIT_REPORT.md`,
+`STAGE_C_C7_PRESESSION_READINESS_REPORT.md`,
+`STAGE_C_FAILURE_MODE_AND_RECOVERY_MATRIX.md`.

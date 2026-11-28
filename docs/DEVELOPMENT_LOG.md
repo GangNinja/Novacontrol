@@ -5815,3 +5815,79 @@ the test fix it was **1 failed / 5,721 passed / 242 skipped**, that single failu
 Linux skips are the Windows-only desktop/browser E2E modules — the same tree reports 1 skip on Windows. No
 game was launched and no gameplay input was sent; the NF-23…NF-26 verdicts did not move, because packaging
 cannot clear a live-game blocker.
+
+## 2026-11-28 — Extras 1 and 2 in the NovaMarket desk
+
+Implemented the companion and the isometric Atrium in `novamarket/web` only; the
+backend, its financial stores, the risk gate and every trading path are
+unchanged. `src/companion/model.ts` is import-free and holds the eight states,
+their expressions, the transition table and the API/event/snapshot mappings;
+`src/companion/store.ts` owns one bounded event log, one SSE stream and the
+teardown; `src/atrium/layout.ts` holds the eight facilities, the labelled
+dependency edges and the isometric projection. `src/api.ts` now publishes its own
+request lifecycle to a listener set that cannot throw into a request.
+
+Seven defects were found by the new tests and the live run and were fixed:
+an orphaned autonomy node (graph reachability), a plate off the canvas
+(projection recomputed from the deepest row), the `/events/session` handshake
+reported as a completed task, a settled read leaving the face on THINKING, a
+remote "data available" event both incrementing the refused-transition counter
+and pinning SUCCESS, forecast/autonomy badges reading fields the endpoints do not
+return, and singular counts reading "1 orders".
+
+Evidence: 40 tests pass (`node --test tests/extras.test.ts`), `tsc -b && vite
+build` clean, live session on `127.0.0.1:8011` + `127.0.0.1:5173` showing real
+badges and a real `Thinking — Reading risk alerts` transition. Limitations are
+stated in the reports: no pixel review, autonomy controls not exercised with an
+operator token, and breakpoints not measured live. NovaControl's extras were
+audited read-only and remain untouched because the DF-6 task holds that working
+tree.
+
+
+### 2026-11-28 — Extra 2 Atrium rebuilt as an isometric city
+
+- Deleted the ≤980 px grid fallback in `extras.css`; the map is now the only layout at every width.
+- Rewrote `web/src/atrium/layout.ts`: 2:1 projection, anchor-inverted volumes, `buildScene` for two designed layouts, elbow pipelines, collision-checked edge labels, `screenBox`, and a status/metrics/dependency model with five distinct failure kinds.
+- Rewrote `web/src/atrium/Atrium.tsx`: `<IsoMap>`, per-archetype `<Mass>`/`<Detail>` massing, focusable building groups, selection diamond, detail panel, dependency section.
+- Added `web/src/atrium/atrium.css`; removed the superseded `.atrium-*` rules.
+- Tests 40 → 62 (all passing); build clean. Measured six viewports and ten visual defects found and fixed (label clipping, label/pipe collisions, identical slab buildings, selection invisibility, phone dead canvas, tablet map taller than two screens).
+- No backend, API contract, navigation target or execution path changed.
+
+### 2026-11-28 — Stage C data completeness, completed-bar guard and cycle binding
+
+- Imported the official 27 November 2026 NSE and BSE bhavcopy into both isolated
+  acceptance stores using the existing importers and checkpoints. NSE 248→249
+  sessions, BSE 200→201 (208 provider bars); 0 duplicates, 0 conflicts, 0
+  rejected; integrity `ok`. Preserved both decoded official payloads and their
+  SHA-256; verified every RELIANCE OHLCV field against the stored bar.
+- Added `marketdata/completeness.py`: typed `BarCompletenessStatus` /
+  `DailyBarCompleteness` and `assess_daily_bar_completeness`, using the real
+  exchange calendar. Weekends and holidays resolve to the prior completed
+  session; missing session, incomplete candle, future bar, duplicate, invalid
+  timestamp, unknown exchange/state and unverified calendar fail closed.
+- Integrated the guard into `AutonomyDecisionPipeline` before
+  `StrategyEngine.evaluate`. Bars are deduped by exchange-local session; only
+  complete series reach the strategy; incomplete candidates persist a NO_ACTION
+  evaluation and an `evaluation.no_action` event without a signal, proposal,
+  order or fill. NM-08 and the 72-hour strategy setting are unchanged.
+- Added `cycle_trading_date`, `bar_session` and `daily_bar_completeness` to
+  `DecisionEvaluation` (payload only; evaluation key and `INSERT OR IGNORE`
+  semantics unchanged). New cycles create new evaluations; the same cycle and
+  cutoff remain idempotent; timezone boundaries use the exchange-local date.
+- Added `tests/test_novamarket_daily_bar_completeness.py` 
+  21 tests. Re-ran decision/Stage C (109 passed), risk/execution (105 passed)
+  and AT-05 recovery (34 passed); mypy clean (730 files). C7 preflight is `ready=true` (20/0/3/2);
+  27 November is HOLD on both exchanges, so Monday 30 November remains NO
+  SIGNAL. C7 is not verified and no lifecycle was forced. No
+  commit/push/deploy.
+
+
+### 2026-11-28 — Extra 2 independent acceptance audit
+
+- Loading is no longer reported as failure: `Feeds.awaiting` yields `Reading…` and panel rows `reading…`.
+- Skeleton is first-load-only; a failure is sticky through the 60 s retry, so the map never flashes back to a placeholder.
+- Wide canvas 760 → 800 with 40 px headroom; the Forecast chip now clears the map card at every viewport (label-to-roof gaps 13–21 px).
+- Pointer focus no longer pre-selects (`:focus-visible` gate), so one click reads the panel and the second opens the workspace; Escape clears the selection.
+- Zoom enlarges a scrollable scene instead of cropping it; every building is reachable at 160 %.
+- Tests 62 → 69 (all passing); production build clean; six viewports with 0 overflow, 0 label collisions, 0 clipped labels.
+- No backend, API contract, navigation target or execution path changed; nothing committed.

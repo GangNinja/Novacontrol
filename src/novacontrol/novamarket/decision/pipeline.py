@@ -17,10 +17,11 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from novacontrol.novamarket.autonomy.models import HORIZON_MAPPING
 from novacontrol.novamarket.autonomy.runtime import AutonomyRuntime
@@ -60,6 +61,12 @@ from novacontrol.novamarket.decision.forecast import (
     ForecastDecisionType,
 )
 from novacontrol.novamarket.decision.store import DecisionStore
+from novacontrol.novamarket.marketdata.completeness import (
+    BarCompletenessStatus,
+    DailyBarCompleteness,
+    assess_daily_bar_completeness,
+)
+from novacontrol.novamarket.marketdata.models import DataInterval
 from novacontrol.novamarket.portfolio.models import policy_for
 from novacontrol.novamarket.strategies.models import StrategySignal, SignalType
 
@@ -1740,12 +1747,48 @@ class AutonomyDecisionPipeline:
                 DecisionErrorCode.STRATEGY_UNAVAILABLE.value,
                 f"strategy {strategy_id} is not active",
             )
-        instrument_ids = [str(row["instrument_id"]) for row in candidates]
-        result = await self._strategies.evaluate(
-            strategy_id,
-            portfolio_id,
-            instrument_ids=instrument_ids,
-            actor=actor,
+        now = self._now()
+        completeness_by_instrument: dict[str, DailyBarCompleteness] = {}
+        incomplete: set[str] = set()
+        evaluable: list[Mapping[str, Any]] = []
+        for candidate in candidates:
+            instrument_id = str(candidate["instrument_id"])
+            if skip and instrument_id in skip:
+                continue
+            completeness = self._daily_bar_completeness(candidate, now)
+            if completeness is None:
+                # A legacy/injected adapter cannot identify an exchange; the
+                # production MarketDataEngine always can, so this is a test and
+                # compatibility path, not a production bypass.
+                evaluable.append(candidate)
+                continue
+            completeness_by_instrument[instrument_id] = completeness
+            if not completeness.usable:
+                incomplete.add(instrument_id)
+                self._record_incomplete(
+                    run,
+                    cycle,
+                    portfolio,
+                    strategy,
+                    record,
+                    candidate,
+                    completeness,
+                    counts,
+                    now=now,
+                )
+                continue
+            evaluable.append(candidate)
+
+        instrument_ids = [str(row["instrument_id"]) for row in evaluable]
+        result = (
+            await self._strategies.evaluate(
+                strategy_id,
+                portfolio_id,
+                instrument_ids=instrument_ids,
+                actor=actor,
+            )
+            if instrument_ids
+            else {"signals": []}
         )
         returned = result.get("signals") if isinstance(result, dict) else None
         by_instrument: dict[str, dict[str, Any]] = {}
@@ -1766,6 +1809,8 @@ class AutonomyDecisionPipeline:
                     instrument_id=instrument_id,
                 )
                 continue
+            if instrument_id in incomplete:
+                continue
             raw = by_instrument.get(instrument_id)
             await self._evaluate_instrument(
                 run,
@@ -1777,7 +1822,165 @@ class AutonomyDecisionPipeline:
                 raw,
                 counts,
                 actor=actor,
+                completeness=completeness_by_instrument.get(instrument_id),
             )
+
+    def _daily_bar_completeness(
+        self,
+        candidate: Mapping[str, Any],
+        now: datetime,
+    ) -> DailyBarCompleteness | None:
+        """The exchange-calendar verdict for a candidate's daily series.
+
+        Returns ``None`` only when the injected adapter has no instrument
+        lookup at all (a legacy/test double). If the adapter has the lookup but
+        the instrument is missing or unreadable, the verdict is fail-closed;
+        the real MarketDataEngine always exposes the lookup.
+        """
+
+        market = self._market_data
+        exchange = str(candidate.get("exchange") or "")
+        if market is None:
+            return None
+        instrument_id = str(candidate.get("instrument_id") or "")
+        if not instrument_id:
+            return DailyBarCompleteness.unverified(
+                exchange=exchange, reason="the candidate has no instrument id"
+            )
+        getter = getattr(market, "get_instrument", None)
+        if getter is None:
+            return None
+        try:
+            instrument = getter(instrument_id)
+        except Exception:  # noqa: BLE001 - an unreadable instrument is not verifiable
+            return DailyBarCompleteness.unverified(
+                exchange=exchange, reason="the instrument could not be read"
+            )
+        if instrument is None:
+            return DailyBarCompleteness.unverified(
+                exchange=exchange, reason="the instrument is not registered"
+            )
+        if not hasattr(instrument, "mic") or not hasattr(instrument, "asset_class"):
+            return None
+        try:
+            page = market.bars(
+                instrument_id,
+                interval=DataInterval.DAY_1,
+                limit=200,
+                ascending=False,
+            )
+        except TypeError:
+            page = market.bars(instrument_id, limit=200, ascending=False)
+        except Exception:  # noqa: BLE001 - a failed read is an unverified series
+            page = None
+        bars = list(getattr(page, "items", ()) or ())
+        zone = ZoneInfo(str(getattr(instrument, "timezone", "UTC") or "UTC"))
+        sessions: dict[date, datetime] = {}
+        for bar in bars:
+            observed = getattr(bar, "observed_at", None)
+            if isinstance(observed, datetime) and observed.tzinfo is not None:
+                # One provider row per session is normal (two providers must
+                # not look like a duplicate session); the store's duplicate
+                # keys are audited separately.
+                sessions.setdefault(observed.astimezone(zone).date(), observed)
+        return assess_daily_bar_completeness(
+            instrument,
+            list(sessions.values()),
+            now=now,
+        )
+
+    def _record_incomplete(
+        self,
+        run: DecisionRun,
+        cycle: Mapping[str, Any],
+        portfolio: Mapping[str, Any],
+        strategy: Mapping[str, Any],
+        record: Mapping[str, Any],
+        candidate: Mapping[str, Any],
+        completeness: DailyBarCompleteness,
+        counts: dict[str, int],
+        *,
+        now: datetime,
+    ) -> None:
+        """Persist a no-action evaluation that refuses an incomplete bar series."""
+
+        instrument_id = str(candidate["instrument_id"])
+        exchange = str(candidate.get("exchange") or "")
+        portfolio_id = str(portfolio["portfolio_id"])
+        horizon = str(portfolio["horizon"])
+        strategy_id = str(strategy["strategy_id"])
+        version = str(record.get("version") or "")
+        cutoff_text = _text(cycle.get("finished_at")) or now.isoformat()
+        evaluation_key = digest_payload(
+            {
+                "cycle": cycle.get("cycle_id"),
+                "strategy": strategy_id,
+                "version": version,
+                "portfolio": portfolio_id,
+                "instrument": instrument_id,
+                "cutoff": cutoff_text,
+            }
+        )
+        evaluation_id = decision_id("deval_", evaluation_key)
+        quality = (
+            "stale"
+            if completeness.status
+            in {
+                BarCompletenessStatus.MISSING_SESSION,
+                BarCompletenessStatus.INCOMPLETE_CURRENT_CANDLE,
+            }
+            else "unavailable"
+        )
+        explanation = (
+            f"No action: daily bars are incomplete for {instrument_id} "
+            f"({completeness.status.value}): "
+            + "; ".join(completeness.reasons)
+        )
+        evaluation = DecisionEvaluation(
+            evaluation_id=evaluation_id,
+            evaluation_key=evaluation_key,
+            run_id=run.run_id,
+            monitoring_cycle_id=run.monitoring_cycle_id,
+            strategy_id=strategy_id,
+            strategy_version=version,
+            config_digest=digest_payload(record.get("config") or {}),
+            portfolio_id=portfolio_id,
+            instrument_id=instrument_id,
+            exchange=exchange,
+            horizon=horizon,
+            market_data_cutoff=cutoff_text,
+            data_quality=quality,
+            outcome=EvaluationOutcome.NO_ACTION,
+            signal_id="",
+            explanation=explanation,
+            conditions=(
+                "daily_bars_incomplete",
+                f"status={completeness.status.value}",
+                f"expected_session={completeness.expected_session or ''}",
+                f"newest_bar_session={completeness.newest_bar_session or ''}",
+            ),
+            created_at=now,
+            cycle_trading_date=str(cycle.get("trading_date") or ""),
+            bar_session=(
+                completeness.newest_bar_session.isoformat()
+                if completeness.newest_bar_session
+                else ""
+            ),
+            session_eligible=bool(cycle.get("session_eligible")),
+            daily_bar_completeness=completeness.to_dict(),
+        )
+        self._store.save_evaluation(evaluation)
+        counts["evaluations"] += 1
+        self._event(
+            run.run_id,
+            "evaluation.no_action",
+            explanation,
+            evaluation_id=evaluation_id,
+            strategy_id=strategy_id,
+            instrument_id=instrument_id,
+            outcome=EvaluationOutcome.NO_ACTION.value,
+            completeness=completeness.to_dict(),
+        )
 
     async def _evaluate_instrument(
         self,
@@ -1791,6 +1994,7 @@ class AutonomyDecisionPipeline:
         counts: dict[str, int],
         *,
         actor: str,
+        completeness: DailyBarCompleteness | None = None,
     ) -> None:
         now = self._now()
         instrument_id = str(candidate["instrument_id"])
@@ -1862,6 +2066,16 @@ class AutonomyDecisionPipeline:
             explanation=explanation,
             conditions=tuple(str(item) for item in (raw or {}).get("triggered_conditions") or ()),
             created_at=now,
+            cycle_trading_date=str(cycle.get("trading_date") or ""),
+            bar_session=(
+                completeness.newest_bar_session.isoformat()
+                if completeness is not None and completeness.newest_bar_session
+                else ""
+            ),
+            session_eligible=bool(cycle.get("session_eligible")),
+            daily_bar_completeness=(
+                completeness.to_dict() if completeness is not None else {}
+            ),
         )
         self._store.save_evaluation(evaluation)
         counts["evaluations"] += 1

@@ -65,23 +65,66 @@ Limits that remain honest:
   lifecycle working, not a failure.
 - No calibration or promotion decision is implied by this report.
 
-## 4. BSE — BLOCKED by genuine history (not lowered)
+## 4. BSE — READY and proven end to end (history extended, minimum unchanged)
+
+### 4.1 What the 140-bar requirement means
+
+`train()` gates on `len(closes) < min_training_bars` (140), but the series is one
+observation per exchange session (the training reader now applies the
+one-close-per-session policy; duplicate provider rows are **not** observations).
+Training also needs ≥5 chronological walk-forward origins after the 70/30 split.
+For the 5-session `one_week` horizon that means:
+
+```
+origins = floor((sessions - 5 - 140) / 5) + 1
+validation_origins = max(1, int(origins * 0.7))   # must be >= 5
+```
+
+161 sessions → 4 origins → 2 validation → refused (observed).
+180 sessions → 8 origins → 5 validation → minimum that can train.
+200 sessions → 12 origins → 8 validation → trained (observed).
+
+So the exact requirement is **≥140 independent candles and ≥180 sessions for
+`one_week`**. Neither number was lowered.
+
+### 4.2 History acquired (official BSE only)
+
+| Run | Range | Sessions | Inserted | Conflict | Rejected | Refused (older schema) |
+|---|---|---|---|---|---|---|
+| 1 | 2026-04-01 … 06-30 | 60 | 60 | 0 | 0 | 5 |
+| 2 | 2026-02-01 … 03-31 | 39 | 39 | 0 | 0 | 3 |
+
+Byte backups with SHA-256 were taken before each run
+(`backup_xbom_pre_c2`, `backup_xbom_pre_c2b`). Eight sessions publish an older
+BSE column set and were refused with an explicit column error — a documented
+gap, never guessed or synthesised.
+
+### 4.3 BSE result
 
 | Item | Value |
 |---|---|
 | Exchange / instrument | XBOM / `XBOM:RELIANCE` |
-| Genuine daily bars | **108 rows across 101 distinct sessions** (100 official bhavcopy rows + 8 Yahoo rows; 6 sessions carry both), 2026-07-01 … 2026-11-26 |
-| Minimum | 140 (`min_training_bars`, unchanged) |
-| Deficit | 32 sessions |
-| Training attempted | **No** — refused before training |
+| Rows (`1d`) | 207 |
+| **Independent daily candles** | **200** (2026-02-02 … 2026-11-26) |
+| Duplicate sessions / conflicting closes | 7 / 4 (never counted; official row wins) |
+| Training | **TRAINED**; selected model **`ewma`**, state `active` |
+| Registered models (`one_week`) | `ewma` active; `bootstrap`, `drift`, `historical_mean`, `random_walk` validated; `zero_return` experimental |
+| Generated forecast | `fc_33a91daf96df1338b64f`, horizon `one_week`, model `ewma`, `validity = null` |
+| `models(horizon="5d")` | **all 6** models |
+| PI-12 `forecasts()` | 1 forecast returned |
+| Persistence | retrieved by id: **true**; stored horizons `["one_week"]` |
+| Bridge | horizons `["one_week"]` |
+| Advisory-only | no mutating adapter method; orders 0→0, fills 0→0, ledger 4→4 |
 
-No BSE model exists, so no BSE forecast or BSE forecast-driven decision can be
-produced. The 140-bar minimum was **not** lowered, no synthetic bar was created
-and no NSE price was substituted for a BSE price. The two stores stay isolated.
+Evidence: `tmp/stage_c_remediation_evidence/c2_train_xbom.json`,
+`c2_sessions_before.json`, `c2_sessions_after2.json`, `c2_bse_source_probe.json`.
 
-Consequence for C2: the BSE **decision path** can run on 108 daily rows across
-101 sessions (the SMA strategy needs 14 closes), but its **forecast** leg cannot
-be verified until enough BSE history exists.
+No synthetic bar was created, no NSE price was substituted, the two stores stay
+isolated (`c3_c4_isolation.json`: no foreign instrument ids, 0 OHLCV violations,
+integrity `ok`).
+
+Consequence for C2: the BSE **forecast leg is ready and verified**; C2 itself
+still needs an authorized decision run to record the BSE decision path.
 
 ## 5. Where the forecast sits in the paper decision flow
 
@@ -108,19 +151,34 @@ execution are unchanged by this work.
 | Exchange | Model | Selected | Stored forecast | PI-12 selectable | Ready for a decision run |
 |---|---|---|---|---|---|
 | NSE | yes | yes | yes | yes | **YES** (subject to R-09 interpretation) |
-| BSE | no (108 < 140) | — | — | — | **NO — blocked by history** |
+| BSE | yes | yes | yes | yes | **YES** — forecast leg verified and the production strategy now evaluates BSE data (measured HOLD on 200 candles) |
 
 Stage C is **not** closed by this readiness. What is ready is the NSE forecast
 plumbing plus one genuine stored forecast; no forecast outcome quality, no BSE
 forecast and no live-session behaviour is claimed.
 
-## 7. What would unblock BSE
+## 7. What remains for BSE
 
-Any one of these, each an operator decision:
+1. ~~An authorized decision run~~ — **done 2026-11-28**: the production strategy
+   evaluated the 200 candles and produced a measured HOLD
+   (`sig_cfa30a7fc98cfad0`, fast 1374.0000 > slow 1364.4056, no fresh cross),
+   superseding the 27 November `insufficient_history` result.
+2. Eight older-format sessions (`TRADDT`/`TCKRSYMB`/`OPRNPRIC` column set) are
+   not imported. They are not needed for the requirement (200 ≥ 180) and were
+   not guessed; supporting that schema would be a separate, tested change.
+3. Any calibration/promotion of the selected `ewma` model remains an operator
+   decision; nothing was promoted automatically and `validity` is null.
 
-1. more genuine official BSE sessions (32 more weekdays) — the only path that
-   keeps the 140-bar minimum;
-2. an operator-approved reduction of `min_training_bars` — explicitly **not**
-   done here and not recommended without a separate validation plan;
-3. accepting C2 without a BSE forecast leg — an acceptance-scope decision, not
-   an engineering change.
+The remaining Stage C work is C7's natural lifecycle, not forecast readiness.
+
+## Reliability audit note (2026-11-28)
+
+The BSE advisory forecast path is unchanged and still verified: `ewma` active,
+6 `one_week` models, `models("5d")` = 6, bridge `["one_week"]`, forecast
+`fc_33a91daf96df1338b64f`, `forecast_authorizes_action=false`.
+
+The forecast was trained through 2026-11-26. The 27 November session is missing
+from the store (see the reliability audit). A retrain is **not required** for the
+3/9 SMA decision path, which uses daily closes; after the official 27 November
+import, a refreshed forecast is optional and remains advisory. No forecast may
+authorize a BUY/SELL or paper order.

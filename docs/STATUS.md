@@ -19,7 +19,7 @@ python -m novacontrol
 
 ## NovaMarket Stage C — Fresh Real-Market Acceptance V2 (2026-11-27)
 
-**Status: NSE + BSE acceptance executed — Stage C NOT CLOSED.**
+**Status: C1–C6 PASS, C7 NOT VERIFIED — Stage C still OPEN (C1 and C2 closed 2026-11-28).**
 
 The original preflight and scope correction are preserved in [STAGE_C_PREFLIGHT_REPORT.md](STAGE_C_PREFLIGHT_REPORT.md) and [STAGE_C_SCOPE_CORRECTION_REPORT.md](STAGE_C_SCOPE_CORRECTION_REPORT.md). The current run was limited to Indian exchanges. NYSE remains deferred and untouched.
 
@@ -33,9 +33,9 @@ On 27 November, genuine Yahoo provider observations, verified exchange sessions,
 
 | Criterion | Current result |
 |---|---|
-| C1 — NSE decision path | PARTIAL |
-| C2 — BSE decision path | PARTIAL |
-| C3 — 20m and configured intervals | PARTIAL |
+| C1 — NSE decision path | **PASS** — operator Option A; genuine HOLD, independently recomputed |
+| C2 — BSE decision path | **PASS** — 200 candles, `ewma` active, measured decision evaluation |
+| C3 — 20m and configured intervals | **PASS** — 1000/1000 + 250/250 on both stores |
 | C4 — Indian daily bars | **PASS** — 101 genuine BSE sessions, 26 Nov included, official bhavcopy provenance |
 | C5 — pause/resume and audit | **PASS** — durable append-only control audit with actor, sequencing and refused attempts |
 | C6 — restart and lease recovery | PASS |
@@ -58,14 +58,25 @@ The engineering remediation that followed the [defect diagnosis](STAGE_C_DEFECT_
 - R-05 is **PASS**: 5m history was backfilled through the production ingest path into both isolated stores (XNSE 846 inserted, XBOM 835, after byte-backed SHA-256 backups), and the verifier now normalises epoch/ISO stamps and recomputes each 20m bar from the independently stored 5m rows. Result on **both** exchanges: 1000/1000 independent 5m components, 250/250 20m bars independently recomputed, 0 mismatches.
 - R-06 anchored the 20m grid on the exchange session open and discloses `session_anchor` in provider metadata.
 - R-07 replaced per-bar synchronous SQLite commits with one transaction per provider page: 500 bars went from 696.07 ms peak event-loop lag and 500 commits to 31.42 ms and 1 commit in the controlled benchmark.
-- R-08: **SC-R08-01 is FIXED** — one canonical map in `decision/forecast.py` (`5d↔one_week`, `3d↔few_sessions`, `30d↔one_month`, `90d↔three_months`), the PI-12 lookup queries the store unfiltered then filters canonically, and the risk bridge resolves both forms while intraday stays excluded. NSE trained from 248 genuine daily bars (`bootstrap` active + 5 candidates) and its stored forecast `fc_42d151e421dd9f79a566` is now returned by `models(horizon="5d")`. BSE remains **BLOCKED**: 108 stored daily rows across 101 sessions against a 140-bar minimum; the minimum was not lowered and no bar was synthesised.
-- R-09 (C1 interpretation) and R-10 (full-session procedure) are documented; neither changes a criterion without operator approval.
+- R-08: **SC-R08-01 is FIXED** — one canonical map in `decision/forecast.py` (`5d↔one_week`, `3d↔few_sessions`, `30d↔one_month`, `90d↔three_months`), the PI-12 lookup queries the store unfiltered then filters canonically, and the risk bridge resolves both forms while intraday stays excluded. NSE trained from 248 genuine daily bars (`bootstrap` active + 5 candidates) and its stored forecast `fc_42d151e421dd9f79a566` is now returned by `models(horizon="5d")`. BSE is now **TRAINED** too: 99 official bhavcopy sessions were imported (2026-02-01…06-30) after byte backups, giving 200 independent daily candles; `ewma` is active and `fc_33a91daf96df1338b64f` is consumed by PI-12. Neither the 140-bar minimum nor any other threshold was lowered and no bar was synthesised.
+- R-09 is **RESOLVED by the operator (2026-11-28): Option A**. A correct decision path ending in a genuine `HOLD`/`NO_SIGNAL` satisfies C1. C1 is **PASS**, verified against `drun_bc6d29c70a787e8f` → `sig_cdf6474bdccdb5c0` → `deval_d0009632fe4e21c1` and an independent SMA recomputation (fast 1373.70 > slow 1365.41, no fresh cross, measured, no error, zero downstream records).
+- R-10: the C7 procedure is prepared and not executed; the 2026-11-30 09:15 IST session is the next window. No live session, proposal, order or fill has been run.
 
 Checks actually run: 35 focused Stage C remediation tests, the per-file suite matrix (see [final test report](STAGE_C_FINAL_TEST_REPORT.md)), mypy clean on `src` and `src --platform win32` (729 files), Ruff clean on all new files, API reference in sync at 936 routes, `PRAGMA integrity_check` = ok on both isolated stores, and a pre-existing desktop capture desync fixed (81/81 in `test_desktop.py`). No commit, push, deploy, reset, clean or stash was performed.
 
-Criterion status after remediation: C1 PARTIAL, C2 PARTIAL, C3 **PASS**, C4 **PASS**, C5 **PASS**, C6 PASS, C7 NOT VERIFIED, Stage C OPEN, Stage D NOT STARTED.
+Criterion status after the remediation and the 2026-11-28 closure run: C1 **PASS**, C2 **PASS**, C3 **PASS**, C4 **PASS**, C5 **PASS**, C6 PASS, C7 NOT VERIFIED, Stage C OPEN, Stage D NOT STARTED.
 
-The forecast position and the operator gates are detailed in [forecast readiness](STAGE_C_FORECAST_READINESS_REPORT.md) and the [acceptance readiness checklist](STAGE_C_ACCEPTANCE_READINESS_CHECKLIST.md). Tests passing never closes Stage C: C1's interpretation (R-09), C2's BSE forecast history and C7's natural lifecycle are operator/market actions.
+### Stage C C1/C2 closure (2026-11-28)
+
+- **C1 PASS.** Option A applied by operator decision. The recorded NSE chain is complete and explained; an independent recomputation from the store's 248 sessions reproduces `trend_positive` with no fresh cross, and the run carries no error, stale or fallback marker.
+- **C2 PASS.** 99 official BSE sessions (byte-backed) give 200 independent candles; `ewma` is active and `fc_33a91daf96df1338b64f` is consumed by PI-12. The production strategy now evaluates the BSE data and returns a measured `hold` (`sig_cfa30a7fc98cfad0`), superseding the 27 November `insufficient_history` block. The AT-03 re-run on the existing cycle completed with 0 evaluations by idempotency (no duplicate decision), producing no order.
+- **C7 NOT VERIFIED.** No 3/9 SMA crossover on 2026-11-26, the market is closed (next open 2026-11-30 09:15 IST) and no signal was forced.
+- **Checks:** 236 component tests + 35 subtests, mypy clean (729 files), API reference in sync (936 routes), C3 re-verified 250/250 and 1000/1000 both stores. The closure runs used SQLite backup copies and verified the source store checksum afterwards; the 216-file matrix and all prior evidence are untouched.
+- Evidence: [C1/C2/C7 final evidence](STAGE_C_C1_C2_C7_FINAL_EVIDENCE.md), `tmp/stage_c_remediation_evidence/{c1_genuine_hold,c2_bse_strategy_run,c2_bse_decision_run,c3_20m_recheck_xnse,c3_20m_recheck_xbom}.json`. No commit, push or deploy.
+
+The forecast position, the C1/C2 evidence and the C7 procedure are in the [C1/C2/C7 final evidence report](STAGE_C_C1_C2_C7_FINAL_EVIDENCE.md), with [forecast readiness](STAGE_C_FORECAST_READINESS_REPORT.md) and the [acceptance readiness checklist](STAGE_C_ACCEPTANCE_READINESS_CHECKLIST.md). Tests passing never closes Stage C: **C7's natural lifecycle is the only remaining criterion**, and it needs a genuine crossover in an authorized eligible session.
+
+The C2 closeout also fixed one demonstrated defect: the NM-06 training series counted duplicate provider rows as independent observations. `ForecastEngine._bars` now applies the existing one-close-per-session policy (official bhavcopy wins, never row order) and refuses bars with no exchange session date; five tests pin it. Measured before/after: XBOM 101 → 200 independent candles; the `one_week` horizon needs ≥180 sessions for five walk-forward validation origins, so the 140-bar gate alone was never sufficient.
 
 The Stage C fallback checkpoint is 30 November 2026. Keep the milestone open and do not begin Stage D until every applicable requirement is PASS.
 ## Completed Foundation Work
@@ -2881,3 +2892,114 @@ The knowledge engine is the newest of those seams: the tools and the bus already
 "what do we know about X", "read this in", "where am I", and the budgeted context is
 produced but not yet fed into a chat answer automatically, nor is there a Knowledge panel
 to ingest a folder and show what a query retrieved and why.
+
+## Extras: companion and isometric Atrium (2026-11-28)
+
+NovaMarket now implements Extra 1 and Extra 2 inside its own web application
+(`novamarket/web`), without touching the backend:
+
+- **Extra 1 — companion.** Eight states (idle, listening, thinking, analyzing,
+  executing, success, uncertainty, error) driven by the API client's request
+  lifecycle, the `/events/stream` feed, operator focus, and the status snapshot.
+  A transition table refuses an unearned success; a successful read is never a
+  completed task; a remote confirmation is not this tab's success. The sidebar
+  dock opens a workspace with stage, in-flight count, live channel, agents,
+  bounded activity timeline, held error detail and operator-gated autonomy
+  controls (`/market/autonomy/pause|resume|stop`). No order path exists.
+- **Extra 2 — Atrium.** `#/atrium` draws eight facilities (ingestion,
+  validation, forecast, risk, portfolio, paper, autonomy, audit) with labelled
+  dependencies and live badges from `/market/overview`,
+  `/market/forecasts/status`, `/market/autonomy/status` and
+  `/market/risk/alerts`. Every object opens its real route. No third-party
+  artwork and no new dependency.
+
+Verification: `node --test tests/extras.test.ts` → **40 passed, 0 failed**;
+`npm run build` clean; live session on 8011/5173 with real values
+(`Weekend`, `2 open alerts · 2 severe`, `7 books`, `1 order · 1 fill`,
+`8 forecasts`, `981 audit · 38 activity`) and a real read producing
+`Thinking — Reading risk alerts`.
+
+Reports: `docs/EXTRA1_COMPANION_IMPLEMENTATION_REPORT.md`,
+`docs/EXTRA2_ISOMETRIC_UI_IMPLEMENTATION_REPORT.md`,
+`docs/EXTRAS_INTEGRATION_AND_ACCEPTANCE_REPORT.md`.
+
+
+## 2026-11-28 — Atrium visual redesign (Extra 2)
+
+The Atrium was rejected at 1/10 and has been rebuilt rather than restyled. Root cause of the rejected screenshot: a `@media (max-width: 980px)` rule hid the SVG and re-laid the eight facilities as a button grid, so narrow viewports never saw a map; and the badges were generic because four separate feeds each fell back to "status unavailable".
+
+Now: real isometric boxes (roof, +x and +y faces, plinths, shadows), eight distinct archetypes (hall + mast, sawtooth plant, model tower, checkpoint gate with pylons, vault with a door, pitched-roof factory, autonomy rotunda, record hall), elbows with arrowheads and ports drawn under the buildings, collision-checked connection labels, a facility panel with real measurements and incoming/outgoing dependencies, contextual hover highlighting, keyboard activation, zoom, reduced-motion support, and one honest status per facility from a single `/market/overview` snapshot.
+
+Verified: `node --test tests/extras.test.ts` 62/62; `npm run build` clean; headless Chromium at 1920, 1440, 1366, 1024, 768 and 390 — 0 horizontal overflow, 0 label overlaps, 0 clipped labels; selection → `#/risk`; Enter on focus → `#/portfolios/short`; reduced motion → 0 flows; API aborted → 8 buildings, all `No live link`, one banner.
+
+Evidence: `docs/EXTRA2_ATRIUM_VISUAL_REDESIGN_REPORT.md`, `docs/extra2-redesign/`.
+
+## Reliability audit - 2026-11-28
+
+- Stage C: **OPEN**; C1-C6 PASS; C7 **NOT VERIFIED**.
+- C7 readiness: **BLOCKED** - both isolated stores lack the completed
+  2026-11-27 session (they end 2026-11-26). Preflight `ready=false`.
+- The official 27 November import was proven on throwaway copies (249 NSE /
+  201 BSE sessions; gate `ready=true`) but **not applied** to the acceptance
+  stores. Apply before any C7 attempt, then re-run the preflight.
+- Even after the import, 27 November is **HOLD** on both exchanges; Monday
+  2026-11-30 is a **NO-SIGNAL** session. Do not force a lifecycle or mark C7
+  PASS.
+- Audit: 518 tests passed (64 subtests, 2 skipped), mypy clean (729 files), API
+  in sync (936 routes), acceptance checksums unchanged, no commit/push/deploy.
+
+## Stage C REL-01/02/03 remediation — 2026-11-28
+
+- **REL-01 PASS:** official 27 November NSE/BSE bhavcopy imported into both
+  acceptance stores; 249 NSE / 201 BSE sessions, newest 2026-11-27, integrity
+  `ok`, 0 duplicate keys, 0 OHLCV violations. Source sha256 `34bcee…` (NSE) and
+  `d57f37…` (BSE); row values match the stored bars.
+- **REL-02 PASS (implementation + regression):** completed-session guard before
+  strategy evaluation; incomplete series persist NO_ACTION and never reach the
+  strategy; 21 new tests. NM-08 24-hour policy and the 72-hour strategy setting
+  were not changed.
+- **REL-03 PASS (implementation + regression):** evaluations record
+  `cycle_trading_date`, `bar_session` and completeness; evaluation key unchanged.
+- **C7 preflight `ready=true`** (20 PASS / 0 FAIL / 3 NOT RUN / 2 WARN,
+  2026-11-28T18:28:50Z). Live quote/provider/lease remain NOT RUN.
+- 27 November is **HOLD** on both exchanges (NSE 3/9 1384.2333/1370.1778; BSE
+  1383.1667/1371.9222). Monday 2026-11-30 is a **NO-SIGNAL** watch; no lifecycle
+  was run or forced. C7 **NOT VERIFIED**; Stage C **OPEN**.
+- Tests: 21 new + 109 decision/Stage C + 105 risk/execution + 34 AT-05 recovery; mypy clean (730
+  files). The 8,216-test full suite did not complete in one shell window. No
+  commit, push or deploy; acceptance DBs were mutated only by the two official
+  bhavcopy imports.
+
+
+## 2026-11-28 — Final independent acceptance (Extra 2)
+
+Re-verified against a live stack (own backend 8020, Vite 5174) and the real embedded preview tab. Six defects were found and fixed: loading shown as failure, a skeleton that could return over a failed map, the Forecast chip clipped at four viewports, a real mouse click navigating before the panel could be read, zoom cropping buildings out of reach, and panel measurements reading "not reported" while the first snapshot was in flight. 62 historical tests became 69, all passing; the build is clean.
+
+See `docs/EXTRA2_ATRIUM_FINAL_ACCEPTANCE_REPORT.md` and `docs/extra2-final-audit-2026-11-28/`. Extra 2 is accepted; in-app pixels remain unverified because the preview window is covered, while its DOM and interactions were verified directly.
+
+## C7 natural lifecycle campaign — 2026-11-29
+
+- Last completed session: **2026-11-27**. 2026-11-30 had not occurred at campaign
+  time, so no fresh completed bar existed.
+- NSE **HOLD** (3/9 1384.2333/1370.1778; previous fast above slow).
+- BSE **HOLD** (3/9 1383.1667/1371.9222; previous fast above slow).
+- Preflight **ready=true** (20 PASS / 0 FAIL / 3 NOT RUN / 2 WARN) at
+  2026-11-28T18:51:45Z. Live quote/provider/lease are NOT RUN.
+- No lifecycle was attempted; 0 orders, 0 fills, 0 proposals, 0 positions;
+  acceptance-store checksums unchanged (`5a24b07a…`, `8f4b2fc1…`).
+- Operator authorization: not requested / not granted.
+- **C7: NOT VERIFIED — NO SIGNAL.** Stage C: **OPEN**. Stage D not started.
+
+## C7 30 November reassessment — 2026-11-29
+
+- 30 November had not completed at 00:31 IST; NSE returned no bhavcopy and BSE
+  returned a non-bhavcopy HTML response. No 30 November data was imported.
+- Stores remain at 249 NSE / 201 BSE sessions, newest 2026-11-27, sha
+  `5a24b07a…` / `8f4b2fc1…`; integrity `ok`.
+- At 30 November close the completeness guard reports `missing_session` for both
+  exchanges (expected 2026-11-30, newest 2026-11-27).
+- Preflight `ready=true` (20 PASS / 0 FAIL / 3 NOT RUN / 2 WARN) at
+  2026-11-28T19:02:26Z; live quote/provider/lease NOT RUN.
+- No lifecycle attempted; 0 orders, 0 fills, 0 proposals, 0 positions.
+- **C7: BLOCKED — 30 NOVEMBER DATA UNAVAILABLE.** Stage C: **OPEN**; Stage D not
+  started.

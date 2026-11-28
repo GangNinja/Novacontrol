@@ -164,3 +164,56 @@ Evidence: `tmp/stage_c_remediation_evidence/`
 5. **Host-dependent tests are still host-dependent.** `test_focus_rings`
    needs `NOVACONTROL_ADMIN_TOKEN` unset, and the two Playwright files need a
    quiet host; CI satisfies both, this workstation does not by default.
+
+## Addendum — 2026-11-28 closure checks
+
+The 216-file matrix above is **not** re-run or modified. After the C1/C2 closure
+work the following targeted checks were run:
+
+| Check | Command | Result |
+|---|---|---|
+| Component regressions | `pytest test_novamarket_strategies.py test_novamarket_forecasting.py test_novamarket_execution.py test_novamarket_risk.py test_stage_c_remediation.py -q` | **236 passed, 35 subtests** |
+| Type check | `mypy src` | **clean, 729 files** |
+| API reference | `generate_api_reference.py --check` | **in sync, 936 routes** |
+| C1 genuineness | `tmp/stage_c_closure_2026_11_28/c1_independent_hold_check.py` | **10/10 checks** |
+| C2 BSE evaluation | `tmp/stage_c_closure_2026_11_28/run_c2_bse_strategy.py` | **8/8 checks, measured HOLD** |
+| C2 decision re-run | `tmp/stage_c_closure_2026_11_28/run_c2_bse_decision.py` | completed, 0 evaluations (idempotent), 0 orders |
+| 20m verification | `scripts/stage_c_20m_verify.py` both stores | **250/250, 1000/1000, 250/250, 0 problems** |
+
+No source file changed for the closure run; these results therefore validate the
+same tree the matrix covered. The acceptance verdict is in
+`docs/STAGE_C_C1_C2_C7_FINAL_EVIDENCE.md`: **C1 PASS, C2 PASS, C3–C6 PASS, C7 NOT
+VERIFIED, Stage C OPEN.**
+
+## Addendum - independent reliability audit (2026-11-28)
+
+Commands actually run during the audit:
+
+```
+pytest tests/test_novamarket_execution.py tests/test_novamarket_risk.py \
+  tests/test_novamarket_portfolio.py tests/test_novamarket_at04.py \
+  tests/test_novamarket_at05.py
+# 182 passed
+
+pytest tests/test_novamarket_at06.py tests/test_novamarket_at06_end_to_end.py \
+  tests/test_novamarket_at06_runtime_integration.py \
+  tests/test_novamarket_strategies.py tests/test_novamarket_forecasting.py \
+  tests/test_stage_c_remediation.py
+# 197 passed, 35 subtests
+
+pytest tests/test_market_session_schedule.py tests/test_novamarket_marketdata.py
+# 58 passed, 7 subtests, 2 skipped (provider-network cases)
+
+pytest tests/test_novamarket_database_resilience.py tests/test_novamarket_wallet.py
+# 81 passed, 22 subtests
+```
+
+**Total: 518 passed, 64 subtests, 2 skipped, 0 failed.** The earlier 216-file
+matrix (8,189 passed / 6,426 subtests / 3 skipped) is historical and was not
+re-run. `mypy src`: clean, 729 files. `generate_api_reference.py --check`: in
+sync, 936 routes. `ruff check src`: 2,573 pre-existing findings; no ruff gate.
+
+Independent audit artifacts: `tmp/stage_c_remediation_evidence/reliability_audit.json`
+(55 checks, 52 passed, 3 session-completeness failures),
+`c7_preflight_acceptance.json` (`ready=false`), `c7_preflight_probe.json`
+(`ready=true` after the 27 November import on copies).

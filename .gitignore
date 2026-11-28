@@ -71,3 +71,7 @@ web/*.tsbuildinfo
 # which is ignored above; these guard the copies made outside it.
 /tmp_stage_c*
 /stage_c_evidence*/
+
+# Stage C C7 acceptance evidence is local-only (tmp/ already ignores it); pin
+# the report paths explicitly so future sessions cannot accidentally stage them.
+/tmp/stage_c_*/
