@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import webbrowser
 from typing import Any, Protocol, runtime_checkable
 
 from novacontrol.core.audit import AutomationAuditLog, InMemoryAutomationAuditLog
@@ -2805,12 +2806,16 @@ class LocalDesktopRunner:
         target_recipient = self._recipient_for(app_name, recipient)
         uri = self._compose_uri(app_name, target_recipient, message, subject) if target_recipient else ""
         if uri:
-            if not sys.platform.startswith("win"):
-                raise ValueError(f"{app_name.title()}'s compose link requires Windows.")
-            # os.startfile hands the URL straight to ShellExecute. Launching it
+            # os.startfile hands the URL straight to ShellExecute on Windows;
+            # the platform browser is the equivalent on Linux/macOS. Launching
             # through `cmd /c start` made cmd split the query string at `&`, so
             # Gmail opened with `?fs=1&tf=cm` and lost to/su/body entirely.
-            os.startfile(uri)  # noqa: S606 - ShellExecute opens the declared link
+            if sys.platform.startswith("win"):
+                os.startfile(uri)  # noqa: S606 - ShellExecute opens the declared link
+            elif not webbrowser.open(uri):
+                raise ValueError(
+                    f"No browser could open {app_name.title()}'s compose link."
+                )
             if _compose_link_kind(app_name) == "web":
                 # The compose page opened in the default browser; focus it, verify
                 # it, and press the declared send shortcut.

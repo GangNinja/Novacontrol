@@ -84,13 +84,13 @@ KEYEVENTF_KEYUP = 0x0002
 
 def _top_level(hwnd: int) -> int:
     """The top-level window above one of Tk's child windows."""
-    user32 = ctypes.windll.user32
+    user32 = getattr(ctypes, "windll").user32
     parent = user32.GetParent(hwnd)
     return parent or hwnd
 
 
 def _window_rect(hwnd: int) -> tuple[int, int, int, int]:
-    user32 = ctypes.windll.user32
+    user32 = getattr(ctypes, "windll").user32
     rect = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
@@ -105,7 +105,7 @@ def _is_borderless_fullscreen(hwnd: int) -> bool:
     """
     if not hwnd:
         return False
-    user32 = ctypes.windll.user32
+    user32 = getattr(ctypes, "windll").user32
     style = user32.GetWindowLongW(hwnd, GWL_STYLE) & 0xFFFFFFFF
     left, top, width, height = _window_rect(hwnd)
     screen_w = user32.GetSystemMetrics(0)
@@ -187,11 +187,11 @@ class Hotkeys:
 
     def _run(self) -> None:
         try:
-            user32 = ctypes.windll.user32
+            user32 = getattr(ctypes, "windll").user32
         except AttributeError:  # pragma: no cover - not Windows
             self.error = "global hotkeys are only available on Windows"
             return
-        self._thread_id = ctypes.windll.kernel32.GetCurrentThreadId()
+        self._thread_id = getattr(ctypes, "windll").kernel32.GetCurrentThreadId()
         combos = {
             HOTKEY_TOGGLE: (self.MOD_CONTROL | self.MOD_ALT, 0x4F),  # Ctrl+Alt+O
             HOTKEY_PAUSE: (self.MOD_CONTROL | self.MOD_ALT, 0x50),  # Ctrl+Alt+P
@@ -257,7 +257,7 @@ class HumanRecorder:
 
     def _run(self) -> None:
         try:
-            user32 = ctypes.windll.user32
+            user32 = getattr(ctypes, "windll").user32
         except AttributeError:  # pragma: no cover - not Windows
             self.error = "recording is only available on Windows"
             return
@@ -514,7 +514,7 @@ class OverlayApp:
         produce a working layered window, so only the z-order is re-asserted here.
         """
         try:
-            ctypes.windll.user32.SetWindowPos(
+            getattr(ctypes, "windll").user32.SetWindowPos(
                 self._hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             )
@@ -536,7 +536,7 @@ class OverlayApp:
         """Re-assert topmost every second; a game can knock the panel down."""
         try:
             if not self._hidden:
-                ctypes.windll.user32.SetWindowPos(
+                getattr(ctypes, "windll").user32.SetWindowPos(
                     self._hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 )
@@ -549,7 +549,7 @@ class OverlayApp:
     def _game_hwnd(self, title: str) -> int:
         """The game's own top-level window, by title (0 when it is not up)."""
         try:
-            user32 = ctypes.windll.user32
+            user32 = getattr(ctypes, "windll").user32
         except AttributeError:  # pragma: no cover - not Windows
             return 0
         found: list[int] = []
@@ -585,7 +585,7 @@ class OverlayApp:
         if not hwnd or not _is_borderless_fullscreen(hwnd):
             return ""
         try:
-            user32 = ctypes.windll.user32
+            user32 = getattr(ctypes, "windll").user32
             user32.SetForegroundWindow(hwnd)
             time.sleep(0.4)
             user32.keybd_event(VK_MENU, 0, 0, 0)

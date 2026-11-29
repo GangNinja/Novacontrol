@@ -228,7 +228,13 @@ class DeviceRegistryTests(unittest.IsolatedAsyncioTestCase):
             ),
             platform_name="Windows-test",
         )
-        report = await registry.discover()
+        # The browser probe is injected; do not make this shape test depend on
+        # the optional Playwright package being installed on the runner.
+        with mock.patch(
+            "novacontrol.computer.devices._browser_package_available",
+            return_value=True,
+        ):
+            report = await registry.discover()
         payload = report.to_dict()
         kinds = {device["kind"] for device in payload["devices"]}
         self.assertTrue({"desktop", "display", "keyboard_mouse", "browser", "phone"} <= kinds)

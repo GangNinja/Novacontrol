@@ -1694,6 +1694,7 @@ class SendAfterDraftTests(unittest.IsolatedAsyncioTestCase):
             return {"shortcut": shortcut}
 
         with patch("novacontrol.desktop.controller.os.startfile", create=True), \
+                patch("novacontrol.desktop.controller.webbrowser.open", return_value=True), \
                 patch.object(runner, "_focus_window", new=AsyncMock(return_value={"focused": True})), \
                 patch.object(runner, "_keyboard_shortcut", new=fake_shortcut):
             output = await runner._compose_message("gmail", "bob@example.com", "hi", "testing")

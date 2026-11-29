@@ -34,7 +34,7 @@ def _windows_displays() -> tuple[dict[str, Any], ...]:
     if not platform_module.system().lower().startswith("windows"):
         return ()
     try:
-        user32 = ctypes.windll.user32
+        user32 = getattr(ctypes, "windll").user32
     except Exception:
         return ()
 
@@ -89,7 +89,7 @@ def _windows_displays() -> tuple[dict[str, Any], ...]:
         return 1
 
     try:
-        callback = ctypes.WINFUNCTYPE(
+        callback = getattr(ctypes, "WINFUNCTYPE")(
             ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
         )(_callback)
         user32.EnumDisplayMonitors(None, None, callback, 0)

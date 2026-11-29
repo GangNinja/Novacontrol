@@ -64,7 +64,9 @@ const PROBE = `(() => {
     text: (el.textContent || "").trim().slice(0, 40),
     visible: r.width > 0 && r.height > 0,
     index: Array.prototype.indexOf.call(document.querySelectorAll("*"), el),
+    inputType: el.getAttribute("type") || "",
     fv: el.matches(":focus-visible"),
+    focusWithin: el.matches(":focus-within"),
     outlineStyle: cs.outlineStyle,
     outlineWidth: cs.outlineWidth,
     outer: el.outerHTML.slice(0, 80),
@@ -148,11 +150,19 @@ async function main() {
       }
       if (!el.visible) continue;
       total += 1;
-      if (!el.fv || el.outlineStyle !== "solid" || el.outlineWidth !== "2px") {
+      // Chromium leaves native date/time inputs in the mouse-modality branch:
+      // the host matches :focus-within (the inner date control owns focus)
+      // while :focus and :focus-visible stay false. Their CSS uses a
+      // :focus-within ring, so accept that state instead of a vacuous skip.
+      const dateInput = ["date", "datetime-local", "month", "time", "week"]
+        .includes(el.inputType);
+      const keyboardVisible = el.fv || (dateInput && el.focusWithin);
+      if (!keyboardVisible || el.outlineStyle !== "solid" || el.outlineWidth !== "2px") {
         failures.push({
           hop: hops, tag: el.tag, cls: el.cls, text: el.text, outer: el.outer,
           prev: prev ? `${prev.tag}.${prev.cls || "-"} (${prev.text.slice(0, 20)})` : null,
-          focusVisible: el.fv, outline: `${el.outlineStyle} ${el.outlineWidth}`,
+          inputType: el.inputType, focusVisible: el.fv, focusWithin: el.focusWithin,
+          outline: `${el.outlineStyle} ${el.outlineWidth}`,
         });
       }
       prev = el;

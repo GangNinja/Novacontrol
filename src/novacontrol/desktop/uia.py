@@ -561,7 +561,7 @@ class ComtypesUiaBackend:
             walker = None
         desktop = 0
         try:
-            desktop = int(ctypes.windll.user32.GetDesktopWindow())
+            desktop = int(getattr(ctypes, "windll").user32.GetDesktopWindow())
         except Exception:  # pragma: no cover - not Windows
             desktop = 0
         current = element

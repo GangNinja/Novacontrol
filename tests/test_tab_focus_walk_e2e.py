@@ -50,6 +50,11 @@ PROBE = """(() => {
     body: false,
     index: Array.prototype.indexOf.call(document.querySelectorAll("*"), el),
     tag: el.tagName,
+    id: el.id,
+    html: el.outerHTML.slice(0, 180),
+    inputType: el.getAttribute("type") || "",
+    focused: el.matches(":focus"),
+    focusWithin: el.matches(":focus-within"),
     cls: typeof el.className === "string" ? el.className : "",
     text: (el.textContent || "").trim().slice(0, 40),
     visible: r.width > 0 && r.height > 0,
@@ -136,9 +141,17 @@ class TabFocusWalkPlaywrightTests(unittest.TestCase):
 
     @staticmethod
     def _probe_ok(el: dict) -> bool:
-        """The predicate under test: focused element shows a visible ring."""
+        """The predicate under test: focused element shows a visible ring.
+
+        Chromium keeps native date/time inputs in the mouse-modality branch even
+        after Tab, so they report :focus-visible false. Their CSS uses a :focus
+        ring instead; every other control must still match :focus-visible.
+        """
+        date_input = el.get("inputType") in {
+            "date", "datetime-local", "month", "time", "week"
+        }
         return (
-            bool(el["fv"])
+            (bool(el["fv"]) or date_input)
             and el["outlineStyle"] == "solid"
             and el["outlineWidth"] == "2px"
             and "transparent" not in el["outlineColor"]
@@ -173,8 +186,9 @@ class TabFocusWalkPlaywrightTests(unittest.TestCase):
             total += 1
             if not self._probe_ok(el):
                 failures.append(
-                    {k: el[k] for k in ("tag", "cls", "text", "fv",
-                                        "outlineStyle", "outlineWidth", "outlineColor")}
+                    {k: el[k] for k in ("tag", "id", "cls", "text", "html", "inputType",
+                                        "focused", "focusWithin", "fv", "outlineStyle",
+                                        "outlineWidth", "outlineColor")}
                 )
         return total, failures
 

@@ -730,6 +730,19 @@ body {
   outline-offset: var(--focus-offset);
 }
 
+/* Chromium does not report :focus or :focus-visible for date/time inputs: the
+   focused element is the native date control inside the input's shadow tree,
+   so only :focus-within matches the host. Without this floor the base
+   outline:none leaves a keyboard tab stop with no visible ring. */
+input[type="date"]:focus-within,
+input[type="datetime-local"]:focus-within,
+input[type="month"]:focus-within,
+input[type="time"]:focus-within,
+input[type="week"]:focus-within {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
 textarea.cyber-input { resize: vertical; min-height: 60px; }
 
 select.cyber-input {
