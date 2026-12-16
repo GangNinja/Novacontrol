@@ -412,6 +412,7 @@ class MarketDataStore:
         *,
         asset_class: str | None = None,
         exchange: str | None = None,
+        query: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> InstrumentPage:
@@ -424,6 +425,14 @@ class MarketDataStore:
         if exchange:
             clauses.append("UPPER(exchange)=?")
             params.append(str(exchange).strip().upper())
+        needle = str(query or "").strip().upper()
+        if needle:
+            clauses.append(
+                "(UPPER(instrument_id) LIKE ? OR UPPER(symbol) LIKE ? "
+                "OR UPPER(name) LIKE ?)"
+            )
+            pattern = f"%{needle}%"
+            params.extend((pattern, pattern, pattern))
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         with self._lock:
             total = int(

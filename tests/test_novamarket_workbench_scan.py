@@ -335,6 +335,60 @@ def test_latest_price_reads_the_newest_bars_not_the_oldest_page() -> None:
     assert result["price_basis"] == "last stored 1d close"
 
 
+class _DuplicateDailyEngine(_FakeEngine):
+    """Two provider rows for the same session must not become two candles."""
+
+    def __init__(self, count: int = 35) -> None:
+        super().__init__(1)
+        self.ids = ["XNSE:LONG"]
+        self.count = count
+
+    def bars(
+        self,
+        instrument_id: str,
+        *,
+        interval: DataInterval,
+        limit: int,
+        ascending: bool,
+    ) -> _Page:
+        bars: list[OhlcvBar] = []
+        for index in range(self.count):
+            primary = _bar(instrument_id, index)
+            bars.append(primary)
+            # The newest session is left alone so the latest close stays exact.
+            if index < self.count - 1:
+                bars.append(
+                    OhlcvBar.create(
+                        instrument_id=instrument_id,
+                        provider=primary.provider,
+                        interval=DataInterval.DAY_1,
+                        open=primary.open,
+                        high=primary.high,
+                        low=primary.low,
+                        close=primary.close + Decimal("5"),
+                        currency="INR",
+                        observed_at=primary.observed_at + timedelta(hours=1),
+                        retrieved_at=primary.retrieved_at + timedelta(hours=1),
+                        source_timezone="Asia/Kolkata",
+                        volume=primary.volume,
+                        quality=DataQuality.VALID,
+                        freshness=Freshness.CLOSED_MARKET,
+                    )
+                )
+        return _Page(bars, len(bars), len(bars), 0)
+
+
+def test_duplicate_daily_sessions_are_one_chart_candle() -> None:
+    engine = _DuplicateDailyEngine()
+    result = _workbench(engine).instrument("XNSE:LONG", interval="1d")
+
+    assert result["ok"] is True
+    assert result["coverage"]["stored_bars"] == engine.count
+    assert len(result["chart"]["bars"]) == engine.count
+    assert len({bar["time"][:10] for bar in result["chart"]["bars"]}) == engine.count
+    assert result["last_price"] == round(float(_bar("XNSE:LONG", engine.count - 1).close), 4)
+
+
 class _CappedReplayEngine(_FakeEngine):
     """A series longer than the store's page cap, capped and cut off like the store."""
 

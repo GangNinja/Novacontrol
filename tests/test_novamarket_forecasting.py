@@ -194,6 +194,29 @@ class HorizonTests(unittest.TestCase):
             },
         )
 
+    def test_weekday_pre_open_cutoff_targets_that_days_session(self) -> None:
+        from zoneinfo import ZoneInfo
+
+        engine, _store = _engine()
+        ist = ZoneInfo("Asia/Kolkata")
+        instrument = {"exchange": "XNSE"}
+        # Monday 08:30 IST is before the XNSE open: Monday is the next session.
+        pre_open = datetime(2026, 12, 14, 3, 0, tzinfo=UTC)
+        target = engine._target_at(instrument, pre_open, 1).astimezone(ist)
+        self.assertEqual(target.date().isoformat(), "2026-12-14")
+        self.assertEqual(target.time().isoformat(), "15:30:00")
+        self.assertGreater(target, pre_open.astimezone(ist))
+        two = engine._target_at(instrument, pre_open, 2).astimezone(ist)
+        self.assertEqual(two.date().isoformat(), "2026-12-15")
+        # Monday 17:30 IST is after the close: Tuesday is the next session.
+        after_close = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
+        after = engine._target_at(instrument, after_close, 1).astimezone(ist)
+        self.assertEqual(after.date().isoformat(), "2026-12-15")
+        # Saturday cutoff: the next session is Monday, time of day kept.
+        weekend = datetime(2026, 12, 12, 18, 0, tzinfo=UTC)
+        monday = engine._target_at(instrument, weekend, 1)
+        self.assertEqual(monday, datetime(2026, 12, 14, 18, 0, tzinfo=UTC))
+
     def test_policy_rejects_incoherent_thresholds(self) -> None:
         with self.assertRaises(ValueError):
             ForecastPolicy(directional_threshold_pct=0)

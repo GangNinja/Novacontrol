@@ -9,11 +9,17 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from hmac import compare_digest
+from pathlib import Path
 
 #: Cookie carrying the opaque, server-side SSE session.  It is deliberately
 #: separate from the API bearer token: an EventSource request can send a cookie
 #: but cannot set an Authorization header.
 SSE_SESSION_COOKIE = "novacontrol_sse"
+
+#: Cookie carrying a short-lived loopback browser session. The launcher's admin
+#: key is exchanged for this opaque cookie server-side; it is never written into
+#: HTML or localStorage. A key pasted in Settings remains a tab-scoped fallback.
+LOCAL_SESSION_COOKIE = "novamarket_local_session"
 
 _DEVELOPMENT_ENVIRONMENTS = frozenset({"dev", "development", "local", "test", "testing"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
@@ -46,6 +52,83 @@ class AuthenticationResult:
     authenticated: bool
     principal: str = "anonymous"
     reason: str | None = None
+
+
+class LocalSessionTokens:
+    """Opaque, short-lived credentials for a loopback browser session.
+
+    Only the SHA-256 digest is retained. A session is minted by the local
+    bootstrap after the backend has proved the loopback admin credential; it
+    then authenticates ordinary REST routes, operator gates and the SSE
+    bootstrap without putting the admin key in the page HTML or localStorage.
+    """
+
+    def __init__(
+        self,
+        *,
+        ttl_seconds: int = 3600,
+        max_sessions: int = 256,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self.ttl_seconds = max(30, int(ttl_seconds))
+        self.max_sessions = max(1, int(max_sessions))
+        self._clock = clock or time.monotonic
+        self._sessions: dict[str, tuple[str, float]] = {}
+
+    @staticmethod
+    def _digest(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def _prune(self, now: float) -> None:
+        for key, (_, expires) in list(self._sessions.items()):
+            if expires <= now:
+                self._sessions.pop(key, None)
+
+    def mint(self, principal: str = "local-admin") -> str:
+        token = secrets.token_urlsafe(32)
+        now = self._clock()
+        self._prune(now)
+        while len(self._sessions) >= self.max_sessions:
+            oldest = min(self._sessions, key=lambda key: self._sessions[key][1])
+            self._sessions.pop(oldest, None)
+        self._sessions[self._digest(token)] = (str(principal), now + self.ttl_seconds)
+        return token
+
+    def principal(self, token: str | None) -> str | None:
+        if not token:
+            return None
+        key = self._digest(token)
+        row = self._sessions.get(key)
+        if row is None:
+            return None
+        principal, expires = row
+        if expires <= self._clock():
+            self._sessions.pop(key, None)
+            return None
+        return principal
+
+    def validate(self, token: str | None) -> bool:
+        return self.principal(token) is not None
+
+    def revoke(self, token: str | None) -> bool:
+        if not token:
+            return False
+        return self._sessions.pop(self._digest(token), None) is not None
+
+    def expires_in(self, token: str | None) -> int | None:
+        """Whole seconds until expiry, or ``None`` for a missing/revoked token."""
+
+        if not token:
+            return None
+        row = self._sessions.get(self._digest(token))
+        if row is None:
+            return None
+        _, expires = row
+        remaining = expires - self._clock()
+        if remaining <= 0:
+            self._sessions.pop(self._digest(token), None)
+            return None
+        return max(0, int(remaining))
 
 
 class ApiTokenAuthenticator:
@@ -89,6 +172,9 @@ class SecurityPolicy:
     #: The retired launcher literal, accepted as an EXTRA loopback-only admin
     #: credential when the owner opted in; ``None`` otherwise.
     legacy_admin_token: str | None = None
+    #: Where the admin credential came from, for diagnostics only.  It is
+    #: ``environment``, ``file`` or ``None``; the value is never included.
+    admin_token_source: str | None = None
 
 
 def _flag(value: str | None, *, default: bool = False) -> bool:
@@ -142,6 +228,20 @@ def load_security_policy(
         str(source.get("NOVACONTROL_AUTONOMY_OPERATOR_TOKEN", "") or "").strip() or None
     )
     admin_token = str(source.get("NOVACONTROL_ADMIN_TOKEN", "") or "").strip() or None
+    admin_token_source = "environment" if admin_token else None
+    # An explicit file is the supported manual-launch contract.  There is no
+    # implicit search for a predictable path: a process that was not given a
+    # credential still fails closed, exactly as before.
+    admin_token_file = (
+        str(source.get("NOVACONTROL_ADMIN_TOKEN_FILE", "") or "").strip() or None
+    )
+    if not admin_token and admin_token_file:
+        try:
+            admin_token = Path(admin_token_file).read_text(encoding="utf-8").strip() or None
+        except OSError:
+            admin_token = None
+        if admin_token:
+            admin_token_source = "file"
 
     # Explicit, development-only owner opt-in for the retired launcher literal.
     # It is ignored for any production-like environment, and the credential it
@@ -228,6 +328,7 @@ def load_security_policy(
         anonymous_local=anonymous_local,
         production_like=production_like,
         legacy_admin_token=legacy_admin_token,
+        admin_token_source=admin_token_source,
     )
 
 

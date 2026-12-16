@@ -17,6 +17,9 @@ from novacontrol.novamarket.portfolio_management.evidence import (
     ManagementSources,
     require_sources,
 )
+from novacontrol.novamarket.portfolio_management.scheduler import (
+    PortfolioManagementScheduler,
+)
 from novacontrol.novamarket.portfolio_management.models import (
     AGENT_AUTHORITY,
     AUTONOMY_AUTHORITY,
@@ -109,6 +112,7 @@ __all__ = [
     "PortfolioManagementError",
     "PortfolioManagementNotFound",
     "PortfolioManagementResourceError",
+    "PortfolioManagementScheduler",
     "PortfolioManagementService",
     "PortfolioManagementStateError",
     "PortfolioManagementStore",

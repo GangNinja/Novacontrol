@@ -35,7 +35,7 @@ Default base URL: `http://127.0.0.1:8011`.
 
 The React UI normally calls relative `/market/...` paths through the Vite proxy. A built frontend may call the API origin configured with `VITE_API_BASE_URL`.
 
-The running OpenAPI document contains **200 `/market` paths and 214 operations**. This count is a snapshot of the accepted running build; [API.md](API.md) is the exact generated route list.
+The generated reference is in sync at **966 routes**, including **593 `/market` operations across 548 unique paths**. [API.md](API.md) is the authoritative route list.
 
 ## 2. Documentation endpoints
 
@@ -54,12 +54,39 @@ These are served by the same FastAPI process. `/docs` and `/redoc` load a browse
 
 Authentication is controlled by the shared `NOVACONTROL_API_TOKEN` environment variable:
 
-- if unset, protected routes are callable under the local development posture;
+- if unset, protected routes are callable under the local development posture only when an explicit local credential/opt-in applies;
 - if set, send `Authorization: Bearer <token>`;
-- `/health` remains public;
-- the browser UI stores a token in `sessionStorage["novamarket.apiToken"]` for the tab session only.
+- `/health` remains public and reports a non-secret identity/auth handshake;
+- a loopback page exchanges `NOVACONTROL_ADMIN_TOKEN` for an opaque HttpOnly
+  `novamarket_local_session` cookie (one hour, `SameSite=Strict`, `Path=/`);
+- the admin key and local session both authorize ordinary and operator-gated
+  routes from loopback, so a separate operator token is not required there;
+- `DELETE /market/local-session` revokes the server-side session and clears the
+  cookie; after logout the UI does not auto-create another session;
+- `NOVACONTROL_ADMIN_TOKEN_FILE` is the explicit manual-launch file contract; no
+  implicit file search is performed;
+- the browser stores a paste-entered token in
+  `sessionStorage["novamarket.apiToken"]` only for a non-loopback/fallback
+  session. Loopback exchange clears that copy on success.
 
-The API does not accept the token in a query string. Do not put a real token in a URL, screenshot, log or committed file.
+The local Vite proxy injects the admin key **only** into `POST
+/market/local-session`. Ordinary REST, SSE and WebSocket requests use the
+HttpOnly cookie. The API does not accept the token in a query string. Do not put
+a real token in a URL, screenshot, log or committed file.
+
+`GET /health` identifies the process (`service`, `api_version`, `build`,
+`instance_id`, `started_at`, `origin`) and reports session/auth metadata without
+values. The UI treats a missing/old identity payload as a wrong or stale backend.
+
+### Streaming
+
+- `POST /events/session` mints the separate HttpOnly SSE cookie; a local session
+  or bearer token authenticates that call.
+- `GET /events/stream` accepts the SSE cookie, a bearer token, or a loopback
+  admin/local session; query-string tokens are refused.
+- `/ws/events` authenticates before accepting the WebSocket. Browsers use the
+  local-session cookie; non-browser clients may use a bearer token. Remote
+  clients cannot use the loopback cookie.
 
 ### CORS and origin guard
 
@@ -88,7 +115,7 @@ The table lists the main families and representative endpoints. Use [API.md](API
 | Events | `GET /market/events`, `/market/events/sources`, `POST /market/events/refresh` | Evidence-backed event feed |
 | Discovery and watchlists | `GET /market/discovery/candidates`, `POST /market/discovery/cycle`, `GET|POST /market/watchlists` | Candidate generation and persisted lists |
 | Forecasts | `GET|POST /market/forecasts`, `/market/forecasts/models`, `POST /market/forecasts/train`, `POST /market/forecasts/evaluate` | Probabilistic forecasts and evaluation |
-| Wallets and ledger | `GET /market/wallet/status`, `GET|POST /market/wallets`, `POST /market/wallets/{wallet_id}/deposit`, `/withdraw`, `POST /market/wallet/reconcile` | NovaCoin, transfers, immutable entries |
+| Wallets and ledger | `GET /market/wallet/status`, `GET /market/wallet/overview`, `GET|POST /market/wallets` (`purpose=funding|operator`), `POST /market/wallets/{wallet_id}/deposit`, `/withdraw`, `POST /market/wallet/reconcile` | NovaCoin, one primary wallet, book provenance, immutable entries |
 | Portfolios | `GET|POST /market/portfolios`, `/market/portfolios/{portfolio_id}/holdings`, `/valuation`, `/performance`, `POST .../rebalance`, `POST .../apply` | Three horizon books |
 | Risk | `GET /market/risk/status`, `/contracts`, `/decisions`, `/alerts`, `/policies`, `POST /market/risk/assess`, `POST /market/risk/stress` | Independent policy gate and alerts |
 | Strategies | `GET /market/strategies/catalog`, `GET|POST /market/strategies`, `/proposals`, `POST /market/strategies/run` | Signals, lifecycle and proposals |
@@ -96,7 +123,7 @@ The table lists the main families and representative endpoints. Use [API.md](API
 | Backtesting | `POST /market/backtests`, `POST .../start`, `/results`, `/metrics`, `/verify`, `/walk-forward`, `/sensitivity` | Point-in-time replay |
 | Shadow | `GET /market/shadow/status`, `GET|POST /market/shadow/sessions`, `POST .../start`, `/cycle`, `/track-outcomes`, `/analytics` | Non-executing observation |
 | Learning | `GET /market/learning/status`, `POST /market/learning/evidence`, `/experiments`, `/candidates/{id}/approve`, `/promote`, `POST .../rollback` | Governed improvement |
-| Overview and notifications | `GET /market/overview`, `POST /market/notifications/test` | Integrated operational overview and notification transport test |
+| Overview and notifications | `GET /market/overview`, `GET /market/notifications`, `POST /market/notifications/read`, `GET|POST /market/notifications/preferences`, `GET /market/notifications/health`, `POST /market/notifications/test` | Integrated operational overview, durable notification history/read state, channel consent and email test |
 | Workspace | `GET /market/workspace` | Legacy read-only HTML workspace; not the React UI |
 
 ## 5. Request and response conventions
@@ -202,6 +229,22 @@ Invoke-RestMethod -Method Post `
 
 This is a simulated ledger posting. It does not contact a bank, broker or payment rail.
 
+Use `purpose` to separate normal money from internal accounting records:
+
+```powershell
+# Only active primary-operator and user wallets
+curl.exe -s "http://127.0.0.1:8011/market/wallets?purpose=funding"
+
+# Normal operator view: primary, user, portfolio and clearing (no acceptance/service)
+curl.exe -s "http://127.0.0.1:8011/market/wallets?purpose=operator"
+```
+
+`purpose=funding` is the only list a portfolio-funding picker may use. A
+portfolio creation from a portfolio book, clearing, acceptance, service,
+system or inactive wallet returns `422`; the selected wallet's own balance must
+cover the amount. Acceptance and service accounts remain visible only in an
+explicit diagnostic view.
+
 ### Portfolio
 
 ```powershell
@@ -216,7 +259,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8011/market/portfolios `
   -ContentType "application/json" -Body $book
 ```
 
-Accepted horizons are `short_term`, `medium_term`, `long_term`. Funding is an explicit wallet-to-portfolio ledger movement. The API refuses insufficient funds and invalid horizon/amounts.
+Accepted horizons are `short_term`, `medium_term`, `long_term`. Funding is an explicit wallet-to-portfolio ledger movement. The API refuses insufficient funds and invalid horizon/amounts. The source must be an active primary-operator or user wallet; portfolio books, clearing, acceptance/test, service, system and inactive wallets are not valid sources. The balance check runs before the book wallet is created, so a failed request leaves no orphan.
 
 ### Risk
 
@@ -324,4 +367,4 @@ No route is considered documented merely because it appears in Swagger: the gene
 
 ### Route-count note
 
-The NM-14 report describes "372 NovaMarket routes" in its acceptance wording. The running OpenAPI document currently exposes **200 `/market` paths / 214 operations**; the generated reference's route list is the authoritative inventory. The difference is a counting convention (registered entries versus path operations), not missing endpoints or added functionality. Documentation therefore describes route families and links the generated list instead of using one ambiguous total.
+The NM-14 report describes "372 NovaMarket routes" in its acceptance wording. The current generated reference is in sync at **966 routes** and lists **593 `/market` operations across 548 unique paths**; [API.md](API.md) is the authoritative inventory. Older counts refer to earlier checkpoints and use different counting conventions, not missing endpoints or added functionality. Documentation therefore describes route families and links the generated list instead of using one ambiguous total.

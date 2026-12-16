@@ -91,6 +91,7 @@ class AutonomyPaperExecution:
         market_data: Any | None = None,
         clock: Callable[[], datetime] | None = None,
         publisher: Any | None = None,
+        authorization: Callable[[], Any] | None = None,
         submission_timeout_seconds: float = SUBMISSION_TIMEOUT_SECONDS,
         maximum_retries: int = MAX_SUBMISSION_RETRIES,
     ) -> None:
@@ -101,6 +102,7 @@ class AutonomyPaperExecution:
         self._market_data = market_data
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._publisher = publisher
+        self._authorization = authorization
         self._submission_timeout_seconds = max(1.0, float(submission_timeout_seconds))
         self._maximum_retries = max(1, int(maximum_retries))
         self._lock = asyncio.Lock()
@@ -126,6 +128,11 @@ class AutonomyPaperExecution:
 
     def set_publisher(self, publisher: Any | None) -> None:
         self._publisher = publisher
+
+    def set_authorization(self, authorization: Callable[[], Any] | None) -> None:
+        """Attach the exact, live authorization check for this execution path."""
+
+        self._authorization = authorization
 
     def _now(self) -> datetime:
         moment = self._clock()
@@ -176,7 +183,36 @@ class AutonomyPaperExecution:
                 "LEASE_INVALID",
                 "paper execution requires a valid AT-01 runtime lease",
             )
+        if not self._authorization_allowed():
+            raise AutonomyExecutionError(
+                "AUTHORIZATION_INVALID",
+                "paper execution requires a valid scoped operator authorization",
+            )
         return mode
+
+    def _authorization_allowed(self) -> bool:
+        """Re-check the exact grant at the execution gate.
+
+        The callback is wired to the campaign's scope verification.  It is
+        deliberately re-read here so a revoked, expired or re-scoped grant
+        cannot ride an older orchestrator decision.
+        """
+
+        if self._authorization is None:
+            raise AutonomyExecutionError(
+                "AUTHORIZATION_UNAVAILABLE",
+                "no scoped operator authorization check is attached to this execution path",
+            )
+        try:
+            verdict = self._authorization()
+        except Exception as exc:  # noqa: BLE001 - an unreadable grant fails closed
+            raise AutonomyExecutionError(
+                "AUTHORIZATION_UNAVAILABLE",
+                f"the execution authorization check failed: {type(exc).__name__}: {exc}",
+            ) from exc
+        if isinstance(verdict, Mapping):
+            return bool(verdict.get("allowed"))
+        return bool(verdict)
 
     async def _emit(self, kind: str, payload: Mapping[str, Any]) -> None:
         publisher = self._publisher
@@ -968,8 +1004,24 @@ class AutonomyPaperExecution:
             reasons.append(self._last_error)
         if counts.get(ExecutionIntentStatus.RECONCILIATION_REQUIRED.value, 0):
             reasons.append("one or more executions require reconciliation")
-        if str(runtime.get("mode") or "") != "autonomous":
+        mode = str(runtime.get("mode") or "")
+        authorization_attached = self._authorization is not None
+        authorization_ready = False
+        if authorization_attached:
+            try:
+                authorization_ready = self._authorization_allowed()
+            except AutonomyExecutionError:
+                authorization_ready = False
+        lease_valid = self._lease_valid(runtime)
+        if mode != "autonomous":
             reasons.append("autonomous order forwarding is inactive outside autonomous mode")
+        if not authorization_attached:
+            reasons.append("no scoped execution authorization callback is attached")
+        elif not authorization_ready:
+            reasons.append("the scoped execution authorization is not currently valid")
+        orders_possible = bool(
+            mode == "autonomous" and lease_valid and authorization_ready
+        )
         return {
             "ok": True,
             "phase": "AT-04",
@@ -980,10 +1032,12 @@ class AutonomyPaperExecution:
             "broker_connected": False,
             "execution_authority": EXECUTION_AUTHORITY,
             "risk_authority": RISK_AUTHORITY,
-            "orders_possible": True,
+            "authorization_ready": authorization_ready,
+            "execution_ready": orders_possible,
+            "orders_possible": orders_possible,
             "live_orders_possible": False,
             "runtime_mode": runtime.get("mode", "unknown"),
-            "lease_valid": self._lease_valid(runtime),
+            "lease_valid": lease_valid,
             "one_cycle_at_a_time": True,
             "counts": counts,
             "journal": {
@@ -1239,6 +1293,8 @@ class AutonomyPaperExecution:
         try:
             if self._mode() != "autonomous":
                 return {"status": "skipped", "reason": "runtime_not_autonomous"}
+            if not self._authorization_allowed():
+                return {"status": "skipped", "reason": "authorization_invalid"}
         except AutonomyExecutionError as exc:
             return {"status": "skipped", "reason": exc.code, "message": exc.message}
         recent = self._execution.store.autonomy_intents(limit=20)

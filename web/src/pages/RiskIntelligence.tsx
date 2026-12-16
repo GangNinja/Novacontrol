@@ -408,7 +408,7 @@ export function RiskIntelligencePage() {
               <CardHeader title="Portfolio evidence" subtitle="Monetary values in NC and INR (1 NC = ₹1)." />
               <Facts rows={[
                 { label: "Total value", value: `${money(latest.portfolio?.total_value_nc)} / ₹${money(latest.portfolio?.total_value_inr)}` },
-                { label: "Invested", value: `${money(latest.portfolio?.invested_nc)} / ₹${money(latest.portfolio?.invested_inr)}` },
+                { label: "Position value", value: `${money(latest.portfolio?.invested_nc)} / ₹${money(latest.portfolio?.invested_inr)}` },
                 { label: "Available cash", value: `${money(latest.portfolio?.available_cash_nc)} / ₹${money(latest.portfolio?.available_cash_inr)}` },
                 { label: "Pending exposure", value: money(latest.pending_orders?.notional_nc) },
                 { label: "Cash weight", value: weightPct(latest.capital?.cash_weight) },

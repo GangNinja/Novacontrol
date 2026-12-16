@@ -385,7 +385,7 @@ export function TradingWatchPage() {
         <Badge tone={data?.live ? "good" : "warn"}>{data?.live ? "Live" : "Not live"}</Badge>
         <span className="workbench-strip-right">
           {coverage.sample_only ? "Partial coverage · " : ""}
-          {coverage.scanned ?? 0} / {coverage.eligible ?? coverage.instruments_with_bars ?? 0} eligible · {coverage.instruments_with_bars ?? 0} with bars
+          {coverage.scanned ?? 0} / {coverage.eligible ?? coverage.instruments_with_bars ?? 0} validated historical listings · {coverage.instruments_with_bars ?? 0} with stored bars
         </span>
       </div>
 

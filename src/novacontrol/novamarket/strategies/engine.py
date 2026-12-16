@@ -788,6 +788,7 @@ class StrategyEngine:
             for item in (strategy_ids or [row.strategy_id for row in self._store.strategies(status="active", limit=500)])
         ]
         signals: list[StrategySignal] = []
+        evaluated: list[dict[str, Any]] = []
         errors: list[dict[str, str]] = []
         detail = self._portfolios.detail(portfolio_id)
         horizon_value = str(detail["portfolio"]["horizon"])
@@ -818,6 +819,7 @@ class StrategyEngine:
                     instrument_ids=instrument_ids,
                     actor=actor,
                 )
+                evaluated.extend(dict(item) for item in body.get("signals") or ())
                 signals.extend(
                     self._signal(item["signal_id"])
                     for item in body["signals"]
@@ -880,6 +882,7 @@ class StrategyEngine:
             "ok": True,
             "portfolio_id": portfolio_id,
             "signals": [item.to_dict() for item in signals],
+            "evaluated": evaluated,
             "conflicts": [item.to_dict() for item in conflicts],
             "proposals": proposals,
             "errors": errors,

@@ -86,8 +86,11 @@ code, pre, .mono { font-family: var(--mono); }
 .app-main { min-height: 100vh; margin-left: var(--sidebar-width); display: flex; flex-direction: column; transition: margin-left 180ms ease; }
 .app-shell-collapsed .app-main { margin-left: 76px; }
 .content { flex: 1; width: 100%; max-width: 1560px; margin: 0 auto; padding: 34px 38px 54px; }
+/* Opacity-only entrance: a transformed .page becomes the containing block
+   for position:fixed descendants, which pushed open modals outside the
+   viewport while the entrance animation was still running. */
 .page { animation: page-in 260ms ease both; }
-@keyframes page-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes page-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* sidebar */
 .sidebar {
@@ -120,6 +123,20 @@ code, pre, .mono { font-family: var(--mono); }
 .nav-item-active { color: #eafffa; background: linear-gradient(90deg, rgba(85, 214, 194, 0.16), rgba(85, 214, 194, 0.035)); box-shadow: inset 2px 0 0 var(--accent); }
 .nav-item-active svg { color: var(--accent); }
 .nav-ping { width: 5px; height: 5px; border-radius: 50%; margin-left: auto; background: var(--danger); box-shadow: 0 0 8px rgba(255,125,141,0.7); }
+/* Wraps instead of scrolling: the strip carries up to ten section names, and a
+   hidden horizontal scroller left the last ones unreachable on tablet widths. */
+.workspace-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: -4px 0 20px; padding: 0 0 12px; border-bottom: 1px solid var(--line); }
+.workspace-tabs > span { flex-shrink: 0; padding-right: 8px; color: var(--faint); font-family: var(--mono); font-size: 9px; letter-spacing: 1.2px; text-transform: uppercase; }
+.workspace-tab { flex-shrink: 0; border: 1px solid transparent; border-radius: 999px; padding: 6px 11px; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; transition: background 140ms ease, color 140ms ease, border-color 140ms ease; }
+.workspace-tab:hover { color: var(--text); background: rgba(126, 167, 195, 0.08); }
+.workspace-tab-active { color: var(--text); border-color: rgba(85, 214, 194, 0.34); background: rgba(85, 214, 194, 0.09); }
+@media (max-width: 700px) {
+  /* Keep every workspace section reachable without a hidden horizontal
+     scroller. Wrapping is preferable to clipping the last tabs on a phone. */
+  .workspace-tabs { margin-top: -8px; row-gap: 5px; }
+  .workspace-tabs > span { display: none; }
+  .workspace-tab { padding: 6px 10px; }
+}
 .sidebar-foot { padding: 16px 16px 20px; border-top: 1px solid var(--line); flex-shrink: 0; white-space: nowrap; overflow: hidden; }
 .paper-chip { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); background: var(--accent-dim); border: 1px solid rgba(85,214,194,0.19); padding: 5px 8px; border-radius: 6px; font-size: 9.5px; letter-spacing: 0.7px; text-transform: uppercase; font-weight: 600; margin-bottom: 10px; }
 .sidebar-foot-row { display: flex; align-items: center; justify-content: space-between; color: var(--faint); font-family: var(--mono); font-size: 9px; letter-spacing: 0.4px; }
@@ -276,8 +293,8 @@ code, pre, .mono { font-family: var(--mono); }
 .filter-row .select { min-width: 165px; }
 .input-with-action { display: flex; align-items: center; gap: 8px; }
 .input-with-action .input { flex: 1; }
-.toggle-label { display: inline-flex; align-items: center; gap: 7px; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
-.toggle-label input { accent-color: var(--accent); }
+.toggle-label { display: inline-flex; align-items: flex-start; gap: 7px; max-width: 100%; font-size: 10.5px; line-height: 1.5; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+.toggle-label input { flex: 0 0 auto; margin-top: 2px; accent-color: var(--accent); }
 .inline-warning { padding: 11px 13px; border: 1px solid rgba(231,185,111,0.18); background: rgba(231,185,111,0.055); border-radius: 8px; color: #cfb68c; font-size: 10.5px; line-height: 1.55; margin-top: 10px; }
 .inline-note { padding: 13px 14px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255,255,255,0.025); margin: 10px 0; }
 .inline-note strong { display: block; font-size: 11px; color: var(--text-soft); }
@@ -416,8 +433,9 @@ body.modal-open { overflow: hidden; }
 .notice-strip strong { color: var(--text-soft); font-weight: 500; }
 
 /* key/value and contract */
-.key-value { display: flex; align-items: baseline; justify-content: space-between; gap: 15px; padding: 9px 0; border-bottom: 1px solid rgba(148,177,208,0.07); }
+.key-value { display: flex; align-items: baseline; justify-content: space-between; gap: 15px; padding: 9px 0; border-bottom: 1px solid rgba(148,177,208,0.07); min-width: 0; }
 .key-value:last-child { border-bottom: 0; }
+.key-value dt, .key-value dd { min-width: 0; overflow-wrap: anywhere; }
 .key-value dt { color: var(--faint); font-size: 10px; }
 .key-value dd { margin: 0; color: var(--text-soft); font-size: 10.5px; text-align: right; }
 .contract-list { display: flex; flex-direction: column; gap: 9px; padding: 0 21px 17px; }
@@ -531,4 +549,20 @@ body.modal-open { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: 0.001ms !important; }
+}
+
+/* Readable advanced-panel payloads; the original JSON stays in a disclosure. */
+.structured-data { display: grid; gap: 12px; min-width: 0; }
+.structured-record { border-top: 1px solid var(--line, rgba(127, 127, 127, 0.18)); padding-top: 12px; min-width: 0; }
+.structured-record:first-child { border-top: 0; padding-top: 0; }
+.structured-record-title { margin: 0 0 8px; font-size: 0.92rem; }
+.structured-nested { min-width: 0; }
+.structured-nested > h4 { margin: 4px 0 8px; font-size: 0.82rem; letter-spacing: 0.02em; }
+.structured-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.technical-details { margin-top: 10px; }
+.technical-details > summary { cursor: pointer; color: var(--muted, inherit); font-size: 0.8rem; }
+.technical-details pre { max-height: 320px; overflow: auto; margin-top: 8px; }
+@media (max-width: 720px) {
+  .structured-data .key-value-grid { grid-template-columns: minmax(0, 1fr); }
+  .technical-details pre { max-height: 220px; }
 }

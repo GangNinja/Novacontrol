@@ -26,6 +26,7 @@ from typing import Any
 from novacontrol.novamarket.marketdata.dedupe import (
     OFFICIAL_DAILY_PROVIDERS,
     bar_session_date,
+    bar_values_match,
 )
 from novacontrol.novamarket.marketdata.models import (
     DataInterval,
@@ -210,11 +211,15 @@ def _registered_bse_instruments(store: MarketDataStore) -> dict[str, str]:
 
 
 def _same_session_bar(previous: Any, incoming: Any) -> bool:
-    """Equal OHLCV means the same session, whichever provider stored it."""
+    """Equal OHLCV means the same session, whichever provider stored it.
 
-    for name in ("open", "high", "low", "close"):
-        if getattr(previous, name, None) != getattr(incoming, name, None):
-            return False
+    OHLC uses the same one-paisa comparison as session diagnostics, so a
+    provider's floating-point tail is not misreported as a conflict.  Volume
+    remains exact: it is not a price and gets no tolerance.
+    """
+
+    if not bar_values_match(previous, incoming):
+        return False
     return bool(getattr(previous, "volume", None) == incoming.volume)
 
 

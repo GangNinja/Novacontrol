@@ -219,3 +219,109 @@ The BLOCKED pre-session entry above is historical. Current state:
   publication, ingest and verify both exchanges, re-run completeness/preflight
   and live checks, create a fresh cycle, then seek authorization only if a
   genuine BUY exists.
+
+## C7 full-session attempt — 2026-11-30
+
+- Production preflight: **ready=true** (20/0/0/3 NOT RUN/2 WARN), but the direct provider check found an NSE quote fresh at retrieval and a BSE quote last timestamped 27 November (**65.33 hours old**, beyond NM-08's 24-hour limit).
+- Both acceptance runtimes remained stopped; leases were empty and `auto_start=false`. Both autonomy configs currently have `portfolio_ids=[]`, so intended portfolios are not selected.
+- Startup authorization was not requested/granted. The campaign stopped before runtime startup. No market close, 30 November import, fresh cycle, current-day signal, risk/execution assessment, or lifecycle was claimed.
+- Acceptance databases remain unchanged and pass integrity checks. No order/fill/position was created.
+- **C7 BLOCKED; Stage C OPEN; Stage D not started.** Full evidence is in `docs/STAGE_C_C7_FULL_SESSION_ACCEPTANCE_2026_11_30.md` and `tmp/stage_c_c7_full_session_2026_11_30/`.
+
+## C7 blocker remediation and readiness revalidation — 2026-11-30
+
+Correction of the three blockers found by the 30 November C7 attempt. No runtime,
+lease, cycle, order, fill, position, portfolio creation/funding or Stage D work.
+
+| Blocker | Finding | State after remediation |
+|---|---|---|
+| BSE quote 65.33 h old | Not a mapping/cache defect: Yahoo `.BO` is a declared 900 s delayed feed and the probe ran 5 min after the open, before any Monday print existed. Re-probed: 09:20:42 IST at 09:35 and 09:44:07 IST at 09:59 (900.46 s) | Genuinely fresh quote verified inside the documented delay; NM-08's 24 h unchanged; closed markets and earlier-session prints are refused |
+| `portfolio_ids=[]` in both stores | The field had no mutation door; the pipeline silently falls back to every active portfolio | Validated setter added; XNSE → `pf_7ab7772f077b63516f76`, XBOM → `pf_e0f549adee684a9f8a56`; backups + checksums recorded; capital unchanged |
+| Preflight `ready=true` with 20 PASS / 3 NOT RUN / 2 WARN | `ready` depended only on missing daily sessions; NOT RUN/WARN were advisory and portfolio selection was never checked | Fail-closed gate over explicit mandatory prerequisites (`autonomy/readiness.py` + `novamarket/preflight.py`); the historical report now yields `ready=false` |
+
+Revalidation at 09:59 IST with the session open: **34/34 mandatory PASS, 0
+blocking, `ready=true`** (3 optional NOT RUN, 1 optional WARN). Both stores
+`integrity=ok`; no runtime, owner, lease or active cycle; `auto_start=false`;
+0 orders / 0 fills / 0 positions; four historical ledger entries per store.
+
+Unchanged constraints for the campaign itself:
+
+- The newest daily bar is still the last completed session (2026-11-27). A C7
+  lifecycle needs the 30 November close ingested and verified first.
+- A fresh session-bound cycle, a genuine actionable signal and explicit operator
+  authorization remain required; this remediation authorises none of them.
+- Yahoo remains delayed/unofficial, so a probe in the first ~15 minutes of a
+  session cannot see a current BSE print.
+
+Evidence: `tmp/stage_c_c7_blocker_remediation_2026_11_30/`.
+
+## C7 full-day campaign scheduling gate — 2026-12-01
+
+**BLOCKED before authorization.** The next common calendar session was selected, but the current preflight cannot report all mandatory checks PASS before 09:15 because its calendar and quote requirements require the exchange to be open. Do not start either runtime until the preflight timing contract is resolved without weakening fail-closed controls. No runtime was started; C7 remains NOT VERIFIED and Stage C remains OPEN. Evidence: `tmp/stage_c_c7_full_day_acceptance_2026_12_01/`.
+
+## Staged readiness and autonomous scheduling — 2026-11-30
+
+The 1 December scheduling gate is resolved as a *timing contract*: readiness is
+now staged, so Stage B (pre-market) can pass before 09:15 without a live quote,
+and Stage D (market open) re-includes the quote, timestamp, delay, freshness and
+NM-08 checks as mandatory. A deferred check is reported as `NOT RUN` with
+`deferred_to=market_open`; it is never passed and never prematurely failed. The
+full `TRADING_ELIGIBILITY` gate is unchanged, including the historical
+20 PASS / 3 NOT RUN / 2 WARN fixture blocking.
+
+Dry run at 09:05 on copies of both acceptance stores: Stage B PASS, then
+`awaiting_authorization`. At 11:00: both `OPEN`, premarket not replayed, still
+`awaiting_authorization`. 24 November: `NON_TRADING_DAY`, no precheck.
+
+Remaining acceptance gates are unchanged: an explicit operator grant, a real
+session from open to close, a genuine signal (HOLD/NO_ACTION is valid), NM-08
+approval, NM-10 paper execution, post-close official-bar ingestion and
+reconciliation. Evidence: `tmp/stage_c_autonomous_session_orchestrator/`.
+
+## Ranked universe and manual paper trading — 2026-11-30
+
+The platform now has one exchange-specific ranked universe and one manual paper
+ticket, both reusing the existing analytics and risk/execution engines.
+
+- Ranking: eligibility before scoring; nine weighted, explained components over
+  stored closed bars; Top and Bottom are independent per exchange; a short list
+  reports its empty slots instead of padding; every run is persisted with its
+  methodology version and market-data timestamp.
+- Combined universe: automatic members plus operator selections, deduplicated
+  by exchange instrument id; a ranked instrument selected again gains a second
+  source label rather than a duplicate row; removing a selection never removes
+  an automatic membership.
+- Manual ticket: preview shows the reference price, quote time, session,
+  portfolio, fees and NM-08 outcome; submission requires explicit confirmation
+  and travels as a `man_` proposal through the same NM-10 executor. Orders are
+  labelled MANUAL or AUTONOMOUS.
+- AT-02 monitoring is scoped to the persisted universe once a ranking exists.
+
+Live verification on a copy of the XNSE Stage C store: NSE top RELIANCE +62.2,
+NSE bottom empty with an explicit 20-slot shortfall, BSE empty, one stored
+statistical forecast, and a manual BUY refused by NM-08 because the forecast is
+neutral (`forecast_unreliable`). **No fill, no autonomous cycle, no C7 evidence.**
+
+Remaining gates are unchanged: a full exchange universe, a directional reliable
+forecast (or an approved manual path that still satisfies NM-08), a real session
+from open to close, post-close official ingestion and reconciliation, and
+authorization. Stage C OPEN; C7 NOT VERIFIED; Stage D not started.
+
+## Persistent service gate — 2026-11-30
+
+- [x] One host, one OS lock; duplicate start refused (exit 3).
+- [x] Per-user native supervision installed without admin and proven with
+      `schtasks /Run`.
+- [x] Status composes live PID/heartbeat; a dead process is not RUNNING.
+- [x] Crash recovery reports `recovery_count=1` without replaying decisions.
+- [x] Closed exchange produces no lease, cycle or order.
+- [x] Official NSE/BSE daily bars ingested with provenance and idempotency.
+- [x] Service page Start/Stop exercised live; server-side operator token is
+      separate from the API bearer token.
+- [ ] Automatic logon/boot survival after a real reboot.
+- [ ] One live recurring paper-only grant and its revoke.
+- [ ] A full authorized 09:00 premarket → 09:30 activation → intraday → 15:30
+      close, post-close order handling and next-session preparation.
+
+These unchecked items keep autonomy and C7 **NOT VERIFIED**. Evidence:
+`tmp/novamarket_service_acceptance/`.

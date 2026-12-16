@@ -617,6 +617,82 @@ class PipelineTests(Harness):
 
 
 @unittest.skipIf(TestClient is None, "fastapi.testclient requires httpx")
+class DecisionStateReportingTests(Harness):
+    async def test_a_current_completed_run_reports_its_source_and_data_time(self) -> None:
+        cycle_id = self._seed_cycle()
+        body = await self.pipeline.run_cycle(
+            monitoring_cycle_id=cycle_id, trigger="manual", actor="test"
+        )
+        self.assertEqual(body["status"], "completed")
+        status = self.pipeline.status()
+        self.assertEqual(status["decision_status"], "completed")
+        self.assertTrue(status["decision_current"])
+        self.assertEqual(status["source_cycle_id"], cycle_id)
+        self.assertIsNotNone(status["last_decision_at"])
+        self.assertIsNotNone(status["data_as_of"])
+
+    async def test_a_completed_cycle_triggers_one_idempotent_decision_run(self) -> None:
+        cycle_id = self._seed_cycle()
+        first = await self.pipeline.maybe_run()
+        self.assertEqual(first["status"], "run")
+        self.assertEqual(first["monitoring_cycle_id"], cycle_id)
+        self.assertEqual(len(self.pipeline.store.runs_for_cycle(cycle_id)), 1)
+        second = await self.pipeline.maybe_run()
+        self.assertEqual(second["status"], "skipped")
+        self.assertEqual(second["reason"], "cycle_already_processed")
+        self.assertEqual(len(self.pipeline.store.runs_for_cycle(cycle_id)), 1)
+
+    async def test_a_failed_cycle_is_not_consumed_as_a_decision_source(self) -> None:
+        # The harness seeds one completed cycle for the other tests.  Remove it
+        # in this temp store so the only available cycle is the failed one.
+        con = sqlite3.connect(self.path)
+        try:
+            con.execute("DELETE FROM autonomy_monitoring_cycles")
+            con.commit()
+        finally:
+            con.close()
+        self._seed_cycle(status="failed", eligible=False)
+        outcome = await self.pipeline.maybe_run()
+        self.assertEqual(outcome["status"], "skipped")
+        self.assertEqual(outcome["reason"], "no_completed_cycle")
+        self.assertEqual(self.pipeline.store.metrics()["runs"], 0)
+
+    async def test_a_stale_cycle_cannot_report_a_current_completed_decision(self) -> None:
+        cycle_id = self._seed_cycle()
+        await self.pipeline.run_cycle(
+            monitoring_cycle_id=cycle_id, trigger="manual", actor="test"
+        )
+        self.clock.now = NOW + timedelta(hours=2)
+        status = self.pipeline.status()
+        self.assertEqual(status["decision_status"], "blocked")
+        self.assertFalse(status["decision_current"])
+        self.assertIn("stale", status["decision_reason"])
+        self.assertIsNotNone(status["last_decision_at"])
+        refused = await self.pipeline.maybe_run()
+        self.assertEqual(refused["status"], "refused")
+        self.assertEqual(refused["reason"], "MONITORING_CYCLE_STALE")
+
+    async def test_a_failed_run_is_reported_failed_not_completed(self) -> None:
+        with mock.patch.object(
+            self.pipeline.store,
+            "runs",
+            return_value=[
+                {
+                    "run_id": "run_failed",
+                    "monitoring_cycle_id": self._seed_cycle(),
+                    "status": "failed",
+                    "error_code": "PIPELINE_FAILED",
+                    "error_message": "the risk engine timed out",
+                    "started_at": NOW.isoformat(),
+                }
+            ],
+        ):
+            status = self.pipeline.status()
+        self.assertEqual(status["decision_status"], "failed")
+        self.assertFalse(status["decision_current"])
+        self.assertIn("timed out", status["decision_reason"])
+
+
 class DecisionApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = TemporaryDirectory(ignore_cleanup_errors=True)
@@ -669,7 +745,15 @@ class DecisionApiTests(unittest.TestCase):
             "/market/autonomy/decisions/status", headers=self.auth
         )
         self.assertEqual(status.status_code, 200, status.text)
-        self.assertTrue(status.json()["paper_only"])
+        decision_state = status.json()
+        self.assertTrue(decision_state["paper_only"])
+        self.assertIn(
+            decision_state["decision_status"],
+            {"completed", "skipped", "blocked", "failed", "running", "never_run"},
+        )
+        self.assertIn("decision_current", decision_state)
+        self.assertIn("last_decision_at", decision_state)
+        self.assertIn("data_as_of", decision_state)
         policy = self.client.get(
             "/market/autonomy/decisions/forecast-policy", headers=self.auth
         )

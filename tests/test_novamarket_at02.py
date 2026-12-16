@@ -407,7 +407,7 @@ class MonitoringCycleTests(unittest.TestCase):
     def test_timeout_is_reported_after_retries(self) -> None:
         self._start()
         self.monitoring.save_config(MonitoringConfig(retry_max=0, cycle_timeout_seconds=5))
-        self.discovery.raises = asyncio.TimeoutError()
+        self.discovery.raises = TimeoutError()
         result = _run(self.monitoring.run_cycle())
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["error_code"], "CYCLE_TIMEOUT")
@@ -423,7 +423,11 @@ class MonitoringCycleTests(unittest.TestCase):
         self.assertEqual(result["eligible"], 1)
         self.assertEqual(result["rejected"], 2)
         detail = self.monitoring.cycle(result["cycle_id"])
-        reasons = [row["reason"] for row in detail["candidates"] if row["disposition"] == "rejected"]
+        reasons = [
+            row["reason"]
+            for row in detail["candidates"]
+            if row["disposition"] == "rejected"
+        ]
         self.assertTrue(any("duplicate" in reason for reason in reasons))
         self.assertTrue(any("blank" in reason for reason in reasons))
 
@@ -734,8 +738,10 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
             version = store._conn.execute(
                 "SELECT value FROM autonomy_meta WHERE key = 'schema_version'"
             ).fetchone()[0]
-            # Stage C R-02 adds the append-only control audit (v5).
-            self.assertEqual(version, "5")
+            # Stage C R-02 adds the control audit (v5); NM-24 adds the
+            # session-orchestrator tables (v6); monitoring separation adds the
+            # activation mode (v7).
+            self.assertEqual(version, "7")
             tables = {
                 row[0]
                 for row in store._conn.execute(
@@ -790,8 +796,10 @@ class PersistenceAndRecoveryTests(unittest.TestCase):
             version = store._conn.execute(
                 "SELECT value FROM autonomy_meta WHERE key = 'schema_version'"
             ).fetchone()[0]
-            # Stage C R-02 adds the append-only control audit (v5).
-            self.assertEqual(version, "5")
+            # Stage C R-02 adds the control audit (v5); NM-24 adds the
+            # session-orchestrator tables (v6); monitoring separation adds the
+            # activation mode (v7).
+            self.assertEqual(version, "7")
             marker = store._conn.execute(
                 "SELECT value FROM autonomy_meta WHERE key = 'at01_marker'"
             ).fetchone()[0]

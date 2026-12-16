@@ -1297,7 +1297,7 @@ class GradientForecastingService(StatisticalForecastingService):
         contract = ForecastOutput(
             forecast_id=forecast_id,
             lifecycle_id=prediction_id(
-                "gfl_", "gradient", instrument_id, chosen_horizon.value
+                "gfl_", "gradient", forecast_id
             ),
             lifecycle_stage=ConfirmationStage.INITIAL,
             instrument_id=instrument_id,

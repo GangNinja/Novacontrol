@@ -63,6 +63,7 @@ import {
   useToast,
 } from "../components/ui";
 import { AllocationBars, DonutChart, LineChart } from "../components/charts";
+import { activePortfolioRows, fundingPreview, fundingSources, selectedFundingWallet, walletRoleLabel } from "./walletOverview";
 
 const HORIZON_META: Record<string, { label: string; description: string; color: string }> = {
   short: { label: "Day Trading", description: "Intraday signals with tighter turnover and higher cash discipline.", color: "var(--accent)" },
@@ -83,12 +84,12 @@ function PortfolioTabs({ active, onChange }: { active: string; onChange: (value:
 }
 
 export function PortfoliosPage({ horizon }: { horizon: string }) {
-  const meta = HORIZON_META[horizon] || HORIZON_META.short;
+  const meta = HORIZON_META[horizonSlug(horizon)] || HORIZON_META.short;
   useDocumentTitle(`${meta.label} Portfolio`);
   const toast = useToast();
   const apiHorizon = horizonApi(horizon);
   const portfolios = useApi<any>(`/market/portfolios?horizon=${encodeURIComponent(apiHorizon)}&limit=30`);
-  const wallets = useApi<any>("/market/wallets?limit=50");
+  const wallets = useApi<any>("/market/wallets?purpose=funding&limit=50");
   const [selectedId, setSelectedId] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
@@ -99,20 +100,26 @@ export function PortfoliosPage({ horizon }: { horizon: string }) {
   const [rebalanceOpen, setRebalanceOpen] = useState(false);
   const [statusTarget, setStatusTarget] = useState<string | null>(null);
   const [pendingProposal, setPendingProposal] = useState<any | null>(null);
-  const rows = arrayFrom(portfolios.data, "portfolios");
+  const rows = activePortfolioRows(arrayFrom(portfolios.data, "portfolios"));
   const current = rows.find((row) => row.portfolio_id === selectedId) || rows[0];
   const detail = useApi<any>(current ? `/market/portfolios/${encodeURIComponent(current.portfolio_id)}` : null);
   const valuations = useApi<any>(current ? `/market/portfolios/${encodeURIComponent(current.portfolio_id)}/valuations?limit=200` : null);
   const performance = useApi<any>(current ? `/market/portfolios/${encodeURIComponent(current.portfolio_id)}/performance` : null);
   const proposals = useApi<any>(current ? `/market/portfolios/${encodeURIComponent(current.portfolio_id)}/proposals?limit=50` : null);
-  const walletRows = arrayFrom(wallets.data, "wallets");
+  const walletRows = fundingSources(arrayFrom(wallets.data, "wallets"));
+  const selectedWallet = selectedFundingWallet(walletRows, fundingWalletId);
+  const preview = fundingPreview(selectedWallet?.balance?.available, capital);
+  const canCreate = name.trim() !== "" && !!selectedWallet && preview.valid;
 
   useEffect(() => {
     if (!selectedId && rows.length) setSelectedId(rows[0].portfolio_id);
   }, [rows, selectedId]);
 
   useEffect(() => {
-    if (!fundingWalletId && walletRows.length) setFundingWalletId(walletRows[0].wallet_id);
+    if (!walletRows.some((wallet) => wallet.wallet_id === fundingWalletId)) {
+      const preferred = walletRows.find((wallet) => wallet.role === "primary_operator") || walletRows[0];
+      setFundingWalletId(preferred?.wallet_id || "");
+    }
   }, [walletRows, fundingWalletId]);
 
   const valuation = detail.data?.valuation || {};
@@ -125,13 +132,22 @@ export function PortfoliosPage({ horizon }: { horizon: string }) {
   const nextStatusAction = statusAction(String(portfolio.status || ""));
 
   const create = async () => {
+    if (!selectedWallet) {
+      toast.push("Select an eligible funding wallet first.", "error");
+      return;
+    }
+    if (!preview.valid) {
+      toast.push(preview.error || "The selected wallet cannot fund this amount.", "error");
+      return;
+    }
     setSaving(true);
     try {
       const result = await apiPost<any>("/market/portfolios", { horizon: apiHorizon, name, funding_wallet_id: fundingWalletId, capital });
-      toast.push("Portfolio created and funded from the ledger.", "success");
+      toast.push("Portfolio created and funded from the selected wallet's ledger balance.", "success");
       setCreateOpen(false);
       setName("");
       portfolios.refresh();
+      wallets.refresh();
       if (result?.portfolio?.portfolio_id) setSelectedId(result.portfolio.portfolio_id);
     } catch (error: any) {
       toast.push(error?.detail || "The portfolio could not be created.", "error");
@@ -189,12 +205,12 @@ export function PortfoliosPage({ horizon }: { horizon: string }) {
   };
 
   return (
-    <div className="page portfolio-page">
+    <div className="page portfolio-page" data-panel="portfolio">
       <PageHeader
         eyebrow={`Portfolio management / ${meta.label}`}
         title={<>{meta.label} portfolio, <em>measured end to end.</em></>}
         description={meta.description}
-        meta={<><span className="meta-item"><BriefcaseBusiness size={13} /> {rows.length} book{rows.length === 1 ? "" : "s"}</span><span className="meta-item"><Clock3 size={13} /> {valuation.at ? `Valued ${timeAgo(valuation.at)}` : "No valuation yet"}</span><span className="meta-item"><Landmark size={13} /> 1 NC = ₹1</span></>}
+        meta={<><span className="meta-item"><BriefcaseBusiness size={13} /> {rows.length} book{rows.length === 1 ? "" : "s"}</span><span className="meta-item"><Clock3 size={13} /> {valuation.total_value == null ? "No valuation yet" : valuation.stale_positions == null ? "Stale-mark status not reported" : valuation.stale_positions > 0 ? "Some marks are stale or fixture-priced" : "Valued at current marks"}</span><span className="meta-item"><Landmark size={13} /> 1 NC = ₹1</span></>}
         actions={<><Button variant="ghost" icon={<RefreshCw size={14} />} onClick={() => { portfolios.refresh(); detail.refresh(); }}>Refresh</Button>{current && nextStatusAction && <Button variant="ghost" icon={nextStatusAction === "pause" ? <Pause size={14} /> : <Play size={14} />} onClick={() => setStatusTarget(nextStatusAction)}>{nextStatusAction === "pause" ? "Pause" : "Resume"}</Button>}<Button variant="primary" icon={<FilePlus2 size={15} />} onClick={() => setCreateOpen(true)}>New book</Button></>}
       />
       <h2 className="sr-only">{meta.label} portfolio</h2>
@@ -202,8 +218,8 @@ export function PortfoliosPage({ horizon }: { horizon: string }) {
       {!rows.length && !portfolios.loading ? (
         <Card className="portfolio-empty-card">
           <EmptyState icon={<BriefcaseBusiness size={24} />} title={`No ${meta.label.toLowerCase()} portfolio yet`} description="A book is created and funded with a real ledger transfer. No capital is implied until the backend records it." action={<Button variant="primary" onClick={() => setCreateOpen(true)} icon={<Plus size={14} />}>Create and fund a book</Button>} />
-          <div className="create-prerequisites"><div><WalletCards size={15} /><span>A NovaCoin wallet</span><strong>{walletRows.length ? `${walletRows.length} available` : "None yet"}</strong></div><div><ShieldCheck size={15} /><span>Backend validation</span><strong>Required</strong></div><div><CircleDollarSign size={15} /><span>Capital</span><strong>From the wallet ledger</strong></div></div>
-          {!walletRows.length && <Button variant="secondary" onClick={() => navigate("wallet")}>Create a wallet first <ArrowRight size={13} /></Button>}
+          <div className="create-prerequisites"><div><WalletCards size={15} /><span>An eligible funding wallet</span><strong>{walletRows.length ? `${walletRows.length} available` : "None yet"}</strong></div><div><ShieldCheck size={15} /><span>Backend validation</span><strong>Required</strong></div><div><CircleDollarSign size={15} /><span>Capital</span><strong>From the selected wallet only</strong></div></div>
+          {!walletRows.length && <Button variant="secondary" onClick={() => navigate("wallet")}>Open the primary wallet <ArrowRight size={13} /></Button>}
         </Card>
       ) : current && (
         <>
@@ -220,7 +236,7 @@ export function PortfoliosPage({ horizon }: { horizon: string }) {
               <div className="hero-topline"><span className="eyebrow">Book value</span><StatusBadge value={portfolio.status || "—"} /></div>
               <div className="book-value">{valuation.total_value !== undefined ? <Money value={valuation.total_value} /> : <span className="not-funded">Unavailable</span>}</div>
               <div className="book-return"><Delta value={valuation.return_pct} /><span>return measured by the backend</span></div>
-              <div className="book-meta"><span>Cash <strong>{money(valuation.cash)}</strong></span><span>Invested <strong>{money(valuation.invested)}</strong></span></div>
+              <div className="book-meta"><span>Cash <strong>{money(valuation.cash)}</strong></span><span>Position value <strong>{money(valuation.invested)}</strong></span></div>
               <div className="book-actions"><Button variant="primary" size="sm" icon={<Sparkles size={14} />} loading={saving} onClick={rebalance}>Propose rebalance</Button><Button variant="ghost" size="sm" onClick={() => navigate("risk")} icon={<ShieldCheck size={14} />}>Risk</Button></div>
             </Card>
             <Metric label="Unrealized P&L" value={money(valuation.unrealized_pnl)} help="Mark-to-market" tone={valuation.unrealized_pnl == null ? "neutral" : num(valuation.unrealized_pnl) < 0 ? "bad" : "good"} icon={<ArrowUpRight size={16} />} />
@@ -272,10 +288,13 @@ export function PortfoliosPage({ horizon }: { horizon: string }) {
         </>
       )}
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title={`Create a ${meta.label.toLowerCase()} book`} description="The backend validates the horizon, funds the book through the ledger and records the new portfolio." footer={<><Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button><Button variant="primary" loading={saving} disabled={!name.trim() || !fundingWalletId || capital.trim() === "" || num(capital) <= 0} onClick={create}>Create and fund</Button></>}>
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title={`Fund a new ${meta.label.toLowerCase()} book`} description="One selected wallet funds one new portfolio book. The backend validates that wallet's own balance and posts one atomic ledger transfer." footer={<><Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button><Button variant="primary" loading={saving} disabled={!canCreate} onClick={create}>Create and fund</Button></>}>
         <div className="form-grid"><Field label="Book name"><TextInput value={name} onChange={(event) => setName(event.target.value)} placeholder={`${meta.label} book`} /></Field><Field label="Initial capital (INR)"><TextInput inputMode="decimal" value={capital} onChange={(event) => setCapital(event.target.value)} /></Field></div>
-        <Field label="Funding wallet" hint={walletRows.length ? "The ledger transfer is atomic; insufficient funds are refused." : "Create a wallet first."}><SelectInput value={fundingWalletId} onChange={(event) => setFundingWalletId(event.target.value)}><option value="">Choose a wallet…</option>{walletRows.map((wallet) => <option key={wallet.wallet_id} value={wallet.wallet_id}>{wallet.label || wallet.owner || wallet.wallet_id} · {money(wallet.balance?.available)}</option>)}</SelectInput></Field>
-        {!walletRows.length && <Button variant="secondary" size="sm" onClick={() => { setCreateOpen(false); navigate("wallet"); }}>Create a wallet</Button>}
+        <Field label="Destination"><div className="funding-destination"><strong>{meta.label} portfolio</strong><span>A new book, created only after the funding transfer is validated.</span></div></Field>
+        <Field label="Funding wallet" hint={walletRows.length ? "Only active operator-owned wallets are listed. Portfolio books, clearing accounts and acceptance fixtures cannot fund a book." : "No eligible funding wallet exists. Open the primary wallet and deposit first."}><SelectInput value={fundingWalletId} onChange={(event) => setFundingWalletId(event.target.value)} disabled={!walletRows.length}><option value="">Choose a funding wallet…</option>{walletRows.map((wallet) => <option key={wallet.wallet_id} value={wallet.wallet_id}>{wallet.role === "primary_operator" ? "Primary operator wallet" : (wallet.label || wallet.owner || walletRoleLabel(wallet.role))} · {money(wallet.balance?.available)}</option>)}</SelectInput></Field>
+        {selectedWallet && <div className="funding-balance-row"><div><span>Available in selected wallet</span><strong>{money(preview.available)}</strong></div><div><span>Remaining after funding</span><strong>{money(preview.remaining)}</strong></div></div>}
+        {!!selectedWallet && capital.trim() !== "" && !preview.valid && <div className="inline-warning"><strong>Cannot fund this amount.</strong> {preview.error} Balances in other wallets are never used to cover the difference.</div>}
+        {!walletRows.length && <Button variant="secondary" size="sm" onClick={() => { setCreateOpen(false); navigate("wallet"); }}>Open the primary wallet</Button>}
         <div className="inline-warning">This is simulated capital. The book is created with an explicit ledger funding transfer and no broker connection.</div>
       </Modal>
 
@@ -297,7 +316,7 @@ export function PortfolioAnalyticsPage() {
   useDocumentTitle("Portfolio Analytics");
   const overview = useApi<any>("/market/overview", { refreshMs: 60_000 });
   const portfolios = useApi<any>("/market/portfolios?limit=200");
-  const rows = arrayFrom(portfolios.data, "portfolios");
+  const rows = activePortfolioRows(arrayFrom(portfolios.data, "portfolios"));
   const summary = overview.data?.portfolios || {};
   const aggregateRows = summary.rows || [];
   return (
@@ -312,7 +331,7 @@ export function PortfolioAnalyticsPage() {
       {overview.error && <ErrorBlock message={overview.error.detail} onRetry={overview.refresh} />}
       <div className="metric-grid metric-grid-four">
         <Metric label="Total portfolio value" value={money(summary.total_value_inr)} help="Authoritative valuation" tone="accent" />
-        <Metric label="Invested capital" value={money(summary.invested_inr)} help={`${pctUnsigned(summary.exposure_pct)} exposure`} />
+        <Metric label="Position value" value={money(summary.invested_inr)} help={`${pctUnsigned(summary.exposure_pct)} exposure`} />
         <Metric label="Available cash" value={money(summary.cash_inr)} help="Inside the books" />
         <Metric label="Combined P&L" value={money(summary.pnl_inr)} help={`${pct(summary.return_pct)} weighted return`} tone={summary.pnl_inr == null ? "neutral" : num(summary.pnl_inr) < 0 ? "bad" : "good"} />
       </div>
@@ -334,7 +353,7 @@ export function PortfolioAnalyticsPage() {
             { key: "name", label: "Book", sortable: true, render: (row) => <div><strong>{row.name || row.portfolio_id}</strong><small className="table-sub">{shortId(row.portfolio_id, 14)}</small></div> },
             { key: "horizon", label: "Horizon", render: (row) => <Badge tone="neutral">{title(row.horizon)}</Badge> },
             { key: "total_value_inr", label: "Value", align: "right", sortable: true, sortValue: (row) => num(row.total_value_inr), render: (row) => <Money value={row.total_value_inr} /> },
-            { key: "invested_inr", label: "Invested", align: "right", render: (row) => <Money value={row.invested_inr} /> },
+            { key: "invested_inr", label: "Position value", align: "right", render: (row) => <Money value={row.invested_inr} /> },
             { key: "pnl_inr", label: "P&L", align: "right", render: (row) => <Money value={row.pnl_inr} /> },
             { key: "return_pct", label: "Return", align: "right", render: (row) => <Delta value={row.return_pct} /> },
             { key: "holdings", label: "Holdings", align: "right", render: (row) => row.holdings ?? "—" },

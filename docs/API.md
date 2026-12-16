@@ -62,12 +62,23 @@ This generated reference covers the REST routes registered by the NovaControl ap
 - `POST /vision/model/clear`: Remove the configured vision model; element location returns to OCR-only. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /vision/describe`: Capture the screen and describe it (vision model or window probe). *(frontend: web panel `renderGeneric`)*
 - `POST /vision/click`: Vision-locate a labeled element on screen, click it, and verify. *(frontend: web panel `renderGeneric`)*
+- `POST /market/local-session`: Exchange the loopback admin key for an opaque, HttpOnly local session cookie. *(frontend: no web panel - API/CLI or infrastructure)*
+- `DELETE /market/local-session`: Revoke the loopback local session and clear its HttpOnly cookie. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/status`: NovaMarket lifecycle, health, capabilities, dependencies and configuration. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/overview`: Integrated NM-14 operational overview with real component state, recent records, activity and audit entries. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/contracts`: NovaMarket's versioned contracts: lifecycle, events, permissions, horizons, domains and storage. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/config`: NovaMarket's resolved configuration (secret references only) and its schema. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /market/config`: Validate and apply a NovaMarket configuration change; invalid fields are refused with the reason. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /market/notifications/test`: Send one real test email through the configured NovaMarket SMTP transport. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/notifications`: Bounded notification history with delivery state, filters and pagination. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/notifications/unread-count`: Unread notification count and the persisted channel preferences. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/notifications/health`: Notification queue, retry and scheduler health. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/notifications/preferences`: Per-channel notification consent and webhook status (secret masked). *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/notifications/preferences`: Update per-channel consent and an optional HTTPS webhook. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/notifications/read`: Mark the given notifications as read. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/notifications/unread`: Mark the given notifications as unread. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/notifications/read-all`: Mark every notification as read. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/notifications/{notification_id}`: One notification by id, or 404. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /market/universe/sync`: Register the public NSE equity catalogue and its BSE listings in bulk; source coverage is reported honestly. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /market/enable`: Initialise and start NovaMarket through its real lifecycle, reporting an initialization failure. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /market/disable`: Disable NovaMarket and withdraw the capabilities, permissions and subscription it contributed. *(frontend: no web panel - API/CLI or infrastructure)*
@@ -80,6 +91,13 @@ This generated reference covers the REST routes registered by the NovaControl ap
 - `POST /market/autonomy/pause`: Pause autonomous work while retaining the runtime shell and lease; requires the operator token. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /market/autonomy/resume`: Resume a paused shell in its prior mode (or an explicitly requested monitoring/autonomous mode), subject to lease, health and paper-only checks; requires the operator token. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /market/autonomy/stop`: Disable the autonomy shell and release its lease; requires the operator token. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/service/status`: Persisted host-service status: effective running state, startup trigger, session phases, leases, authorization, reconciliation and recent errors; never RUNNING from configuration alone. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/service/logs`: Tail of the host's append-only lifecycle log; requires the autonomy operator token. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/service/start`: Start the detached persistent host with the OS lock rejecting duplicates; requires the operator token. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/service/stop`: Gracefully stop new decisions, release AT-01 leases and stop the host; requires the operator token. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/service/restart`: Gracefully restart the host through the same lock; requires the operator token. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/service/autostart`: Enable or disable the native startup trigger without deleting service data; requires the operator token. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/service/authorization/revoke`: Revoke a recurring paper-only grant by id; requires the operator token. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/autonomy/session`: Verified exchange-local session decision for an exchange (`exchange` query): open, not yet open, closed, weekend, holiday, unverified or unavailable; fail closed. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/autonomy/monitoring/contracts`: Static AT-02 capabilities, batch cap, refresh floor, cycle statuses and refusal reasons; no trading capability is claimed. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/autonomy/monitoring`: Session, scheduler, rotation, last cycle and health of the single AT-02 monitoring runner. *(frontend: no web panel - API/CLI or infrastructure)*
@@ -137,7 +155,18 @@ This generated reference covers the REST routes registered by the NovaControl ap
 - `GET /market/tradingwatch`: Momentum radar, zone board, heatmap, market flow and explicit index-options availability; query parameters: `interval`, `limit`. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/tradingwatch/watchlists`: Persisted watchlists enriched with the latest stored price and its freshness. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/tradingwatch/replay/{instrument_id}`: Historical replay cut at `end_date`, with indicator values computed only from the prefix at each cursor. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/universe`: Automatically ranked and operator-selected members per exchange, plus the deduplicated NSE+BSE company universe. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/universe/status`: Latest per-exchange and combined rankings, member counts, slot shortfalls and the active methodology. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/universe/rankings`: Latest persisted per-exchange rankings plus the combined NSE+BSE Top 20 / Bottom 20 with score contributions and both listings; query parameter: `exchange`. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/universe/refresh`: Recalculate per-exchange and combined rankings from one stored-bar snapshot; optional body `exchanges`. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/universe/instruments`: Search loaded NSE/BSE instruments with ranking, eligibility and selection state; query parameters: `query`, `exchange`, `limit`. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/universe/selections`: Add an operator-selected instrument to the combined universe without duplicating a ranked membership. *(frontend: no web panel - API/CLI or infrastructure)*
+- `DELETE /market/universe/selections/{instrument_id}`: Remove an operator selection; an automatic ranking membership is preserved. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/manual/instruments`: Search NSE/BSE paper instruments for manual order entry; query parameters: `query`, `exchange`, `limit`. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/manual/preview`: Price, session, portfolio, fee and NM-08 risk preview of a manual paper order. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/manual/orders`: Submit a confirmed manual paper order through NM-08 risk and NM-10 execution. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/wallet/status`: Ledger totals, schema version and the last reconciliation result. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/wallet/overview`: The primary operator wallet, cash, portfolio allocations, recent transactions and reconciliation state. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/wallets`: List NovaCoin wallets with available and total balances. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /market/wallets`: Create a NovaCoin wallet; it always opens with a zero balance. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /market/wallets/transfer`: Transfer NC between two wallets in one atomic, balanced transaction. *(frontend: no web panel - API/CLI or infrastructure)*
@@ -204,7 +233,8 @@ This generated reference covers the REST routes registered by the NovaControl ap
 - `GET /market/portfolios/horizons`: The three horizon policies as data. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/portfolios/{portfolio_id}`: One portfolio with its valuation, holdings and constraints. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/portfolios/{portfolio_id}/holdings`: Current holdings with weights and unpriced markers. *(frontend: no web panel - API/CLI or infrastructure)*
-- `GET /market/portfolios/{portfolio_id}/valuation`: Value the book, store a snapshot and publish the result. *(frontend: no web panel - API/CLI or infrastructure)*
+- `GET /market/portfolios/{portfolio_id}/valuation`: Current valuation without persisting a snapshot or mark. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /market/portfolios/{portfolio_id}/valuation`: Explicitly revalue the book, store one snapshot and publish it. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/portfolios/{portfolio_id}/valuations`: Stored valuation snapshots. Query parameter: `limit`. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/portfolios/{portfolio_id}/performance`: Measured performance, gated on enough observations. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /market/portfolios/{portfolio_id}/decisions`: Decision history. Query parameter: `limit`. *(frontend: no web panel - API/CLI or infrastructure)*

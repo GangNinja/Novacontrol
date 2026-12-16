@@ -84,3 +84,55 @@ Companion to `docs/STAGE_C_MASTER_REMEDIATION_REPORT.md`. The original diagnosis
 | Orders / fills / proposals / positions | **0 / 0 / 0 / 0** |
 | C7 classification | **BLOCKED — 30 NOVEMBER DATA UNAVAILABLE** |
 | Stage C | **OPEN** |
+
+## C7 full-session attempt — 2026-11-30 pre-market / early-session
+
+| Item | Result |
+|---|---|
+| Baseline | `feature/novamarket` @ `f7423795`; pre-existing changes preserved |
+| Calendar | NSE/BSE scheduled 09:15–15:30 IST; `pre_open` at 09:06; calendar coverage verified |
+| Preflight | `ready=true`; 20 PASS / 0 FAIL / 0 BLOCKED / 3 NOT RUN / 2 WARN |
+| Provider | Yahoo returned valid INR responses for XNSE `.NS` and XBOM `.BO` |
+| Quote freshness | NSE fresh (age 4.057 sec); BSE stale (65.33 h; NM-08 limit 24 h) |
+| Runtime / lease | Both stopped, empty owner/lease, auto-start disabled; no acquisition/renewal run |
+| Runtime portfolio configuration | `portfolio_ids=[]` in both isolated stores; startup readiness incomplete |
+| Operator authorization | Not requested/granted; mandatory readiness gates failed |
+| Runtime, monitoring, ingestion, cycle, risk/execution, lifecycle | Not run |
+| Database state | Integrity `ok`; hashes unchanged; 0 orders/fills/positions; four historical ledger entries per DB |
+| C7 | **BLOCKED — BSE quote stale and runtime portfolios not selected** |
+| Stage C | **OPEN**; Stage D not started |
+
+Full evidence: `docs/STAGE_C_C7_FULL_SESSION_ACCEPTANCE_2026_11_30.md` and `tmp/stage_c_c7_full_session_2026_11_30/`.
+
+## C7 blocker remediation — 2026-11-30
+
+| ID | Criterion | Confirmed root cause | Evidence | Affected files | Remediation | Tests required | Priority | Status |
+|---|---|---|---|---|---|---|---|---|
+| R-11 | C7 quote freshness (XBOM) | Yahoo `.BO` is a 900 s delayed feed and the 09:20:03 IST probe ran 5 min after the open, so no Monday BSE print existed yet and the newest observation was Friday's 15:59:58 IST close (65.33 h) | `tmp/stage_c_c7_blocker_remediation_2026_11_30/probe_bse_quote.json`; `.BO` returned 09:20:42 IST at 09:35 and 09:44:07 IST at 09:59 (900.46 s) | none (provider behaviour, mapping verified correct) | Read-only re-probe confirms the mapping and the delay; the gate now refuses an earlier-session print while the market is open and accepts a real quote only within the provider's declared delay + grace; NM-08's 24 h ceiling unchanged | Fresh/stale quote, previous-session-while-open, provider failure, delay policy | P0 | **RESOLVED — no fresh feed defect; timing explained, fresh quote verified** |
+| R-12 | C7 portfolio configuration | `autonomy_config` was seeded with `portfolio_ids='[]'` and had **no mutation door**, so the intended book was never selected; the decision pipeline silently falls back to every active portfolio | `portfolio_selection.json`; one active INR 100,000 paper portfolio per store | `autonomy/store.py` (`set_portfolio_ids`), `autonomy/portfolio_config.py` | Validated selection door (stopped/unleased only, no blank/duplicate ids, only the three columns touched); both stores set to their own exchange's portfolio with byte-identical backups and checksums | Apply/preserve/refuse; closed/unfunded/wrong-currency; unknown id; leased runtime | P0 | **FIXED — both environments configured** |
+| R-13 | C7 readiness gate | `ready = not overall_blockers`, and blockers were appended only for a missing daily session; NOT RUN/WARN were advisory and `portfolio_ids` was never checked | Historical `ready=true` with 20/0/0/3 NOT RUN/2 WARN (`pre_market_c7_preflight.json`) | `autonomy/readiness.py`, `novamarket/preflight.py`, `scripts/c7_preflight.py` (new) | Fail-closed aggregator over explicit mandatory prerequisites; unknown status → BLOCKED; missing required check → BLOCKED; every unmet item named; historical 20/3/2 fixture now yields `ready=false` | PASS/WARN/NOT RUN/BLOCKED/FAIL matrix, mandatory vs optional, justification rule, missing-required, duplicates, 20/3/2 fixture, per-exchange C7 cases | P0 | **FIXED AND VERIFIED** (34 tests) |
+
+## C7 full-day campaign — 2026-12-01 scheduling gate
+
+- Common session selected: 2026-12-01 (NSE + BSE calendars open 09:15–15:30 IST).
+- Revalidation at 10:29:53 IST on 2026-11-30: 34 mandatory PASS, no blockers; quote evidence applied only to the 2026-11-30 open session.
+- Campaign status: **BLOCKED before operator authorization**. Current preflight makes mandatory calendar and quote checks fail/block before the open, but campaign authorization must precede 09:15 for full-session coverage.
+- No runtime, lease, cycle, order, fill, position, official-bar import, or Stage D action was performed. C7 remains NOT VERIFIED; Stage C OPEN.
+- Evidence: `tmp/stage_c_c7_full_day_acceptance_2026_12_01/README.md` and `preflight_revalidation_2026_11_30.json`.
+
+## Autonomous session orchestrator — 2026-11-30
+
+| ID | Criterion | Confirmed root cause | Evidence | Affected files | Remediation | Tests required | Priority | Status |
+|---|---|---|---|---|---|---|---|---|
+| R-14 | Market-status-first daily operation | No daily authority classified an exchange before prechecks; the app auto-started the AT-01 runtime without consulting the calendar, and there was no explicit special/emergency/halt state machine | `tmp/stage_c_autonomous_session_orchestrator/README.md`; holiday dry run | `autonomy/market_status.py`, `autonomy/orchestrator.py` (new) | Ten explicit states with permitted actions and legal transitions; calendar + sourced notices; closed days run no precheck/quote/lease/runtime/cycle | Weekday/weekend/both holidays, per-exchange holiday, special/Muhurat, changed timings, emergency, halt, unavailable calendar, conflicting notices, transitions | P0 | **IMPLEMENTED — unit verified; real session NOT VERIFIED** |
+| R-15 | Preflight timing conflict | The single full gate required `calendar_coverage` and live quote PASS, which is impossible before 09:15, so a full-session authorization before the open could never pass | `tmp/stage_c_c7_full_day_acceptance_2026_12_01/`; this campaign's 09:05 dry run | `novamarket/preflight.py` | Staged readiness A–E; market-open checks explicitly DEFERRED (`NOT RUN`, optional, `deferred_to=market_open`) at stages A–C and mandatory at D/E; full gate unchanged | Stage B before open, Stage D at open, deferred rows named, full gate still blocks, stale/future/missing/wrong-mapping quotes | P0 | **RESOLVED — Stage B PASSes at 09:05 on both real environments** |
+| R-16 | Recurring paper-only operator authorization | Only a transient `operator_authorized` flag/env token existed; no persistent, scoped, revocable grant survived restarts or binding to configuration | `autonomy/authorization.py`; store audit tables | `autonomy/authorization.py`, `autonomy/store.py` | Durable grant over exchanges/portfolios/instruments + strategy/risk/execution fingerprints; recurring and paper-only enforced at construction; missing/expired/revoked/scope-change blocks; grant/revoke audited | Missing, valid, expired, not-yet-effective, revoked, scope change, exchange, portfolio, live/broker refusal, audit | P0 | **IMPLEMENTED — unit verified; no operator grant exists yet** |
+
+## Autonomous ranked universe and manual paper trading — 2026-11-30
+
+| ID | Criterion | Root cause | Evidence | Affected files | Remediation | Tests | Priority | Status |
+|---|---|---|---|---|---|---|---|---|
+| R-17 | Exchange-specific Top 20 / Bottom 20 | No ranking existed; OrderBlock/TradingWatch produced boards but nothing persisted an eligible, explained universe, and Bottom 20 had no analytic definition | `tmp/novamarket_platform_acceptance/ranking_refresh.json` | `novamarket/universe/{ranking,store,service}.py` (new) | Nine weighted components over stored closed bars, eligibility before scoring, no padding, per-exchange isolation, run history | 19 ranking/universe tests | P0 | **IMPLEMENTED — live run produced NSE top RELIANCE +62.2; full-market coverage NOT VERIFIED (1 loaded instrument)** |
+| R-18 | Additional user-selected universe | No selection store, no duplicate rule, no combined universe | `ranking_refresh.json`; unit tests | `novamarket/universe/service.py` | Durable selections merge into one exchange universe; a ranked instrument gains `USER_SELECTED` without a second row; removal keeps automatic membership | dedupe, outside-ranking, removal, persistence, mismatch | P0 | **IMPLEMENTED — unit verified** |
+| R-19 | Manual paper trading | The only order door required a pre-existing approved proposal; no manual intent, attribution or confirmation | `manual_preview_risk_blocked.json` | `novamarket/manual.py` (new), `execution/engine.py`, `service.py`, API | Manual intent is normalised, previewed with real fees and NM-08 risk, confirmed by the operator, then submitted as a `man_` proposal through the same NM-10 executor; orders carry `source=MANUAL` | 12 manual tests | P0 | **PARTIAL — preview and risk rejection verified live; no reconciled fill (NM-08 refused for a neutral forecast)** |
+| R-20 | Autonomous engine scoped to the universe | AT-02 monitoring read the whole configured universe | `ranking_refresh.json` | `service.py` (`_autonomy_universe`) | Monitoring's `universe` seam now returns persisted ranking members plus selections, falling back to configuration before any ranking exists | unit + regression | P0 | **IMPLEMENTED — not exercised in a live session** |

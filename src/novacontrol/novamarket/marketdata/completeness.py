@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -49,6 +49,14 @@ class DailyBarCompleteness:
     session_state: str
     calendar_verified: bool
     reasons: tuple[str, ...]
+    #: Every expected exchange session absent between the oldest stored bar
+    #: and the last completed session.  Holidays and weekends are excluded.
+    missing_sessions: tuple[date, ...] = ()
+    #: Weekday exchange holidays skipped by the sequence check.
+    holiday_sessions: tuple[date, ...] = ()
+    #: Sessions with more than one stored bar row.
+    duplicate_sessions: tuple[date, ...] = ()
+    session_sequence_checked: bool = False
 
     @property
     def usable(self) -> bool:
@@ -86,6 +94,12 @@ class DailyBarCompleteness:
             "session_state": self.session_state,
             "calendar_verified": self.calendar_verified,
             "reasons": list(self.reasons),
+            "missing_sessions": [day.isoformat() for day in self.missing_sessions],
+            "holiday_sessions": [day.isoformat() for day in self.holiday_sessions],
+            "duplicate_sessions": [
+                day.isoformat() for day in self.duplicate_sessions
+            ],
+            "session_sequence_checked": self.session_sequence_checked,
         }
 
 
@@ -99,6 +113,10 @@ def _verdict(
     state: SessionState | str = SessionState.UNKNOWN,
     verified: bool = False,
     reasons: Sequence[str] = (),
+    missing: Sequence[date] = (),
+    holidays: Sequence[date] = (),
+    duplicates: Sequence[date] = (),
+    sequence_checked: bool = False,
 ) -> DailyBarCompleteness:
     return DailyBarCompleteness(
         exchange=exchange,
@@ -109,6 +127,10 @@ def _verdict(
         session_state=getattr(state, "value", str(state)),
         calendar_verified=verified,
         reasons=tuple(reasons),
+        missing_sessions=tuple(missing),
+        holiday_sessions=tuple(holidays),
+        duplicate_sessions=tuple(duplicates),
+        session_sequence_checked=sequence_checked,
     )
 
 
@@ -206,7 +228,8 @@ def assess_daily_bar_completeness(
             )
         sessions.append(resolved.local(value).date())
 
-    if len(sessions) != len(set(sessions)):
+    duplicates = tuple(sorted({day for day in sessions if sessions.count(day) > 1}))
+    if duplicates:
         return _verdict(
             exchange=exchange,
             status=BarCompletenessStatus.DUPLICATE_SESSION,
@@ -218,6 +241,7 @@ def assess_daily_bar_completeness(
             reasons=(
                 f"more than one daily bar maps to the same {exchange} session",
             ),
+            duplicates=duplicates,
         )
 
     newest = max(sessions)
@@ -253,6 +277,44 @@ def assess_daily_bar_completeness(
             ),
         )
 
+    # A newest-bar check is not a sequence check.  Walk every expected session
+    # from the oldest stored bar to the last completed session, using the
+    # official calendar, so an older hole cannot hide behind a current bar.
+    stored = set(sessions)
+    window_start = min(sessions)
+    if (expected - window_start).days > 366:
+        window_start = expected - timedelta(days=366)
+    missing: list[date] = []
+    holidays: list[date] = []
+    cursor = window_start
+    while cursor <= expected:
+        if resolved.is_trading_day(cursor):
+            if cursor not in stored:
+                missing.append(cursor)
+        elif resolved.holiday_name(cursor):
+            holidays.append(cursor)
+        cursor += timedelta(days=1)
+
+    if missing:
+        first = ", ".join(day.isoformat() for day in missing[:10])
+        more = "" if len(missing) <= 10 else f" (+{len(missing) - 10} more)"
+        return _verdict(
+            exchange=exchange,
+            status=BarCompletenessStatus.MISSING_SESSION,
+            expected=expected,
+            newest=newest,
+            state=state,
+            verified=verified,
+            bar_count=len(sessions),
+            reasons=(
+                f"{len(missing)} expected {exchange} session(s) have no daily bar: "
+                f"{first}{more}",
+            ),
+            missing=missing,
+            holidays=holidays,
+            sequence_checked=True,
+        )
+
     if newest < expected:
         return _verdict(
             exchange=exchange,
@@ -266,6 +328,9 @@ def assess_daily_bar_completeness(
                 f"the last completed {exchange} session is {expected.isoformat()}, "
                 f"but the newest daily bar is {newest.isoformat()}",
             ),
+            missing=tuple(missing),
+            holidays=holidays,
+            sequence_checked=True,
         )
 
     return _verdict(
@@ -278,6 +343,8 @@ def assess_daily_bar_completeness(
         bar_count=len(sessions),
         reasons=(
             f"the newest daily bar is the last completed {exchange} session "
-            f"({newest.isoformat()})",
+            f"({newest.isoformat()}); no expected session is missing",
         ),
+        holidays=holidays,
+        sequence_checked=True,
     )

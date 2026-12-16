@@ -125,3 +125,78 @@ Evidence index: [execution journal](STAGE_C_EXECUTION_JOURNAL.md), [NSE report](
 > NSE returned no bhavcopy and BSE returned a non-bhavcopy response. The last
 > completed 27 November session was HOLD on both exchanges. Stage C remains
 > **OPEN**. See [the C7 30 November report](STAGE_C_C7_2026_11_30_ACCEPTANCE_REPORT.md).
+
+## Persistent service addendum — 30 November 2026
+
+**Status: C7 NOT VERIFIED; Stage C OPEN.** No grant was created and no real
+session was run. The host was verified on copies of both stores for supervision,
+locking, recovery, closed-market refusal, official ingestion and UI controls.
+
+| Service capability | Status | Evidence |
+|---|---|---|
+| Per-user logon supervision | PARTIAL | Task installed/ready and `schtasks /Run` started the real host; a real logon/reboot was not observed. |
+| Boot-before-logon | BLOCKED | Refused without elevation with the exact command; not executed. |
+| One instance / duplicate refusal | PASS | Second `host run` exit 3; status requires a live PID and fresh heartbeat. |
+| Non-admin install/uninstall | PASS | Installed, enabled, run and uninstalled as the normal user; data preserved. |
+| Recurring paper-only authorization | PARTIAL | Scope/expiry/revocation/fingerprint implemented and tested; no live grant, both exchanges `MISSING`. |
+| Closed market fail-closed | PASS | Both exchanges `CLOSED`, zero leases, no runtime actions. |
+| Full 09:00→15:30 lifecycle | NOT VERIFIED | `runtime_actions=false` and no grant; transitions only unit-tested. |
+| Post-close reconcile + ingestion | PARTIAL | Close/reconcile and real NSE/BSE bhavcopy ingestion observed; no live session or orders existed. |
+| Crash recovery | PASS | Forced kill → restart with `recovery_count=1`, no duplicate transition/cycle/lease/order. |
+| Truthful UI and controls | PASS / PARTIAL | DOM showed Stopped with a valid config and Running only after heartbeat; Start/Stop clicked successfully. Restart/autostart/revoke not all clicked. |
+
+See `tmp/novamarket_service_acceptance/README.md` for the full 15-row matrix,
+commands, logs and limitations. **No autonomy or C7 PASS is claimed.**
+
+## Persistent host activation update — 2026-12-09
+
+Re-measured after starting the updated host at `2026-12-09T15:43:39Z` /
+`21:13:39 IST`. The host is running. A new startup gate prevents a catch-up
+activation from importing official data. See
+`docs/COMBINED_HOST_ACTIVATION_AND_SESSION_ACCEPTANCE_2026-12-09.md`.
+
+| Criterion | Result | Evidence |
+|---|---|---|
+| Updated code in the real persistent process | **PASS** | Service `svc_12808_1796831019`, PID 12808, started 15:43:39Z; the new gate produced `deferred_operator` in the live stores. |
+| Exactly one host process tree | **PASS** | One tree: launcher 1964 → host 12808; `service.lock` held; no duplicate process or scheduler started. |
+| Heartbeat | **PASS** | 0.695 s at start; 11.9 s at the final check; under 45 s. |
+| API and UI health | **PASS** | API `/health` 200, `ui_version cd63315e8459`; UI 5175 HTTP 200; PIDs 29648/32188 unchanged. |
+| Startup catch-up gate | **PASS** | Both 2026-12-09 ingests `deferred_operator`, attempts 0, no provider call; bars 2,108 / 2,054 unchanged; 0 rows for 2026-12-09. |
+| Correct next NSE/BSE schedule | **PASS** | 2026-12-10: premarket 03:30Z, open 03:45Z, activation 04:00Z, close 10:00Z, ingest 12:30Z; calendars verified; 25 Dec holiday. |
+| Missed-session deduplication | **PASS** | Journal 46 → 50; legacy seq 30–33 and 42–43 preserved; one new XBOM `retry_premarket` notice; no duplicate occurrence. |
+| No unauthorized ingestion or financial execution | **PASS** | No provider request; no order, fill, intent, authorization or broker action. |
+| Financial state unchanged | **PASS** | Before/after snapshots identical; host stores 0 orders / 0 fills / 0 intents. |
+| Authorization still enforced | **PASS** | Both exchanges `MISSING`; no grant created; activation target fails closed. |
+| Service UI reflects runtime | **PASS** | Running, next session 10 Dec 09:15, Reconciled · CLOSED, MISSING, No Lease, Official ingestion **Deferred Operator**; desktop 1440 and mobile 390. |
+| Rankings rail layout | **PASS** | Stored 09:15 snapshot; KPI strip 6→2 columns; rail rows clean at 1440 and 390; no refresh run. |
+| Real scheduled lifecycle | **PENDING** | The 2026-12-10 09:00→15:30 session has not run; controlled tests only. |
+
+**Overall: PASS WITH LIMITATIONS — safe activation and heartbeat PASS; the
+2026-12-09 catch-up awaits explicit approval and real-session acceptance is
+PENDING. No full operational closure is claimed.**
+
+## Wallet and market-data remediation — 2026-12-09/10
+
+| Criterion | Result | Evidence |
+|---|---|---|
+| Official 2026-12-09 NSE catch-up | **PASS** | Source SHA-256 `7339d2d1…1a4a`, 2,969 rows, target bar ₹1,324.90, zero duplicate/conflict/rejected; action `passed`. |
+| Official 2026-12-09 BSE catch-up | **PASS** | Source SHA-256 `c423f01a…b281`, 5,093 rows, target bar ₹1,321.20, zero duplicate/conflict/rejected; action `passed`. |
+| Financial isolation | **PASS** | Financial-table counts/hashes identical before/after; 20 wallet rows, 46 ledger entries, signed sum ₹0.00. |
+| One normal funding source | **PASS** | `purpose=funding` returns one primary wallet at ₹0.00; acceptance/portfolio/clearing accounts excluded. |
+| Selected-wallet balance and no borrowing | **PASS in isolated tests** | Insufficient funding leaves no new wallet/book; acceptance and portfolio sources `422`; no cross-wallet debit. |
+| Live funding refusal | **PASS** | ₹1 from ₹0 primary and a portfolio-book source both `422`; no state change. |
+| Successful live funding | **PASS** | Authorized ₹1,000.00 through the active primary wallet into a new book; funded, reconciled, closed with full release, then withdrawn. Ledger 46→54 entries, signed sum 0.00; no net capital. |
+| Duplicate primary operator | **PASS in isolated test** | Engine rejects a second primary. |
+| Acceptance/test books in normal views | **PASS** | `is_test` is derived from the persisted funding-wallet role; six acceptance books are excluded from the normal summary and lists but remain in the raw diagnostic API. |
+| Desktop wallet UI 1440×900 | **PASS** | Operator capital ₹20,000; allocated operator capital ₹20,000; unallocated ₹0; clearing-funded ₹10,00,000; total paper ₹10,20,000; three active books; primary `0.00`; reconciled. Exact 1440×900 capture; `scrollWidth=1440`. |
+| Mobile wallet UI 390×844 | **PASS** | Exact 390×844 capture; `innerWidth=390`, page `scrollWidth=390`; three active books; chart `viewBox` 358×240; no page overflow. Internal tables scroll horizontally inside their cards. Operator sign-off pending. |
+| Mobile portfolio routes 390×844 | **PASS** | Short, swing and long each show exactly one active book; the closed acceptance test book is absent. Exact 390×844 captures. |
+| Closed-book exclusion | **PASS** | Closed books are absent from the active wallet overview and normal portfolio lists; raw API history is retained. Regression test passes. |
+| Full merge/delete/transfer | **BLOCKED** | Requires explicit operator approval; no mutation performed. |
+| 2026-12-10 real session | **BLOCKED** | Market CLOSED; XNSE/XBOM authorizations `MISSING`; 0 session-state rows; latest cycle `OUTSIDE_TRADING_SESSION`. No ingest/order/fill. |
+| Orphan `pfw_ea1d3e0018166d579b38` | **PASS (investigated, retained)** | Zero-balance wallet with no ledger, transaction, portfolio or idempotency reference; old code created it before a failed portfolio record. Not changed. |
+
+**No full-stage PASS is claimed.** See
+[WALLET_PORTFOLIO_AND_MARKET_DATA_REMEDIATION_2026-12-09.md](WALLET_PORTFOLIO_AND_MARKET_DATA_REMEDIATION_2026-12-09.md)
+and the final report
+[WALLET_PORTFOLIO_FINAL_ACCEPTANCE_2026-12-10.md](WALLET_PORTFOLIO_FINAL_ACCEPTANCE_2026-12-10.md).

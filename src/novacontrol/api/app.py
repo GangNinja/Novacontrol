@@ -13,14 +13,18 @@ from datetime import UTC, datetime
 from os import PathLike
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
+from fastapi import WebSocket
 from starlette.requests import Request
 from starlette.responses import Response
 
 from novacontrol.api.auth import (
+    LOCAL_SESSION_COOKIE,
     SSE_SESSION_COOKIE,
     ApiTokenAuthenticator,
+    LocalSessionTokens,
     SseSessionStore,
     load_security_policy,
 )
@@ -81,6 +85,13 @@ _ASSET_VERSION_MARKER = "__NC_ASSET_VERSION__"
 # Visible UI build stamp in the sidebar footer; same content-derived version,
 # shortened, so a stale cached page is instantly distinguishable from current UI.
 _UI_VERSION_MARKER = "__NC_UI_VERSION__"
+
+# Identity of THIS backend process.  The browser uses this to distinguish the
+# expected NovaMarket API from a stale stack or the separate NovaControl app.
+_API_SERVICE = "novamarket"
+_API_BUILD = str(os.getenv("NOVAMARKET_BUILD_ID", "") or "dev").strip() or "dev"
+_API_INSTANCE_ID = uuid4().hex
+_API_STARTED_AT = datetime.now(UTC).isoformat()
 
 # "Delete All Tasks" undo: wiped records held in memory behind one-shot tokens.
 # Process-scoped (an undo cannot reach across a restart) and time-boxed; the
@@ -411,6 +422,7 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
     )
     anonymous_local = security_policy.anonymous_local
     sse_sessions = SseSessionStore()
+    local_sessions = LocalSessionTokens()
 
     api_surface = ApiSurface.default()
     nova = NovaControlApplication(data_dir=Path(data_dir) if data_dir is not None else Path("data"))
@@ -471,6 +483,7 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
         admin_authenticator=admin_authenticator,
         legacy_admin_authenticator=legacy_admin_authenticator,
         anonymous_local=anonymous_local,
+        local_sessions=local_sessions,
     )
 
     static_dir = Path(__file__).resolve().parents[1] / "web" / "static"
@@ -509,6 +522,25 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
             or host.startswith("127.")
         )
 
+    def _is_loopback_page(request: Request) -> bool:
+        """A loopback socket peer and a loopback Host header.
+
+        The Host check stops a reverse proxy that forwards a public hostname
+        from being mistaken for a local browser; a local session cookie is
+        never validated for such a request.
+        """
+
+        if not _is_loopback_request(request):
+            return False
+        host_header = str(request.headers.get("host") or "").strip()
+        hostname = (urlsplit(f"//{host_header}").hostname or "").strip("[]").lower()
+        return hostname in {"127.0.0.1", "::1", "localhost", "testserver"}
+
+    def _local_session_principal(request: Request) -> str | None:
+        if not _is_loopback_page(request):
+            return None
+        return local_sessions.principal(request.cookies.get(LOCAL_SESSION_COOKIE))
+
     def _admin_token_authorized(value: str | None) -> bool:
         if not value:
             return False
@@ -535,6 +567,10 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
 
         if not _is_loopback_request(request):
             return False
+        # A loopback browser session is the admin-key exchange's result: it is
+        # valid only for a loopback page and carries no script-readable secret.
+        if _local_session_principal(request):
+            return True
         return _admin_token_authorized(operator_value) or _admin_token_authorized(
             _bearer_credential(authorization)
         )
@@ -551,6 +587,9 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
             return "local-admin"
         if not result.authenticated and anonymous_local and _is_loopback_request(request):
             return "local-development"
+        local_session = _local_session_principal(request)
+        if local_session:
+            return local_session
         if not result.authenticated:
             raise HTTPException(status_code=401, detail=result.reason)
         return result.principal
@@ -626,14 +665,73 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
             )
         return result.principal
 
+    def _credential_source(request: Request) -> str:
+        """Name the credential that authenticated this request, never its value."""
+
+        if _local_session_principal(request):
+            return "local-session"
+        authorization = request.headers.get("authorization")
+        if _is_loopback_request(request) and _admin_token_authorized(
+            _bearer_credential(authorization)
+        ):
+            return "admin-key"
+        if authenticator.authenticate(authorization).authenticated:
+            return "api-token"
+        if anonymous_local and _is_loopback_request(request):
+            return "anonymous-local"
+        return "none"
+
     @app.get("/health")
-    async def health() -> dict[str, str]:
+    async def health(request: Request) -> dict[str, Any]:
         # The build id belongs to liveness, not decoration: the UI files on disk
         # ARE the product (no build step), so a long-lived page can be rendering
         # CSS/JS from before an edit — which is how an already-fixed layout bug
         # keeps being reported. The page compares its own stamp against this and
         # offers a reload, so "which build am I looking at" is never a mystery.
-        return {"status": "ok", "ui_version": _static_asset_version(static_dir)}
+        #
+        # The identity/auth block is public because it lets a fresh tab prove
+        # WHICH process it reached even when its session is invalid.  It never
+        # contains a credential, a cookie value or a credential file path.
+        local_token = request.cookies.get(LOCAL_SESSION_COOKIE)
+        session_principal = _local_session_principal(request)
+        operator_value = request.headers.get("x-autonomy-operator-token")
+        authorization = request.headers.get("authorization")
+        return {
+            "status": "ok",
+            "service": _API_SERVICE,
+            "api_version": app.version,
+            "build": _API_BUILD,
+            "instance_id": _API_INSTANCE_ID,
+            "started_at": _API_STARTED_AT,
+            "origin": str(request.base_url).rstrip("/"),
+            "ui_version": _static_asset_version(static_dir),
+            "auth": {
+                "mode": (
+                    "local_admin"
+                    if admin_authenticator.enabled or legacy_admin_authenticator.enabled
+                    else "api_token"
+                    if authenticator.enabled
+                    else "anonymous_local"
+                ),
+                "api_token_configured": authenticator.enabled,
+                "admin_configured": bool(
+                    admin_authenticator.enabled or legacy_admin_authenticator.enabled
+                ),
+                "operator_configured": operator_authenticator.enabled,
+                "operator_authorization_configured": bool(
+                    operator_authenticator.enabled
+                    or admin_authenticator.enabled
+                    or legacy_admin_authenticator.enabled
+                ),
+                "admin_credential_source": security_policy.admin_token_source,
+                "credential_source": _credential_source(request),
+                "local_session_valid": bool(session_principal),
+                "local_session_expires_in": local_sessions.expires_in(local_token),
+                "operator_authorized": _autonomy_operator_authorized(
+                    operator_value, request, authorization
+                ),
+            },
+        }
 
     @app.get("/")
     async def web_app() -> Any:
@@ -1411,6 +1509,74 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
     # Keep these handlers as `def` so Starlette runs them in its worker
     # threadpool; an `async def` with a synchronous body blocks the event loop
     # and makes every concurrent read wait behind the screener.
+    @app.post("/market/local-session")
+    def market_local_session(
+        request: Request,
+        response: Response,
+        authorization: str | None = Header(default=None),
+        x_autonomy_operator_token: str | None = Header(
+            default=None, alias="X-Autonomy-Operator-Token"
+        ),
+    ) -> dict[str, Any]:
+        """Exchange the loopback admin key for an opaque, HttpOnly cookie.
+
+        The local Vite bootstrap calls this once. The browser then authenticates
+        ordinary routes, operator controls and the SSE session from the cookie;
+        the admin key is never written into HTML, localStorage or sessionStorage.
+        A non-loopback page cannot mint or use this credential.
+        """
+
+        if not _is_loopback_page(request):
+            raise HTTPException(
+                status_code=403,
+                detail="A local session can only be minted for a loopback page.",
+            )
+        if not (
+            _admin_token_authorized(_bearer_credential(authorization))
+            or _admin_token_authorized(x_autonomy_operator_token)
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="The loopback admin key is required to mint a local session.",
+            )
+        token = local_sessions.mint()
+        response.set_cookie(
+            LOCAL_SESSION_COOKIE,
+            token,
+            max_age=local_sessions.ttl_seconds,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="strict",
+            path="/",
+        )
+        return {
+            "status": "ok",
+            "mode": "local-session",
+            "expires_in": local_sessions.ttl_seconds,
+        }
+
+    @app.delete("/market/local-session")
+    def market_local_session_logout(
+        request: Request,
+        response: Response,
+    ) -> dict[str, Any]:
+        """Revoke this tab's server-side session and clear its cookie.
+
+        Reachable even after expiry on purpose: clearing a stale cookie is not
+        privileged, and the client must not be left believing it is signed in.
+        """
+
+        token = request.cookies.get(LOCAL_SESSION_COOKIE)
+        revoked = local_sessions.revoke(token)
+        response.delete_cookie(
+            LOCAL_SESSION_COOKIE,
+            path="/",
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="strict",
+        )
+        return {"status": "ok", "mode": "signed-out", "revoked": revoked}
+
     @app.get("/market/status")
     def market_status(_principal: str = Depends(require_auth)) -> dict[str, Any]:
         """NovaMarket lifecycle, health, capabilities, dependencies and config."""
@@ -1449,6 +1615,106 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
                 status_code=422, detail=str(result.get("detail") or "email delivery failed")
             )
         return result
+
+    @app.get("/market/notifications")
+    async def market_notifications(
+        limit: int = 25,
+        offset: int = 0,
+        category: str | None = None,
+        channel: str | None = None,
+        status: str | None = None,
+        unread: bool = False,
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        """Bounded, newest-first notification history with read/unread state."""
+        return nova.novamarket.notification_history(
+            limit=limit,
+            offset=offset,
+            category=category,
+            channel=channel,
+            status=status,
+            unread_only=unread,
+        )
+
+    @app.get("/market/notifications/unread-count")
+    async def market_notifications_unread(
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        return nova.novamarket.notification_unread_count()
+
+    @app.get("/market/notifications/health")
+    async def market_notifications_health(
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        return nova.novamarket.notification_delivery_health()
+
+    @app.get("/market/notifications/preferences")
+    async def market_notifications_preferences(
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        return nova.novamarket.notification_preferences()
+
+    @app.post("/market/notifications/preferences")
+    async def market_notifications_preferences_update(
+        payload: dict[str, Any], _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        channels = payload.get("channels")
+        if channels is not None:
+            if not isinstance(channels, dict):
+                raise HTTPException(status_code=422, detail="channels must be an object")
+            try:
+                nova.novamarket.set_notification_channels(channels)
+            except NovaMarketError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        webhook = payload.get("webhook")
+        if isinstance(webhook, dict):
+            try:
+                categories = webhook.get("categories")
+                if categories is not None and not (
+                    isinstance(categories, list) and all(isinstance(item, str) for item in categories)
+                ):
+                    raise HTTPException(status_code=422, detail="categories must be a list of names")
+                nova.novamarket.configure_notification_webhook(
+                    str(webhook.get("url") or ""),
+                    str(webhook.get("secret") or ""),
+                    categories,
+                )
+            except NovaMarketError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return nova.novamarket.notification_preferences()
+
+    @app.post("/market/notifications/read")
+    async def market_notifications_read(
+        payload: dict[str, Any], _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        ids = payload.get("ids")
+        if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
+            raise HTTPException(status_code=422, detail="ids must be a list of notification ids")
+        return nova.novamarket.notification_mark_read(ids)
+
+    @app.post("/market/notifications/unread")
+    async def market_notifications_unread_mark(
+        payload: dict[str, Any], _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        ids = payload.get("ids")
+        if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
+            raise HTTPException(status_code=422, detail="ids must be a list of notification ids")
+        return nova.novamarket.notification_mark_unread(ids)
+
+    @app.post("/market/notifications/read-all")
+    async def market_notifications_read_all(
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        return nova.novamarket.notification_mark_all_read()
+
+    @app.get("/market/notifications/{notification_id}")
+    async def market_notification_detail(
+        notification_id: str, _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        record = nova.novamarket.notification_detail(notification_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="notification not found")
+        return record
 
     @app.post("/market/config")
     async def market_config_update(
@@ -1696,6 +1962,129 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
             )
         except Exception as exc:  # noqa: BLE001
             raise _autonomy_http_error(exc) from exc
+
+    # ── persistent host service: status and operator controls ───────────────
+
+    @app.get("/market/service/status")
+    def market_service_status(
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        """Persisted host-service truth; never RUNNING because a config exists."""
+
+        from novacontrol.novamarket.host import api as host_api
+
+        return host_api.status_payload()
+
+    @app.get("/market/service/logs")
+    def market_service_logs(
+        lines: int = 100,
+        _principal: str = Depends(require_auth),
+        _operator: str = Depends(require_autonomy_operator),
+    ) -> dict[str, Any]:
+        """Tail of the host's append-only JSON lifecycle log."""
+
+        from novacontrol.novamarket.host import api as host_api
+
+        try:
+            return host_api.logs(lines=lines)
+        except host_api.ServiceNotConfigured as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/market/service/start")
+    def market_service_start(
+        payload: dict[str, Any] | None = None,
+        _principal: str = Depends(require_auth),
+        _operator: str = Depends(require_autonomy_operator),
+    ) -> dict[str, Any]:
+        """Start the detached host; duplicate instances are refused by its lock."""
+
+        from novacontrol.novamarket.host import api as host_api
+
+        try:
+            return host_api.start(_operator)
+        except host_api.ServiceNotConfigured as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except host_api.ServiceControlError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/market/service/stop")
+    def market_service_stop(
+        payload: dict[str, Any] | None = None,
+        _principal: str = Depends(require_auth),
+        _operator: str = Depends(require_autonomy_operator),
+    ) -> dict[str, Any]:
+        """Gracefully stop new work, release leases and stop the host."""
+
+        from novacontrol.novamarket.host import api as host_api
+
+        reason = str((payload or {}).get("reason") or "operator stop")
+        try:
+            return host_api.stop(_operator, reason)
+        except host_api.ServiceNotConfigured as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except host_api.ServiceControlError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/market/service/restart")
+    def market_service_restart(
+        payload: dict[str, Any] | None = None,
+        _principal: str = Depends(require_auth),
+        _operator: str = Depends(require_autonomy_operator),
+    ) -> dict[str, Any]:
+        """Graceful restart; the replacement process takes the same lock."""
+
+        from novacontrol.novamarket.host import api as host_api
+
+        reason = str((payload or {}).get("reason") or "operator restart")
+        try:
+            return host_api.restart(_operator, reason)
+        except host_api.ServiceNotConfigured as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except host_api.ServiceControlError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/market/service/autostart")
+    def market_service_autostart(
+        payload: dict[str, Any] | None = None,
+        _principal: str = Depends(require_auth),
+        _operator: str = Depends(require_autonomy_operator),
+    ) -> dict[str, Any]:
+        """Enable/disable the native startup trigger without touching data."""
+
+        from novacontrol.novamarket.host import api as host_api
+
+        body = payload or {}
+        if not isinstance(body.get("enabled"), bool):
+            raise HTTPException(status_code=422, detail="body requires boolean 'enabled'")
+        try:
+            return host_api.autostart(bool(body["enabled"]), _operator)
+        except host_api.ServiceNotConfigured as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except host_api.ServiceControlError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/market/service/authorization/revoke")
+    def market_service_authorization_revoke(
+        payload: dict[str, Any] | None = None,
+        _principal: str = Depends(require_auth),
+        _operator: str = Depends(require_autonomy_operator),
+    ) -> dict[str, Any]:
+        """Revoke a recurring grant; the next tick must refuse activation."""
+
+        from novacontrol.novamarket.host import api as host_api
+
+        body = payload or {}
+        identifier = str(body.get("authorization_id") or "").strip()
+        if not identifier:
+            raise HTTPException(status_code=422, detail="authorization_id is required")
+        try:
+            return host_api.revoke_authorization(
+                authorization_id=identifier,
+                reason=str(body.get("reason") or "operator revocation"),
+                actor=_operator,
+            )
+        except host_api.ServiceNotConfigured as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     # ── AT-02: session-aware monitoring and discovery (read + monitoring only) ─
 
@@ -2556,16 +2945,29 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
         """Ledger totals, schema version and the last reconciliation result."""
         return nova.novamarket.wallet_status()
 
+    @app.get("/market/wallet/overview")
+    async def market_wallet_overview(
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        """One read-only operator view of the primary wallet and its books."""
+        try:
+            return nova.novamarket.wallet_overview()
+        except Exception as exc:  # noqa: BLE001 - the mapper names the status
+            raise _wallet_http_error(exc) from exc
+
     @app.get("/market/wallets")
     def market_wallets(
         owner: str | None = None,
+        purpose: str = "",
         limit: int = 100,
         offset: int = 0,
         _principal: str = Depends(require_auth),
     ) -> dict[str, Any]:
-        """List NovaCoin wallets with their available and total balances."""
+        """List NovaCoin wallets; ``purpose=funding`` returns only spendable sources."""
         try:
-            return nova.novamarket.wallets_list(owner=owner, limit=limit, offset=offset)
+            return nova.novamarket.wallets_list(
+                owner=owner, purpose=purpose, limit=limit, offset=offset
+            )
         except Exception as exc:  # noqa: BLE001 - the mapper names the status
             raise _wallet_http_error(exc) from exc
 
@@ -3148,7 +3550,7 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
         """Generate one NM-06, PI-05, PI-06, PI-07 or PI-08 forecast."""
         try:
             as_of = _forecast_as_of(payload.get("as_of"))
-            return await nova.novamarket.forecast_generate(
+            result = await nova.novamarket.forecast_generate(
                 str(payload.get("instrument_id") or ""),
                 str(payload.get("horizon") or ""),
                 statistical=str(payload.get("engine") or "").lower() == "statistical",
@@ -3168,6 +3570,12 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
                 news_events=payload.get("news_events") or (),
                 regime=str(payload.get("regime") or ""),
             )
+            # A forecast is an immutable stored record.  Returning HTTP 200 for
+            # one the store refused would let the UI claim it was saved and then
+            # disappear from history on the next read.
+            if isinstance(result, dict) and result.get("persisted") is False:
+                raise RuntimeError("the forecast could not be persisted; nothing was returned")
+            return result
         except Exception as exc:  # noqa: BLE001
             raise _forecast_http_error(exc) from exc
 
@@ -3704,9 +4112,19 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
     async def market_portfolio_valuation(
         portfolio_id: str, _principal: str = Depends(require_auth)
     ) -> dict[str, Any]:
-        """Value the book, store a snapshot and publish the result."""
+        """Current valuation, calculated in memory; a GET stores nothing."""
         try:
-            return await nova.novamarket.portfolio_valuation(portfolio_id)
+            return nova.novamarket.portfolio_valuation(portfolio_id)
+        except Exception as exc:  # noqa: BLE001
+            raise _portfolio_http_error(exc) from exc
+
+    @app.post("/market/portfolios/{portfolio_id}/valuation")
+    async def market_portfolio_valuation_update(
+        portfolio_id: str, _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        """Explicitly revalue the book, store one snapshot and publish it."""
+        try:
+            return await nova.novamarket.portfolio_valuation_update(portfolio_id)
         except Exception as exc:  # noqa: BLE001
             raise _portfolio_http_error(exc) from exc
 
@@ -4365,15 +4783,17 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
     async def market_instruments(
         asset_class: str | None = None,
         exchange: str | None = None,
+        q: str | None = None,
         limit: int = 100,
         offset: int = 0,
         _principal: str = Depends(require_auth),
     ) -> dict[str, Any]:
-        """The registered canonical instrument catalogue."""
+        """The registered canonical instrument catalogue, optionally searched."""
         try:
             return nova.novamarket.market_instruments(
                 asset_class=asset_class,
                 exchange=exchange,
+                query=q,
                 limit=limit,
                 offset=offset,
             )
@@ -4541,6 +4961,117 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
             )
         except Exception as exc:  # noqa: BLE001 - the mapper names the status
             raise _market_http_error(exc) from exc
+
+    # ── NM-24: ranked universe and manual paper trading ──────────────────────
+    # The ranking is a read over the SAME stored bars the workbench uses; the
+    # manual order is a proposal that still passes NM-08 and NM-10.
+    def _universe_error(exc: Exception) -> Any:
+        from fastapi import HTTPException
+
+        code = getattr(exc, "code", "UNIVERSE_ERROR") or "UNIVERSE_ERROR"
+        return HTTPException(
+            status_code=422, detail={"error": code, "message": str(exc)}
+        )
+
+    @app.get("/market/universe")
+    def market_universe(_principal: str = Depends(require_auth)) -> dict[str, Any]:
+        """Automatic + operator-selected universes per exchange and the deduplicated NSE+BSE company universe."""
+        return nova.novamarket.market_universe()
+
+    @app.get("/market/universe/status")
+    def market_universe_status(_principal: str = Depends(require_auth)) -> dict[str, Any]:
+        """Latest per-exchange and combined rankings, membership counts and methodology."""
+        return nova.novamarket.market_universe_status()
+
+    @app.get("/market/universe/rankings")
+    def market_universe_rankings(
+        exchange: str = "", _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        """Latest persisted per-exchange rankings plus the combined NSE+BSE Top 20 / Bottom 20."""
+        return nova.novamarket.market_rankings(exchange=exchange)
+
+    @app.post("/market/universe/refresh")
+    def market_universe_refresh(
+        payload: dict[str, Any] | None = None,
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        """Recalculate per-exchange and combined rankings from one stored-bar snapshot."""
+        exchanges = (payload or {}).get("exchanges")
+        return nova.novamarket.market_universe_refresh(exchanges=exchanges)
+
+    @app.get("/market/universe/instruments")
+    def market_universe_instruments(
+        query: str = "",
+        exchange: str = "",
+        limit: int = 25,
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        """Search loaded NSE/BSE instruments with ranking and selection state."""
+        return nova.novamarket.market_universe_search(
+            query=query, exchange=exchange, limit=limit
+        )
+
+    @app.post("/market/universe/selections")
+    def market_universe_select(
+        payload: dict[str, Any], _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        """Add an operator-selected instrument (never duplicates a ranked one)."""
+        try:
+            return nova.novamarket.market_universe_select(
+                str(payload.get("instrument_id") or ""),
+                exchange=str(payload.get("exchange") or ""),
+                actor=_principal,
+            )
+        except ValueError as exc:
+            raise _universe_error(exc) from exc
+
+    @app.delete("/market/universe/selections/{instrument_id}")
+    def market_universe_unselect(
+        instrument_id: str, _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        """Remove an operator selection; a ranked membership is untouched."""
+        try:
+            return nova.novamarket.market_universe_unselect(instrument_id)
+        except ValueError as exc:
+            raise _universe_error(exc) from exc
+
+    @app.get("/market/manual/instruments")
+    def market_manual_instruments(
+        query: str = "",
+        exchange: str = "",
+        limit: int = 25,
+        _principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        """Search NSE/BSE paper instruments for manual order entry."""
+        return nova.novamarket.manual_instruments(
+            query=query, exchange=exchange, limit=limit
+        )
+
+    @app.post("/market/manual/preview")
+    async def market_manual_preview(
+        payload: dict[str, Any], _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        """Price, session, portfolio, fee and NM-08 risk before confirmation."""
+        try:
+            return await nova.novamarket.manual_preview({**payload, "actor": _principal})
+        except ValueError as exc:
+            raise _universe_error(exc) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise _paper_http_error(exc) from exc
+
+    @app.post("/market/manual/orders")
+    async def market_manual_order(
+        payload: dict[str, Any], _principal: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        """Submit a confirmed manual paper order through NM-08 and NM-10."""
+        try:
+            return await nova.novamarket.manual_submit(
+                {**payload, "actor": _principal}
+            )
+        except ValueError as exc:
+            raise _universe_error(exc) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise _paper_http_error(exc) from exc
 
     @app.get("/market/orderblock")
     async def market_orderblock(
@@ -13119,8 +13650,41 @@ def create_app(*, data_dir: str | Path | None = None) -> Any:
         except Exception as exc:  # noqa: BLE001
             raise _learning_http_error(exc) from exc
 
+    def _websocket_principal(websocket: Any) -> str | None:
+        """Authenticate a WebSocket handshake before accepting it.
+
+        Browsers cannot set an Authorization header on WebSocket, so the same
+        loopback HttpOnly local-session cookie and the same bearer/operator
+        credentials used by REST are accepted here.  A cookie is only consulted
+        for a loopback peer AND loopback Host, exactly as for HTTP.
+        """
+
+        if websocket.headers.get("sec-fetch-site", "").strip().lower() == "cross-site":
+            return None
+        result = authenticator.authenticate(websocket.headers.get("authorization"))
+        if result.authenticated:
+            return result.principal
+        if _is_loopback_page(websocket):
+            local = local_sessions.principal(
+                websocket.cookies.get(LOCAL_SESSION_COOKIE)
+            )
+            if local:
+                return local
+            if _admin_token_authorized(
+                _bearer_credential(websocket.headers.get("authorization"))
+            ) or _admin_token_authorized(
+                websocket.headers.get("x-autonomy-operator-token")
+            ):
+                return "local-admin"
+        if anonymous_local and _is_loopback_request(websocket):
+            return "local-development"
+        return None
+
     @app.websocket("/ws/events")
     async def events(websocket: WebSocket) -> None:
+        if not _websocket_principal(websocket):
+            await websocket.close(code=1008, reason="Authentication required")
+            return
         await websocket.accept()
         await websocket.send_json({"type": "connected", "service": "novacontrol"})
         try:

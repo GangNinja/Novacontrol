@@ -51,6 +51,19 @@ class SecurityConfigurationTests(unittest.TestCase):
         self.assertTrue(policy.anonymous_local)
         self.assertFalse(policy.require_auth)
 
+    def test_an_explicit_admin_token_file_is_the_supported_manual_contract(self) -> None:
+        with TemporaryDirectory() as tmp:
+            token_path = Path(tmp) / "admin-token"
+            token_path.write_text("f" * 40, encoding="utf-8")
+            policy = load_security_policy(
+                environ={
+                    "NOVACONTROL_ENV": "development",
+                    "NOVACONTROL_ADMIN_TOKEN_FILE": str(token_path),
+                }
+            )
+        self.assertEqual(policy.admin_token, "f" * 40)
+        self.assertEqual(policy.admin_token_source, "file")
+
     def test_production_requires_a_long_api_token(self) -> None:
         with self.assertRaises(SecurityConfigurationError):
             load_security_policy(environ={"NOVACONTROL_ENV": "production"})

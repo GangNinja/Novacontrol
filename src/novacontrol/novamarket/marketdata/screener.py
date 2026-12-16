@@ -528,9 +528,17 @@ class MarketBoard:
         priced = [row for row in stocks if row["price"] is not None]
         priced_listings = [row for row in listings if row["price"] is not None]
         changes = [row["change_pct"] for row in priced if row["change_pct"] is not None]
+        listing_changes = [
+            row["change_pct"]
+            for row in priced_listings
+            if row["change_pct"] is not None
+        ]
         gainers = len([value for value in changes if value > 0])
         losers = len([value for value in changes if value < 0])
         unchanged = len([value for value in changes if value == 0])
+        gainers_listings = len([value for value in listing_changes if value > 0])
+        losers_listings = len([value for value in listing_changes if value < 0])
+        unchanged_listings = len([value for value in listing_changes if value == 0])
         volumes = [row["volume"] for row in stocks if row["volume"] is not None]
         by_market_cap: dict[str, dict[str, Any]] = {}
         for tier in ("large", "mid", "small", "unclassified"):
@@ -559,6 +567,12 @@ class MarketBoard:
         return {
             "listings": len(listings),
             "stocks": len(stocks),
+            # Explicit names for the two populations.  ``stocks``/``quotes_available``
+            # are company-level; ``listings``/``quotes_available_listings`` keep the
+            # separate exchange observations.  A dual-listed company is one stock
+            # and two listings.
+            "quoted_stocks": len(priced),
+            "quoted_listings": len(priced_listings),
             "quotes_available": len(priced),
             "quotes_missing": len(stocks) - len(priced),
             "quotes_available_listings": len(priced_listings),
@@ -567,6 +581,12 @@ class MarketBoard:
             "gainers": gainers,
             "losers": losers,
             "unchanged": unchanged,
+            "gainers_stocks": gainers,
+            "losers_stocks": losers,
+            "unchanged_stocks": unchanged,
+            "gainers_listings": gainers_listings,
+            "losers_listings": losers_listings,
+            "unchanged_listings": unchanged_listings,
             "advance_decline_ratio": round(gainers / losers, 2) if losers else None,
             "average_change_pct": round(sum(changes) / len(changes), 2) if changes else None,
             "median_change_pct": (

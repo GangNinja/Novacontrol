@@ -237,31 +237,45 @@ class PortfolioEngine:
             ),
         }
 
-    def _refresh_positions(
+    def _mark_positions(
         self, record: PortfolioRecord, at: datetime
     ) -> tuple[list[Position], int]:
-        """Price every open position; missing prices stay stale, never invented."""
-        stale = 0
+        """Price open positions in memory; a holdings read never writes.
+
+        The stored row keeps its last persisted valuation mark.  The response
+        gets a copy carrying the newest observable, so mark-to-market stays
+        accurate without turning a GET into a portfolio mutation.
+        """
+        positions: list[Position] = []
         for position in self._store.positions(record.portfolio_id):
             price, observed, _problem = self._price(position.instrument_id)
-            if price is None or observed is None:
-                stale += 1
-                continue
-            if position.last_price != price or position.priced_at != observed:
-                self._store.upsert_position(
-                    replace(
-                        position,
-                        last_price=price,
-                        priced_at=observed,
-                        updated_at=at,
-                    )
-                )
-        positions = self._store.positions(record.portfolio_id)
+            if price is not None and observed is not None:
+                position = replace(position, last_price=price, priced_at=observed)
+            positions.append(position)
+        stale = 0
         for position in positions:
             if position.priced_at is None:
                 stale += 1
             elif (at - position.priced_at).total_seconds() / 3600.0 > self.max_price_age_hours:
                 stale += 1
+        return positions, stale
+
+    def _refresh_positions(
+        self, record: PortfolioRecord, at: datetime
+    ) -> tuple[list[Position], int]:
+        """Persist changed marks for the explicit valuation path."""
+        stored = {p.instrument_id: p for p in self._store.positions(record.portfolio_id)}
+        positions, stale = self._mark_positions(record, at)
+        for position in positions:
+            previous = stored.get(position.instrument_id)
+            if previous is None:
+                continue
+            if (
+                previous.last_price == position.last_price
+                and previous.priced_at == position.priced_at
+            ):
+                continue
+            self._store.upsert_position(replace(position, updated_at=at))
         return positions, stale
 
     def _history_totals(self, portfolio_id: str) -> list[Decimal]:
@@ -329,6 +343,21 @@ class PortfolioEngine:
         moment = at or self._now()
         portfolio_id = portfolio_id_for(chosen, funding, label)
         wallet_id = "pfw_" + portfolio_id[3:]
+        try:
+            funding_body = self._wallets.wallet(funding)
+        except Exception as exc:  # noqa: BLE001
+            raise PortfolioValidationError(
+                f"the funding wallet {funding} is not usable: {exc}"
+            ) from exc
+        funding_wallet = dict(funding_body.get("wallet") or {})
+        if not bool(funding_wallet.get("funding_eligible")):
+            role = str(funding_wallet.get("role") or "unknown")
+            raise PortfolioValidationError(
+                f"wallet {funding} is a {role} account, not an eligible operator "
+                "funding source; portfolio funding must use an active user-owned "
+                "wallet, never a portfolio book, clearing account, acceptance "
+                "fixture or service environment"
+            )
         existing = self._store.portfolio(portfolio_id)
         if existing is not None and amount != existing.initial_capital:
             raise PortfolioValidationError(
@@ -337,34 +366,17 @@ class PortfolioEngine:
                 f"({money_text(amount)} NC) needs a different name or horizon"
             )
 
-        try:
-            self._wallets.wallet(wallet_id)
-        except Exception:
-            try:
-                await self._wallets.create_wallet(
-                    "novamarket:portfolio",
-                    label=f"{label} ({chosen.value})",
-                    wallet_id=wallet_id,
-                )
-            except Exception as exc:  # noqa: BLE001
-                raise PortfolioStateError(
-                    f"the portfolio wallet could not be created: {exc}"
-                ) from exc
-
         if existing is None:
-            # Refuse an under-funded request before a record exists, so a refused
-            # creation never leaves a portfolio behind.
-            try:
-                available = self._balance_of(funding)
-            except Exception as exc:  # noqa: BLE001
-                raise PortfolioValidationError(
-                    f"the funding wallet {funding} is not usable: {exc}"
-                ) from exc
+            # Refuse an under-funded request before a wallet or record exists, so
+            # a refused creation leaves neither behind.
+            available = Decimal(str(funding_wallet["balance"]["total"])).quantize(PAISE)
             if available < amount:
                 raise PortfolioValidationError(
                     f"funding wallet {funding} holds {money_text(available)} NC but "
                     f"{money_text(amount)} NC was requested"
                 )
+
+        if existing is None:
             record = PortfolioRecord(
                 portfolio_id=portfolio_id,
                 name=label,
@@ -412,6 +424,23 @@ class PortfolioEngine:
             )
         else:
             portfolio_id = existing.portfolio_id
+
+        # Create the portfolio record before its accounting wallet.  The old
+        # order left a zero-balance pfw_ wallet behind when the record insert
+        # failed, which is how the 2026-12-09 orphan appeared.
+        try:
+            self._wallets.wallet(wallet_id)
+        except Exception:
+            try:
+                await self._wallets.create_wallet(
+                    "novamarket:portfolio",
+                    label=f"{label} ({chosen.value})",
+                    wallet_id=wallet_id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise PortfolioStateError(
+                    f"the portfolio wallet could not be created: {exc}"
+                ) from exc
 
         current = self._store.portfolio(portfolio_id)
         if current is not None and current.status is PortfolioStatus.INITIALIZING:
@@ -504,11 +533,12 @@ class PortfolioEngine:
         record = self._record(portfolio_id)
         policy = policy_for(record.horizon)
         cash = self._wallet_balance(record)
-        positions = self._store.positions(portfolio_id)
+        now = self._now()
+        positions, _stale = self._mark_positions(record, now)
         valuation = value_portfolio(
             record, positions, cash, history_totals=self._history_totals(portfolio_id),
             stale_after_hours=self.max_price_age_hours,
-            at=self._now(),
+            at=now,
         )
         holdings = self._holdings_payload(record, positions, valuation)
         return {
@@ -555,15 +585,17 @@ class PortfolioEngine:
     def holdings(self, portfolio_id: str) -> dict[str, Any]:
         record = self._record(portfolio_id)
         cash = self._wallet_balance(record)
-        # Price every open position first.  Without this, a holding still
-        # carried its fill price while `/valuation` refreshed to the newest
-        # observable, so the same position was quoted at two prices in one read
-        # sequence (audit observation O-1).
-        positions, _stale = self._refresh_positions(record, self._now())
+        # Price every open position in memory.  This used to persist the mark
+        # through `_refresh_positions`, so a plain holdings GET changed the
+        # stored position (the 2026-12-06 133.76 -> 133.72 defect).  The
+        # response still carries the newest observable; only the explicit
+        # valuation path writes.
+        now = self._now()
+        positions, _stale = self._mark_positions(record, now)
         valuation = value_portfolio(
             record, positions, cash, history_totals=self._history_totals(portfolio_id),
             stale_after_hours=self.max_price_age_hours,
-            at=self._now(),
+            at=now,
         )
         holdings = self._holdings_payload(record, positions, valuation)
         return {
@@ -579,12 +611,13 @@ class PortfolioEngine:
     def valuation(self, portfolio_id: str) -> dict[str, Any]:
         """A read-only valuation: persists nothing and publishes nothing."""
         record = self._record(portfolio_id)
-        positions = self._store.positions(portfolio_id)
+        now = self._now()
+        positions, _stale = self._mark_positions(record, now)
         cash = self._wallet_balance(record)
         value = value_portfolio(
             record, positions, cash, history_totals=self._history_totals(portfolio_id),
             stale_after_hours=self.max_price_age_hours,
-            at=self._now(),
+            at=now,
         )
         return {"ok": True, "portfolio_id": portfolio_id, "valuation": value.to_dict()}
 
@@ -703,12 +736,15 @@ class PortfolioEngine:
         record = self._record(portfolio_id)
         policy = policy_for(record.horizon)
         cash = self._wallet_balance(record)
-        positions = self._store.positions(portfolio_id)
+        now = self._now()
+        positions, _stale = self._mark_positions(record, now)
         rows = self._store.valuations(portfolio_id, limit=500)
         totals = [Decimal(str(row["total_value"])) for row in rows]
         timestamps = [datetime.fromisoformat(row["at"]) for row in rows]
         valuation = value_portfolio(
-            record, positions, cash, history_totals=totals
+            record, positions, cash, history_totals=totals,
+            stale_after_hours=self.max_price_age_hours,
+            at=now,
         )
         history = self._store.position_history(portfolio_id, limit=500)
         turnover_notional = sum(
@@ -1650,7 +1686,7 @@ class PortfolioEngine:
             realized += gain
         cash = self._wallet_balance(record)
         if cash > 0:
-            await self._wallets.transfer(
+            released = await self._wallets.transfer(
                 record.wallet_id,
                 record.funding_wallet_id,
                 cash,
@@ -1658,9 +1694,12 @@ class PortfolioEngine:
                 reference=portfolio_id,
                 description="release portfolio capital",
             )
+            release_transaction = str(
+                (released.get("transaction") or {}).get("transaction_id") or ""
+            )
             self._store.record_capital_move(
                 portfolio_id=portfolio_id,
-                transaction_id=f"pf-release-{portfolio_id}",
+                transaction_id=release_transaction or f"pf-release-{portfolio_id}",
                 direction="release",
                 amount=cash,
                 at=moment,

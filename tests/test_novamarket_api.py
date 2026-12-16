@@ -200,6 +200,7 @@ _MARKET_ROUTES = {
     ("GET", "/market/data/history/{instrument_id}"),
     ("GET", "/market/data/bars/{instrument_id}"),
     ("GET", "/market/wallet/status"),
+    ("GET", "/market/wallet/overview"),
     ("GET", "/market/wallets"),
     ("POST", "/market/wallets"),
     ("POST", "/market/wallets/transfer"),
@@ -275,6 +276,7 @@ _MARKET_ROUTES = {
     ("GET", "/market/portfolios/{portfolio_id}"),
     ("GET", "/market/portfolios/{portfolio_id}/holdings"),
     ("GET", "/market/portfolios/{portfolio_id}/valuation"),
+    ("POST", "/market/portfolios/{portfolio_id}/valuation"),
     ("GET", "/market/portfolios/{portfolio_id}/valuations"),
     ("GET", "/market/portfolios/{portfolio_id}/performance"),
     ("GET", "/market/portfolios/{portfolio_id}/decisions"),
@@ -857,7 +859,14 @@ class NovaMarketMultiTimeframeApiTests(_MarketApiCase):
 
 
 class NovaMarketCorsTests(unittest.TestCase):
-    """CORS is opt-in, exact and never a wildcard."""
+    """CORS is opt-in, exact and never a wildcard.
+
+    These are middleware assertions, so they build the real application and
+    exercise the real CORS middleware but do NOT enter its lifespan: starting
+    the NovaMarket runtime and loading the optional subsystem stack for every
+    case is what made this class appear to stall.  The assertions below are
+    unchanged and still cover exact origins, preflight and rejection.
+    """
 
     def setUp(self) -> None:
         self._tmp = TemporaryDirectory()
@@ -905,41 +914,38 @@ class NovaMarketCorsTests(unittest.TestCase):
 
     def test_no_environment_variable_means_no_cross_origin_access(self) -> None:
         client = self._client(None)
-        with client:
-            response = client.get(
-                "/market/overview", headers={"Origin": "https://market.example.com"}
-            )
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertNotIn("access-control-allow-origin", response.headers)
+        response = client.get(
+            "/market/overview", headers={"Origin": "https://market.example.com"}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn("access-control-allow-origin", response.headers)
 
     def test_an_allowlisted_origin_receives_an_exact_preflight_answer(self) -> None:
         client = self._client("https://market.example.com")
-        with client:
-            response = client.options(
-                "/market/overview",
-                headers={
-                    "Origin": "https://market.example.com",
-                    "Access-Control-Request-Method": "GET",
-                    "Access-Control-Request-Headers": "Authorization",
-                },
-            )
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(
-                response.headers.get("access-control-allow-origin"),
-                "https://market.example.com",
-            )
-            self.assertIn("GET", response.headers.get("access-control-allow-methods", ""))
-            self.assertNotEqual(
-                response.headers.get("access-control-allow-origin"), "*"
-            )
+        response = client.options(
+            "/market/overview",
+            headers={
+                "Origin": "https://market.example.com",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "Authorization",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.headers.get("access-control-allow-origin"),
+            "https://market.example.com",
+        )
+        self.assertIn("GET", response.headers.get("access-control-allow-methods", ""))
+        self.assertNotEqual(
+            response.headers.get("access-control-allow-origin"), "*"
+        )
 
     def test_an_unlisted_origin_is_not_allowed(self) -> None:
         client = self._client("https://market.example.com")
-        with client:
-            response = client.get(
-                "/market/overview", headers={"Origin": "https://untrusted.example"}
-            )
-            self.assertNotIn("access-control-allow-origin", response.headers)
+        response = client.get(
+            "/market/overview", headers={"Origin": "https://untrusted.example"}
+        )
+        self.assertNotIn("access-control-allow-origin", response.headers)
 
 
 class NovaMarketLifecycleApiTests(_MarketApiCase):
@@ -1259,7 +1265,7 @@ class NovaMarketRouteContractTests(unittest.TestCase):
     def test_every_market_route_is_on_the_api_surface(self) -> None:
         routes = {(route.method, route.path) for route in ApiSurface.default().routes}
         self.assertEqual(routes & _MARKET_ROUTES, _MARKET_ROUTES)
-        self.assertEqual(len(_MARKET_ROUTES), 341)
+        self.assertEqual(len(_MARKET_ROUTES), 343)
 
     def test_every_market_route_declares_a_non_render_consumer(self) -> None:
         for route in _MARKET_ROUTES:
@@ -1276,6 +1282,7 @@ class NovaMarketRouteContractTests(unittest.TestCase):
             paths,
             {
                 "/market/status",
+                "/market/local-session",
                 "/market/adaptive/status",
                 "/market/adaptive/contracts",
                 "/market/adaptive/health",
@@ -1388,6 +1395,15 @@ class NovaMarketRouteContractTests(unittest.TestCase):
                 "/market/contracts",
                 "/market/config",
                 "/market/notifications/test",
+                # Notification inbox and preferences: no execution capability.
+                "/market/notifications",
+                "/market/notifications/{notification_id}",
+                "/market/notifications/unread",
+                "/market/notifications/unread-count",
+                "/market/notifications/read",
+                "/market/notifications/read-all",
+                "/market/notifications/preferences",
+                "/market/notifications/health",
                 "/market/universe/sync",
                 "/market/enable",
                 "/market/disable",
@@ -1406,8 +1422,26 @@ class NovaMarketRouteContractTests(unittest.TestCase):
                 "/market/tradingwatch",
                 "/market/tradingwatch/watchlists",
                 "/market/tradingwatch/replay/{instrument_id}",
+                "/market/service/status",
+                "/market/service/logs",
+                "/market/service/start",
+                "/market/service/stop",
+                "/market/service/restart",
+                "/market/service/autostart",
+                "/market/service/authorization/revoke",
+                "/market/universe",
+                "/market/universe/status",
+                "/market/universe/rankings",
+                "/market/universe/refresh",
+                "/market/universe/instruments",
+                "/market/universe/selections",
+                "/market/universe/selections/{instrument_id}",
+                "/market/manual/instruments",
+                "/market/manual/preview",
+                "/market/manual/orders",
                 "/market/watchlists/{watchlist_id}/rename",
                 "/market/wallet/status",
+                "/market/wallet/overview",
                 "/market/wallets",
                 "/market/wallets/transfer",
                 "/market/wallets/{wallet_id}",
@@ -1495,10 +1529,8 @@ class NovaMarketRouteContractTests(unittest.TestCase):
                 "/market/risk/alerts/{alert_id}/acknowledge",
                 "/market/risk/alerts/{alert_id}/resolve",
                 "/market/risk/stress",
-                "/market/risk/stress",
                 "/market/risk/overrides",
                 "/market/strategies/catalog",
-                "/market/strategies",
                 "/market/strategies",
                 "/market/strategies/status",
                 "/market/strategies/contracts",
@@ -1523,7 +1555,6 @@ class NovaMarketRouteContractTests(unittest.TestCase):
                 "/market/strategies/{strategy_id}/performance",
                 "/market/strategies/{strategy_id}/lifecycle",
                 "/market/strategies/run",
-                "/market/risk/overrides",
                 "/market/execution/orders",
                 "/market/execution/orders/{order_id}",
                 "/market/execution/orders/{order_id}/fills",
@@ -2566,7 +2597,11 @@ def _backtest_bars() -> list[Any]:
     rows = []
     for index in range(30):
         at = _BACKTEST_NOW + timedelta(days=index)
-        base = Decimal("100") - Decimal(index) if index < 15 else Decimal("85") + Decimal(index - 15)
+        base = (
+            Decimal("100") - Decimal(index)
+            if index < 15
+            else Decimal("85") + Decimal(index - 15)
+        )
         rows.append(
             SimpleNamespace(
                 observed_at=at,

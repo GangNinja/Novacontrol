@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -233,6 +234,11 @@ class AuditLogger:
         self._write_failures = 0
         self._last_write_error = ""
         self._last_write_failure_at = ""
+        # Retention rewrites and reads share one file.  On Windows an
+        # ``os.replace`` over a file another thread is reading fails with
+        # WinError 5; serialising the logger's own file operations removes that
+        # self-inflicted race without pretending an external writer is safe.
+        self._lock = threading.RLock()
         self._sink: AuditSink | None = None
         self.attach_sink(sink if sink is not None else InMemoryAuditSink())
 
@@ -323,28 +329,35 @@ class AuditLogger:
             redactions=total,
             redacted_kinds=kinds,
         )
-        try:
-            self.sink.append(row.to_dict())
-        except Exception as exc:
-            self.note_failure(exc)
-            raise
-        self._records += 1
-        self._redaction_total += total
-        cap = self.retention.max_records
-        if cap > 0 and self._records > cap:
-            self.prune()
-        return row
+        with self._lock:
+            try:
+                self.sink.append(row.to_dict())
+            except Exception as exc:
+                self.note_failure(exc)
+                raise
+            self._records += 1
+            self._redaction_total += total
+            cap = self.retention.max_records
+            if cap > 0 and self._records > cap:
+                try:
+                    self.prune()
+                except Exception as exc:  # noqa: BLE001 - the record is already durable
+                    # The append succeeded; only retention failed.  Report a
+                    # degraded audit trail without claiming this record was lost.
+                    self.note_failure(exc)
+            return row
 
     # -- reading ---------------------------------------------------------------
 
     def entries(self, limit: int = 0) -> tuple[AuditRecord, ...]:
         """Stored records, oldest first. Rows this build cannot read are skipped."""
         rows: list[AuditRecord] = []
-        for row in self.sink.read(limit):
-            try:
-                rows.append(AuditRecord.from_dict(row))
-            except (TypeError, ValueError):
-                continue
+        with self._lock:
+            for row in self.sink.read(limit):
+                try:
+                    rows.append(AuditRecord.from_dict(row))
+                except (TypeError, ValueError):
+                    continue
         return tuple(rows)
 
     def tail(self, limit: int = 20) -> tuple[AuditRecord, ...]:
@@ -373,15 +386,17 @@ class AuditLogger:
 
     def delete(self, record_id: str) -> bool:
         """Remove one record by id, immediately. Returns whether one was removed."""
-        removed = self.sink.delete(str(record_id))
-        if removed:
-            self._records = max(0, self._records - 1)
-        return removed
+        with self._lock:
+            removed = self.sink.delete(str(record_id))
+            if removed:
+                self._records = max(0, self._records - 1)
+            return removed
 
     def clear(self) -> int:
-        removed = self.sink.clear()
-        self._records = 0
-        return removed
+        with self._lock:
+            removed = self.sink.clear()
+            self._records = 0
+            return removed
 
     def prune(self, now: datetime | None = None) -> int:
         """Apply the retention policy. Returns how many records were removed.
@@ -391,6 +406,10 @@ class AuditLogger:
         this build cannot read is kept rather than deleted — an unreadable date
         is not evidence that a record is old.
         """
+        with self._lock:
+            return self._prune(now)
+
+    def _prune(self, now: datetime | None = None) -> int:
         clock = now or self._clock()
         rows = list(self.sink.read())
         kept: list[Mapping[str, Any]] = []
@@ -417,23 +436,24 @@ class AuditLogger:
     # -- reporting -------------------------------------------------------------
 
     def report(self) -> dict[str, Any]:
-        rows = self.sink.read()
-        stamps = [str(row.get("timestamp", "")) for row in rows if row.get("timestamp")]
-        return {
-            "records": len(rows),
-            "sink": self.sink.name,
-            "local_only": bool(self.retention.local_only),
-            "storage": str(getattr(self.sink, "path", "")) or "in-memory",
-            "retention": self.retention.to_dict(),
-            "redactions_total": self._redaction_total,
-            "oldest": min(stamps) if stamps else "",
-            "newest": max(stamps) if stamps else "",
-            "redaction_marker": REDACTED,
-            "write_failures": self._write_failures,
-            "last_write_error": self._last_write_error,
-            "last_write_failure_at": self._last_write_failure_at,
-            "degraded": self._write_failures > 0,
-        }
+        with self._lock:
+            rows = self.sink.read()
+            stamps = [str(row.get("timestamp", "")) for row in rows if row.get("timestamp")]
+            return {
+                "records": len(rows),
+                "sink": self.sink.name,
+                "local_only": bool(self.retention.local_only),
+                "storage": str(getattr(self.sink, "path", "")) or "in-memory",
+                "retention": self.retention.to_dict(),
+                "redactions_total": self._redaction_total,
+                "oldest": min(stamps) if stamps else "",
+                "newest": max(stamps) if stamps else "",
+                "redaction_marker": REDACTED,
+                "write_failures": self._write_failures,
+                "last_write_error": self._last_write_error,
+                "last_write_failure_at": self._last_write_failure_at,
+                "degraded": self._write_failures > 0,
+            }
 
     def to_dict(self) -> dict[str, Any]:
         return self.report()

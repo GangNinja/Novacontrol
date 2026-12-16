@@ -102,6 +102,16 @@ export function DiscoveryPage() {
     return rows.filter((row) => !text || [instrumentIdOf(row), row.instrument?.name, row.sector, row.discovery_reason, row.reason].some((value) => String(value || "").toLowerCase().includes(text)));
   }, [rows, search]);
   const lastCycleAt = status.data?.last_cycle?.finished_at || status.data?.last_cycle?.started_at || status.data?.last_cycle_at;
+  const lastCycleStatus = String(status.data?.last_cycle?.status || "");
+  const discoveryState = !status.data
+    ? "unavailable"
+    : lastCycleStatus === "failed"
+      ? "failed"
+      : String(
+          status.data.lifecycle ||
+            (lastCycleStatus === "ok" ? "ready" : "unknown"),
+        );
+  const discoveryError = String(status.data?.last_cycle?.error || status.data?.error || "");
 
   const runCycle = async () => {
     setRunning(true);
@@ -154,7 +164,7 @@ export function DiscoveryPage() {
         <div className="mini-stat"><span>Ranked</span><strong>{rows.length}</strong><small>in the current result</small></div>
         <div className="mini-stat"><span>Above 70</span><strong>{rows.filter((row) => (scoreOf(row) ?? -1) >= 70).length}</strong><small>high-conviction candidates</small></div>
         <div className="mini-stat"><span>Watchlist coverage</span><strong>{rows.filter((row) => row.watchlist_id || row.on_watchlist).length}</strong><small>already tracked</small></div>
-        <div className="mini-stat"><span>Engine</span><strong>{title(status.data?.lifecycle || "ready")}</strong><small>{lastCycleAt ? `Last cycle ${timeAgo(lastCycleAt)}` : "Cycle history not exposed"}</small></div>
+        <div className="mini-stat"><span>Engine</span><strong>{title(discoveryState)}</strong><small>{lastCycleAt ? `Last cycle ${timeAgo(lastCycleAt)}${discoveryError ? ` · ${discoveryError}` : ""}` : "No discovery cycle has been recorded"}</small></div>
       </div>
       <Card>
         <CardHeader title="Discovery candidates" subtitle="Ranked by the discovery engine" action={<Badge tone="neutral">{filtered.length} shown</Badge>} />
@@ -234,6 +244,7 @@ export function WatchlistsPage() {
   const [description, setDescription] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [instrumentId, setInstrumentId] = useState("");
+  const [instrumentQuery, setInstrumentQuery] = useState("");
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [renameTarget, setRenameTarget] = useState<any | null>(null);
@@ -248,6 +259,14 @@ export function WatchlistsPage() {
     error: "",
   });
   const rows = arrayFrom(lists.data, "watchlists");
+  const instrumentSearch = useApi<any>(
+    instrumentQuery.trim().length >= 2
+      ? `/market/instruments?limit=50&q=${encodeURIComponent(instrumentQuery.trim())}`
+      : null,
+  );
+  const instrumentOptions = instrumentQuery.trim().length >= 2
+    ? arrayFrom(instrumentSearch.data, "items")
+    : arrayFrom(instruments.data, "items");
   const detail = useApi<any>(selectedId ? `/market/watchlists/${encodeURIComponent(selectedId)}?limit=200` : null);
   const current = rows.find((list) => list.watchlist_id === selectedId) || rows[0];
   const currentId = selectedId || rows[0]?.watchlist_id || "";
@@ -383,6 +402,7 @@ export function WatchlistsPage() {
       toast.push("Instrument added.", "success");
       setAddOpen(false);
       setInstrumentId("");
+      setInstrumentQuery("");
       setReason("");
       detail.refresh();
       lists.refresh();
@@ -498,11 +518,12 @@ export function WatchlistsPage() {
         </div>
         <Field label="Description" hint="Optional context retained with the list."><TextInput value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Why this list exists" /></Field>
       </Modal>
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title={`Add to ${current?.name || "watchlist"}`} description="The backend will validate the instrument identity and persist the membership." footer={<><Button variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button><Button variant="primary" loading={saving} disabled={!instrumentId} onClick={addInstrument}>Add instrument</Button></>}>
-        <Field label="Instrument">
+      <Modal open={addOpen} onClose={() => { setAddOpen(false); setInstrumentQuery(""); }} title={`Add to ${current?.name || "watchlist"}`} description="The backend will validate the instrument identity and persist the membership." footer={<><Button variant="ghost" onClick={() => { setAddOpen(false); setInstrumentQuery(""); }}>Cancel</Button><Button variant="primary" loading={saving} disabled={!instrumentId} onClick={addInstrument}>Add instrument</Button></>}>
+        <Field label="Search catalogue" hint="Type at least two characters to search all registered instruments."><TextInput value={instrumentQuery} onChange={(event) => setInstrumentQuery(event.target.value)} placeholder="e.g. RELIANCE or Adani…" /></Field>
+        <Field label="Instrument" hint={instrumentQuery.trim().length >= 2 && !instrumentOptions.length && !instrumentSearch.loading ? "No registered instrument matches this search." : undefined}>
           <SelectInput value={instrumentId} onChange={(event) => setInstrumentId(event.target.value)}>
             <option value="">Choose an instrument…</option>
-            {arrayFrom(instruments.data, "items").map((item) => <option key={item.instrument_id} value={item.instrument_id}>{item.symbol || item.instrument_id} · {item.name || item.asset_class}</option>)}
+            {instrumentOptions.map((item) => <option key={item.instrument_id} value={item.instrument_id}>{item.symbol || item.instrument_id} · {item.name || item.asset_class}</option>)}
           </SelectInput>
         </Field>
         <Field label="Reason" hint="Optional but useful for later review."><TextInput value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Why this belongs here" /></Field>

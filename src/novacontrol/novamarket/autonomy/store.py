@@ -8,24 +8,32 @@ deliberately absent until AT-03/AT-05.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import RLock
 from typing import Any
 from uuid import uuid4
 
+from novacontrol.novamarket.autonomy.authorization import (
+    AuthorizationGrant,
+    AuthorizationScope,
+)
+from novacontrol.novamarket.autonomy.market_status import SessionNotice
 from novacontrol.novamarket.autonomy.models import (
     ACTIVE_MONITORING_STATUSES,
     AutonomyConfig,
     AutonomyLeaseError,
+    AutonomyStateError,
     AutonomyStoreError,
     AutonomyValidationError,
     MonitoringConfig,
 )
 
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 7
 
 #: Additive v5 schema: the append-only operator/control audit.  Every statement
 #: uses IF NOT EXISTS, so an existing v4 store gains the table without touching
@@ -50,6 +58,109 @@ CREATE TABLE IF NOT EXISTS autonomy_control_events (
 );
 CREATE INDEX IF NOT EXISTS ix_autonomy_control_events_occurred
     ON autonomy_control_events(occurred_at DESC);
+"""
+
+#: Additive v6 schema: the daily orchestrator's per-exchange day state, its
+#: idempotent action ledger, its append-only event stream, official session
+#: notices and the persistent operator authorization.  Every statement uses
+#: IF NOT EXISTS, so an existing store gains the tables without touching its
+#: runtime, lease, configuration or monitoring rows.
+_SESSION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS autonomy_session_notices (
+    notice_id TEXT PRIMARY KEY,
+    exchange TEXT NOT NULL,
+    trading_date TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    opens_at TEXT NOT NULL DEFAULT '',
+    closes_at TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    observed_at TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    revoked_at TEXT,
+    revocation_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_autonomy_session_notices_day
+    ON autonomy_session_notices(exchange, trading_date);
+CREATE TABLE IF NOT EXISTS autonomy_session_state (
+    exchange TEXT NOT NULL,
+    trading_date TEXT NOT NULL,
+    state TEXT NOT NULL,
+    phase TEXT NOT NULL DEFAULT '',
+    market_reason TEXT NOT NULL DEFAULT '',
+    market_payload_json TEXT NOT NULL DEFAULT '{}',
+    lifecycle TEXT NOT NULL DEFAULT 'idle',
+    readiness_stage TEXT NOT NULL DEFAULT '',
+    premarket_ready INTEGER NOT NULL DEFAULT 0,
+    activation_ready INTEGER NOT NULL DEFAULT 0,
+    authorization_id TEXT NOT NULL DEFAULT '',
+    authorization_fingerprint TEXT NOT NULL DEFAULT '',
+    deferred_json TEXT NOT NULL DEFAULT '[]',
+    last_action TEXT NOT NULL DEFAULT '',
+    last_action_at TEXT,
+    last_error TEXT NOT NULL DEFAULT '',
+    next_action TEXT NOT NULL DEFAULT '',
+    next_action_at TEXT,
+    started_at TEXT,
+    activated_at TEXT,
+    activation_mode TEXT NOT NULL DEFAULT '',
+    closed_at TEXT,
+    reconciled_at TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (exchange, trading_date)
+);
+CREATE TABLE IF NOT EXISTS autonomy_session_actions (
+    action_key TEXT PRIMARY KEY,
+    exchange TEXT NOT NULL,
+    trading_date TEXT NOT NULL,
+    action TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    occurred_at TEXT NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS ix_autonomy_session_actions_day
+    ON autonomy_session_actions(exchange, trading_date, action);
+CREATE TABLE IF NOT EXISTS autonomy_session_events (
+    seq INTEGER PRIMARY KEY,
+    event_id TEXT NOT NULL UNIQUE,
+    occurred_at TEXT NOT NULL,
+    exchange TEXT NOT NULL DEFAULT '',
+    trading_date TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    outcome TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS ix_autonomy_session_events_occurred
+    ON autonomy_session_events(occurred_at DESC);
+CREATE TABLE IF NOT EXISTS autonomy_authorization (
+    authorization_id TEXT PRIMARY KEY,
+    scope_json TEXT NOT NULL,
+    scope_fingerprint TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    granted_at TEXT NOT NULL,
+    effective_from TEXT NOT NULL,
+    expires_at TEXT,
+    revoked_at TEXT,
+    revocation_reason TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    recurring INTEGER NOT NULL DEFAULT 1,
+    paper_only INTEGER NOT NULL DEFAULT 1,
+    live_trading INTEGER NOT NULL DEFAULT 0,
+    broker_connected INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS autonomy_authorization_events (
+    seq INTEGER PRIMARY KEY,
+    event_id TEXT NOT NULL UNIQUE,
+    occurred_at TEXT NOT NULL,
+    authorization_id TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    scope_json TEXT NOT NULL DEFAULT '{}',
+    outcome TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_autonomy_authorization_events_occurred
+    ON autonomy_authorization_events(occurred_at DESC);
 """
 
 _SCHEMA = """
@@ -244,21 +355,121 @@ def _insert_control_event(conn: sqlite3.Connection, control: dict[str, Any]) -> 
     )
 
 
+def _json(value: object, *, fallback: str = "{}") -> str:
+    if value is None:
+        return fallback
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    except (TypeError, ValueError) as exc:
+        raise AutonomyValidationError(f"value is not JSON serialisable: {exc}") from exc
+
+
+def _loads(value: object) -> Any:
+    try:
+        return json.loads(str(value or "{}"))
+    except (TypeError, ValueError):
+        return {}
+
+
+def _optional_iso(value: object) -> str | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        return _iso(value)
+    try:
+        return _iso(datetime.fromisoformat(str(value)))
+    except ValueError as exc:
+        raise AutonomyValidationError(
+            f"stored session timestamp {value!r} is not ISO-8601"
+        ) from exc
+
+
+def _notice_from_row(row: sqlite3.Row) -> SessionNotice:
+    observed = _parse(row["observed_at"])
+    if observed is None:
+        raise AutonomyStoreError("a stored session notice has no observed_at")
+    return SessionNotice(
+        notice_id=str(row["notice_id"]),
+        exchange=str(row["exchange"]),
+        trading_date=date.fromisoformat(str(row["trading_date"])),
+        kind=str(row["kind"]),
+        source=str(row["source"]),
+        observed_at=observed,
+        reason=str(row["reason"] or ""),
+        opens_at=str(row["opens_at"] or ""),
+        closes_at=str(row["closes_at"] or ""),
+        revoked_at=_parse(row["revoked_at"]),
+    )
+
+
+def _session_state_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    body = dict(row)
+    body["market_payload"] = _loads(body.pop("market_payload_json", "{}"))
+    body["deferred"] = _loads(body.pop("deferred_json", "[]"))
+    body["premarket_ready"] = bool(body.get("premarket_ready"))
+    body["activation_ready"] = bool(body.get("activation_ready"))
+    return body
+
+
+def _grant_from_row(row: sqlite3.Row) -> AuthorizationGrant:
+    scope = AuthorizationScope.from_dict(_loads(row["scope_json"]))
+    granted_at = _parse(row["granted_at"])
+    effective = _parse(row["effective_from"])
+    if granted_at is None or effective is None:
+        raise AutonomyStoreError("a stored authorization has no valid timestamps")
+    return AuthorizationGrant(
+        authorization_id=str(row["authorization_id"]),
+        scope=scope,
+        granted_by=str(row["granted_by"]),
+        granted_at=granted_at,
+        effective_from=effective,
+        expires_at=_parse(row["expires_at"]),
+        revoked_at=_parse(row["revoked_at"]),
+        revocation_reason=str(row["revocation_reason"] or ""),
+        reason=str(row["reason"] or ""),
+        recurring=bool(row["recurring"]),
+        paper_only=bool(row["paper_only"]),
+        live_trading=bool(row["live_trading"]),
+        broker_connected=bool(row["broker_connected"]),
+    )
+
+
 class AutonomyStore:
     """A small, transactionally safe SQLite store for AT-01 state."""
 
-    def __init__(self, path: str | Path, *, busy_timeout: float = 5.0) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        busy_timeout: float = 5.0,
+        read_only: bool = False,
+    ) -> None:
         self.path = str(path) if str(path) == ":memory:" else str(Path(path))
         self._lock = RLock()
+        self.read_only = bool(read_only)
         try:
-            self._conn = sqlite3.connect(
-                self.path, timeout=busy_timeout, check_same_thread=False
-            )
-            self._conn.row_factory = sqlite3.Row
-            self._conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout * 1000)}")
-            if self.path != ":memory:":
-                self._conn.execute("PRAGMA journal_mode = WAL")
-            self._initialize()
+            if self.read_only:
+                if self.path == ":memory:":
+                    raise AutonomyStoreError(
+                        "an in-memory autonomy store cannot be opened read-only"
+                    )
+                self._conn = sqlite3.connect(
+                    f"file:{Path(self.path).as_posix()}?mode=ro",
+                    uri=True,
+                    timeout=busy_timeout,
+                    check_same_thread=False,
+                )
+                self._conn.row_factory = sqlite3.Row
+                self._conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout * 1000)}")
+            else:
+                self._conn = sqlite3.connect(
+                    self.path, timeout=busy_timeout, check_same_thread=False
+                )
+                self._conn.row_factory = sqlite3.Row
+                self._conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout * 1000)}")
+                if self.path != ":memory:":
+                    self._conn.execute("PRAGMA journal_mode = WAL")
+                self._initialize()
         except sqlite3.Error as exc:
             raise AutonomyStoreError(
                 f"could not open the autonomy store: {type(exc).__name__}: {exc}"
@@ -269,6 +480,7 @@ class AutonomyStore:
             try:
                 self._conn.executescript(_SCHEMA)
                 self._conn.executescript(_CONTROL_SCHEMA)
+                self._conn.executescript(_SESSION_SCHEMA)
                 # Additive v3 migration: older v2 databases gain the persisted
                 # NM-05 data-quality label without rewriting existing rows.
                 columns = {
@@ -299,6 +511,19 @@ class AutonomyStore:
                     self._conn.execute(
                         "ALTER TABLE autonomy_config ADD COLUMN auto_start_mode "
                         "TEXT NOT NULL DEFAULT 'autonomous'"
+                    )
+                # Additive v7 migration: distinguish a monitoring activation
+                # from an autonomous one without changing old rows.
+                session_columns = {
+                    item["name"]
+                    for item in self._conn.execute(
+                        "PRAGMA table_info(autonomy_session_state)"
+                    )
+                }
+                if "activation_mode" not in session_columns:
+                    self._conn.execute(
+                        "ALTER TABLE autonomy_session_state ADD COLUMN "
+                        "activation_mode TEXT NOT NULL DEFAULT ''"
                     )
                 row = self._conn.execute(
                     "SELECT value FROM autonomy_meta WHERE key = 'schema_version'"
@@ -408,6 +633,79 @@ class AutonomyStore:
             auto_start=bool(row["auto_start"]),
             auto_start_mode=str(row["auto_start_mode"]),
         )
+
+    def set_portfolio_ids(
+        self, portfolio_ids: Sequence[str], *, now: datetime
+    ) -> AutonomyConfig:
+        """Persist the selected paper portfolios.
+
+        ``portfolio_ids`` is the one autonomy configuration field that had no
+        mutation door: a caller could only hand-edit ``portfolio_ids_json``,
+        bypassing validation. It is written here instead, so the selection is
+        checked and cannot change while the runtime is able to run. Every other
+        configuration column is preserved.
+        """
+
+        if isinstance(portfolio_ids, (str, bytes)):
+            raise AutonomyValidationError(
+                "portfolio_ids must be a sequence of ids, not one string"
+            )
+        selected: list[str] = []
+        for value in portfolio_ids:
+            if not isinstance(value, str):
+                raise AutonomyValidationError("portfolio_ids must contain strings")
+            text = value.strip()
+            if not text:
+                raise AutonomyValidationError("portfolio_ids must not contain blanks")
+            if text in selected:
+                raise AutonomyValidationError(
+                    f"portfolio id {text!r} is selected twice"
+                )
+            selected.append(text)
+        with self._lock:
+            try:
+                runtime = self._conn.execute(
+                    "SELECT mode, runtime_state, owner_id, lease_token, "
+                    "active_cycle_id FROM autonomy_runtime WHERE id = 1"
+                ).fetchone()
+                if runtime is None:
+                    raise AutonomyStoreError("autonomy runtime row is missing")
+                if (
+                    str(runtime["mode"]) != "disabled"
+                    or str(runtime["owner_id"]).strip()
+                    or str(runtime["lease_token"]).strip()
+                    or runtime["active_cycle_id"]
+                ):
+                    raise AutonomyStateError(
+                        "portfolio selection can only change while the runtime is "
+                        f"disabled and unleased (mode={runtime['mode']!r}, "
+                        f"state={runtime['runtime_state']!r})"
+                    )
+                current = self._conn.execute(
+                    "SELECT config_version FROM autonomy_config WHERE id = 1"
+                ).fetchone()
+                if current is None:
+                    raise AutonomyStoreError("autonomy configuration row is missing")
+                self._conn.execute(
+                    "UPDATE autonomy_config SET portfolio_ids_json = ?, "
+                    "config_version = ?, updated_at = ? WHERE id = 1",
+                    (
+                        json.dumps(selected),
+                        int(current["config_version"]) + 1,
+                        now.astimezone(UTC).isoformat(),
+                    ),
+                )
+                self._conn.commit()
+            except (AutonomyStateError, AutonomyValidationError, AutonomyStoreError):
+                self._conn.rollback()
+                raise
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    "could not save the portfolio selection: "
+                    f"{type(exc).__name__}: {exc}"
+                ) from exc
+        return self.config()
 
     def save_auto_start(
         self, *, enabled: bool, mode: str, now: datetime
@@ -628,6 +926,210 @@ class AutonomyStore:
                 self._conn.rollback()
                 raise AutonomyStoreError(
                     f"could not renew the autonomy lease: {type(exc).__name__}: {exc}"
+                ) from exc
+
+    def set_runtime_state(
+        self,
+        owner_id: str,
+        lease_token: str,
+        *,
+        state: str,
+        error: str = "",
+        reason: str = "",
+        now: datetime,
+    ) -> bool:
+        """Persist the real runtime state without changing lease ownership.
+
+        The API computes ``degraded`` from an expired lease, but operators and
+        the Discovery page read the persisted row.  Writing the same computed
+        state here removes that split.  The owner/token guard means a stale
+        process can never overwrite the current owner's state.
+        """
+
+        moment = _utc(now)
+        with self._lock:
+            try:
+                cursor = self._conn.execute(
+                    """
+                    UPDATE autonomy_runtime
+                    SET runtime_state = ?, last_error = ?, last_reason = ?,
+                        updated_at = ?
+                    WHERE id = 1 AND owner_id = ? AND lease_token = ?
+                    """,
+                    (
+                        str(state),
+                        str(error or "")[:2000],
+                        str(reason or "")[:500],
+                        _iso(moment),
+                        owner_id,
+                        lease_token,
+                    ),
+                )
+                self._conn.commit()
+                return cursor.rowcount == 1
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not persist the runtime state: {type(exc).__name__}: {exc}"
+                ) from exc
+
+    def renew_expired_own_lease(
+        self,
+        owner_id: str,
+        lease_token: str,
+        *,
+        lease_seconds: int,
+        now: datetime,
+    ) -> bool:
+        """Re-acquire this owner's own expired lease without interrupting a cycle.
+
+        The watchdog uses this after a stop-the-world stall longer than the
+        lease.  It requires the same owner and token, so it can never take a
+        live lease from another process.  Keeping the token means a cycle that
+        was already running can still finish under its original claim.
+        """
+
+        moment = _utc(now)
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._conn.execute(
+                    "SELECT * FROM autonomy_runtime WHERE id = 1"
+                ).fetchone()
+                if row is None:
+                    raise AutonomyStoreError("autonomy runtime row is missing")
+                holder = str(row["owner_id"] or "")
+                token = str(row["lease_token"] or "")
+                if holder != owner_id or token != lease_token:
+                    self._conn.rollback()
+                    return False
+                self._conn.execute(
+                    """
+                    UPDATE autonomy_runtime
+                    SET lease_expires_at = ?, heartbeat_at = ?,
+                        runtime_state = 'running', last_error = '',
+                        last_reason = 'lease watchdog recovery', updated_at = ?
+                    WHERE id = 1 AND owner_id = ? AND lease_token = ?
+                    """,
+                    (
+                        _iso(moment + timedelta(seconds=lease_seconds)),
+                        _iso(moment),
+                        _iso(moment),
+                        owner_id,
+                        lease_token,
+                    ),
+                )
+                self._conn.commit()
+                return True
+            except AutonomyStoreError:
+                self._conn.rollback()
+                raise
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not recover the autonomy lease: {type(exc).__name__}: {exc}"
+                ) from exc
+
+    def recover_stale_cycles(
+        self,
+        *,
+        now: datetime,
+        max_cycle_seconds: float,
+    ) -> list[str]:
+        """Interrupt cycles that outlived their bounded runtime.
+
+        This is the watchdog's last resort.  It never completes a cycle and it
+        never starts one; it only records the timeout and clears the active
+        slot so the next tick is not blocked forever by a dead worker.
+        """
+
+        moment = _utc(now)
+        cutoff = moment.timestamp() - max(1.0, float(max_cycle_seconds))
+        interrupted: list[str] = []
+        with self._lock:
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                rows = self._conn.execute(
+                    "SELECT cycle_id, started_at FROM autonomy_cycles "
+                    "WHERE status = 'running'"
+                ).fetchall()
+                for row in rows:
+                    started = _parse(row["started_at"])
+                    if started is None or started.timestamp() > cutoff:
+                        continue
+                    cycle_id = str(row["cycle_id"])
+                    interrupted.append(cycle_id)
+                    self._conn.execute(
+                        "UPDATE autonomy_cycles SET status = 'interrupted', "
+                        "finished_at = ?, last_error = ? WHERE cycle_id = ?",
+                        (
+                            _iso(moment),
+                            "cycle exceeded the watchdog bound",
+                            cycle_id,
+                        ),
+                    )
+                for cycle_id in interrupted:
+                    self._conn.execute(
+                        "UPDATE autonomy_monitoring_cycles "
+                        "SET status = 'failed', phase = 'cancelled', "
+                        "error_code = 'WATCHDOG_TIMEOUT', "
+                        "error = ?, finished_at = ? "
+                        "WHERE autonomy_cycle_id = ? AND status = 'running'",
+                        (
+                            "the monitoring cycle exceeded the watchdog bound",
+                            _iso(moment),
+                            cycle_id,
+                        ),
+                    )
+                if interrupted:
+                    placeholders = ",".join("?" for _ in interrupted)
+                    self._conn.execute(
+                        "UPDATE autonomy_runtime SET active_cycle_id = NULL, "
+                        "updated_at = ? WHERE active_cycle_id IN ("
+                        + placeholders
+                        + ")",
+                        (_iso(moment), *interrupted),
+                    )
+                self._conn.commit()
+            except AutonomyStoreError:
+                self._conn.rollback()
+                raise
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not expire stale cycles: {type(exc).__name__}: {exc}"
+                ) from exc
+        return interrupted
+
+    def reconcile_active_cycle(self, *, now: datetime) -> str:
+        """Clear an active pointer that no longer names a running cycle."""
+
+        moment = _utc(now)
+        with self._lock:
+            try:
+                row = self._conn.execute(
+                    "SELECT active_cycle_id FROM autonomy_runtime WHERE id = 1"
+                ).fetchone()
+                active = str(row["active_cycle_id"] or "") if row is not None else ""
+                if not active:
+                    return ""
+                running = self._conn.execute(
+                    "SELECT 1 FROM autonomy_cycles WHERE cycle_id = ? AND status = 'running'",
+                    (active,),
+                ).fetchone()
+                if running is not None:
+                    return ""
+                self._conn.execute(
+                    "UPDATE autonomy_runtime SET active_cycle_id = NULL, updated_at = ? "
+                    "WHERE id = 1 AND active_cycle_id = ?",
+                    (_iso(moment), active),
+                )
+                self._conn.commit()
+                return active
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not reconcile the active cycle: {type(exc).__name__}: {exc}"
                 ) from exc
 
     def save_control(
@@ -857,7 +1359,9 @@ class AutonomyStore:
     ) -> None:
         moment = _utc(now)
         if status not in {"completed", "failed", "interrupted"}:
-            raise AutonomyValidationError("a finished cycle must be completed, failed or interrupted")
+            raise AutonomyValidationError(
+                "a finished cycle must be completed, failed or interrupted"
+            )
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
@@ -1260,12 +1764,664 @@ class AutonomyStore:
                 ) from exc
         return count
 
-    def close(self) -> None:
+    # -- daily orchestrator: official notices --------------------------------
+
+    def save_session_notice(self, notice: SessionNotice) -> dict[str, Any]:
+        """Persist one sourced exchange notice for one date (idempotent)."""
+
         with self._lock:
             try:
-                self._conn.close()
+                existing = self._conn.execute(
+                    "SELECT * FROM autonomy_session_notices WHERE notice_id = ?",
+                    (notice.notice_id,),
+                ).fetchone()
+                if existing is not None:
+                    stored = _notice_from_row(existing)
+                    if stored.to_dict() != notice.to_dict():
+                        raise AutonomyValidationError(
+                            f"session notice {notice.notice_id!r} already exists "
+                            "with different content"
+                        )
+                    return stored.to_dict()
+                self._conn.execute(
+                    """
+                    INSERT INTO autonomy_session_notices
+                        (notice_id, exchange, trading_date, kind, opens_at,
+                         closes_at, source, observed_at, reason, revoked_at,
+                         revocation_reason)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        notice.notice_id,
+                        notice.exchange,
+                        notice.trading_date.isoformat(),
+                        notice.kind_name,
+                        notice.opens_at,
+                        notice.closes_at,
+                        notice.source,
+                        _iso(notice.observed_at),
+                        notice.reason,
+                        _iso(notice.revoked_at) if notice.revoked_at else None,
+                        "",
+                    ),
+                )
+                self._conn.commit()
+            except (AutonomyValidationError, AutonomyStoreError):
+                self._conn.rollback()
+                raise
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not save a session notice: {type(exc).__name__}: {exc}"
+                ) from exc
+        return notice.to_dict()
+
+    def session_notices(
+        self,
+        *,
+        exchange: str = "",
+        trading_date: date | None = None,
+        include_revoked: bool = False,
+    ) -> list[SessionNotice]:
+        clauses: list[str] = []
+        values: list[Any] = []
+        if exchange:
+            clauses.append("exchange = ?")
+            values.append(str(exchange).strip().upper())
+        if trading_date is not None:
+            clauses.append("trading_date = ?")
+            values.append(trading_date.isoformat())
+        if not include_revoked:
+            clauses.append("revoked_at IS NULL")
+        sql = "SELECT * FROM autonomy_session_notices"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY trading_date, exchange, kind"
+        with self._lock:
+            try:
+                rows = self._conn.execute(sql, tuple(values)).fetchall()
             except sqlite3.Error:
-                pass
+                # A read-only view of a pre-v6 store has no notice table yet;
+                # that means "no notices", not "the calendar is unusable".
+                return []
+        return [_notice_from_row(row) for row in rows]
+
+    def revoke_session_notice(
+        self, notice_id: str, *, now: datetime, reason: str
+    ) -> dict[str, Any]:
+        with self._lock:
+            try:
+                cursor = self._conn.execute(
+                    "UPDATE autonomy_session_notices SET revoked_at = ?, "
+                    "revocation_reason = ? WHERE notice_id = ? AND revoked_at IS NULL",
+                    (_iso(now), str(reason or "")[:500], notice_id),
+                )
+                if cursor.rowcount != 1:
+                    raise AutonomyStoreError(
+                        f"unknown or already revoked session notice {notice_id!r}"
+                    )
+                self._conn.commit()
+            except AutonomyStoreError:
+                self._conn.rollback()
+                raise
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not revoke a session notice: {type(exc).__name__}: {exc}"
+                ) from exc
+        stored = self.session_notices(include_revoked=True)
+        for notice in stored:
+            if notice.notice_id == notice_id:
+                return notice.to_dict()
+        raise AutonomyStoreError(f"session notice {notice_id!r} disappeared")
+
+    # -- daily orchestrator: per-exchange day state --------------------------
+
+    def session_state(
+        self, exchange: str, trading_date: str | date
+    ) -> dict[str, Any] | None:
+        day = (
+            trading_date.isoformat()
+            if isinstance(trading_date, date)
+            else str(trading_date)
+        )
+        with self._lock:
+            try:
+                row = self._conn.execute(
+                    "SELECT * FROM autonomy_session_state WHERE exchange = ? "
+                    "AND trading_date = ?",
+                    (str(exchange).strip().upper(), day),
+                ).fetchone()
+            except sqlite3.Error:
+                return None
+        return _session_state_from_row(row) if row is not None else None
+
+    def session_states(self, *, limit: int = 40) -> list[dict[str, Any]]:
+        capped = max(1, min(int(limit), 500))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM autonomy_session_state "
+                "ORDER BY trading_date DESC, exchange LIMIT ?",
+                (capped,),
+            ).fetchall()
+        return [_session_state_from_row(row) for row in rows]
+
+    def save_session_state(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Upsert one exchange's persisted day state."""
+
+        exchange = str(payload.get("exchange") or "").strip().upper()
+        day = str(payload.get("trading_date") or "").strip()
+        state = str(payload.get("state") or "").strip().upper()
+        if not exchange or not day or not state:
+            raise AutonomyValidationError(
+                "a session state needs exchange, trading_date and state"
+            )
+        values = (
+            exchange,
+            day,
+            state,
+            str(payload.get("phase") or ""),
+            str(payload.get("market_reason") or "")[:2000],
+            _json(payload.get("market_payload")),
+            str(payload.get("lifecycle") or "idle"),
+            str(payload.get("readiness_stage") or ""),
+            1 if payload.get("premarket_ready") else 0,
+            1 if payload.get("activation_ready") else 0,
+            str(payload.get("authorization_id") or ""),
+            str(payload.get("authorization_fingerprint") or ""),
+            _json(payload.get("deferred"), fallback="[]"),
+            str(payload.get("last_action") or ""),
+            _optional_iso(payload.get("last_action_at")),
+            str(payload.get("last_error") or "")[:2000],
+            str(payload.get("next_action") or ""),
+            _optional_iso(payload.get("next_action_at")),
+            _optional_iso(payload.get("started_at")),
+            _optional_iso(payload.get("activated_at")),
+            str(payload.get("activation_mode") or ""),
+            _optional_iso(payload.get("closed_at")),
+            _optional_iso(payload.get("reconciled_at")),
+            _iso(payload.get("updated_at") or datetime.now(UTC)),
+        )
+        with self._lock:
+            try:
+                self._conn.execute(
+                    """
+                    INSERT INTO autonomy_session_state
+                        (exchange, trading_date, state, phase, market_reason,
+                         market_payload_json, lifecycle, readiness_stage,
+                         premarket_ready, activation_ready, authorization_id,
+                         authorization_fingerprint, deferred_json, last_action,
+                         last_action_at, last_error, next_action, next_action_at,
+                         started_at, activated_at, activation_mode, closed_at,
+                         reconciled_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(exchange, trading_date) DO UPDATE SET
+                        state = excluded.state,
+                        phase = excluded.phase,
+                        market_reason = excluded.market_reason,
+                        market_payload_json = excluded.market_payload_json,
+                        lifecycle = excluded.lifecycle,
+                        readiness_stage = excluded.readiness_stage,
+                        premarket_ready = excluded.premarket_ready,
+                        activation_ready = excluded.activation_ready,
+                        authorization_id = excluded.authorization_id,
+                        authorization_fingerprint = excluded.authorization_fingerprint,
+                        deferred_json = excluded.deferred_json,
+                        last_action = excluded.last_action,
+                        last_action_at = excluded.last_action_at,
+                        last_error = excluded.last_error,
+                        next_action = excluded.next_action,
+                        next_action_at = excluded.next_action_at,
+                        started_at = excluded.started_at,
+                        activated_at = excluded.activated_at,
+                        activation_mode = excluded.activation_mode,
+                        closed_at = excluded.closed_at,
+                        reconciled_at = excluded.reconciled_at,
+                        updated_at = excluded.updated_at
+                    """,
+                    values,
+                )
+                self._conn.commit()
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not save a session state: {type(exc).__name__}: {exc}"
+                ) from exc
+        stored = self.session_state(exchange, day)
+        if stored is None:
+            raise AutonomyStoreError("the saved session state could not be read back")
+        return stored
+
+    def record_session_action(
+        self,
+        *,
+        action_key: str,
+        exchange: str,
+        trading_date: str,
+        action: str,
+        outcome: str,
+        occurred_at: datetime,
+        detail: Mapping[str, Any] | None = None,
+    ) -> bool:
+        """Claim one idempotent action; ``False`` means it already happened."""
+
+        key = str(action_key or "").strip()
+        if not key:
+            raise AutonomyValidationError("a session action needs an action key")
+        with self._lock:
+            try:
+                cursor = self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO autonomy_session_actions
+                        (action_key, exchange, trading_date, action, outcome,
+                         occurred_at, detail_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        key,
+                        str(exchange).strip().upper(),
+                        str(trading_date),
+                        str(action),
+                        str(outcome),
+                        _iso(occurred_at),
+                        _json(detail),
+                    ),
+                )
+                self._conn.commit()
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not record a session action: {type(exc).__name__}: {exc}"
+                ) from exc
+        return cursor.rowcount == 1
+
+    def claim_session_action(
+        self,
+        *,
+        action_key: str,
+        exchange: str,
+        trading_date: str,
+        action: str,
+        outcome: str,
+        occurred_at: datetime,
+        detail: Mapping[str, Any] | None = None,
+        retry_before: datetime | None = None,
+    ) -> bool:
+        """Atomically claim an action, or re-claim a stale failed attempt.
+
+        ``record_session_action`` is deliberately insert-only.  A retry must
+        not create a second row and must not let two hosts run the same step:
+        the stale row is moved back to ``running`` with a single conditional
+        update, and only the one caller whose update changed a row proceeds.
+        """
+
+        if self.record_session_action(
+            action_key=action_key,
+            exchange=exchange,
+            trading_date=trading_date,
+            action=action,
+            outcome=outcome,
+            occurred_at=occurred_at,
+            detail=detail,
+        ):
+            return True
+        if retry_before is None:
+            return False
+        with self._lock:
+            try:
+                cursor = self._conn.execute(
+                    """
+                    UPDATE autonomy_session_actions
+                       SET outcome = ?, occurred_at = ?, detail_json = ?
+                     WHERE action_key = ?
+                       AND outcome IN ('failed', 'running')
+                       AND occurred_at <= ?
+                    """,
+                    (
+                        str(outcome),
+                        _iso(occurred_at),
+                        _json(detail),
+                        str(action_key or "").strip(),
+                        _iso(retry_before),
+                    ),
+                )
+                self._conn.commit()
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not re-claim a session action: {type(exc).__name__}: {exc}"
+                ) from exc
+        return cursor.rowcount == 1
+
+    def update_session_action(
+        self,
+        *,
+        action_key: str,
+        outcome: str,
+        occurred_at: datetime,
+        detail: Mapping[str, Any] | None = None,
+    ) -> bool:
+        """Update the attempt record of one claimed action; never deletes it."""
+
+        key = str(action_key or "").strip()
+        if not key:
+            raise AutonomyValidationError("a session action needs an action key")
+        with self._lock:
+            try:
+                cursor = self._conn.execute(
+                    """
+                    UPDATE autonomy_session_actions
+                       SET outcome = ?, occurred_at = ?, detail_json = ?
+                     WHERE action_key = ?
+                    """,
+                    (
+                        str(outcome),
+                        _iso(occurred_at),
+                        _json(detail),
+                        key,
+                    ),
+                )
+                self._conn.commit()
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not update a session action: {type(exc).__name__}: {exc}"
+                ) from exc
+        return cursor.rowcount == 1
+
+    def session_action(self, action_key: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM autonomy_session_actions WHERE action_key = ?",
+                (action_key,),
+            ).fetchone()
+        if row is None:
+            return None
+        body = dict(row)
+        body["detail"] = _loads(body.pop("detail_json", "{}"))
+        return body
+
+    def session_actions(
+        self, *, exchange: str = "", trading_date: str = "", limit: int = 100
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        values: list[Any] = []
+        if exchange:
+            clauses.append("exchange = ?")
+            values.append(str(exchange).strip().upper())
+        if trading_date:
+            clauses.append("trading_date = ?")
+            values.append(str(trading_date))
+        sql = "SELECT * FROM autonomy_session_actions"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY occurred_at DESC LIMIT ?"
+        values.append(max(1, min(int(limit), 500)))
+        with self._lock:
+            rows = self._conn.execute(sql, tuple(values)).fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            body = dict(row)
+            body["detail"] = _loads(body.pop("detail_json", "{}"))
+            result.append(body)
+        return result
+
+    def append_session_event(
+        self,
+        *,
+        kind: str,
+        occurred_at: datetime,
+        exchange: str = "",
+        trading_date: str = "",
+        outcome: str = "",
+        reason: str = "",
+        payload: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        event_id = uuid4().hex
+        with self._lock:
+            try:
+                self._conn.execute(
+                    """
+                    INSERT INTO autonomy_session_events
+                        (event_id, occurred_at, exchange, trading_date, kind,
+                         outcome, reason, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        event_id,
+                        _iso(occurred_at),
+                        str(exchange).strip().upper(),
+                        str(trading_date),
+                        str(kind),
+                        str(outcome),
+                        str(reason or "")[:2000],
+                        _json(payload),
+                    ),
+                )
+                self._conn.commit()
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not append a session event: {type(exc).__name__}: {exc}"
+                ) from exc
+        return {
+            "event_id": event_id,
+            "occurred_at": _iso(occurred_at),
+            "exchange": str(exchange).strip().upper(),
+            "trading_date": str(trading_date),
+            "kind": str(kind),
+            "outcome": str(outcome),
+            "reason": str(reason or ""),
+            "payload": dict(payload or {}),
+        }
+
+    def session_events(
+        self, *, exchange: str = "", limit: int = 50
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM autonomy_session_events"
+        values: list[Any] = []
+        if exchange:
+            sql += " WHERE exchange = ?"
+            values.append(str(exchange).strip().upper())
+        sql += " ORDER BY seq DESC LIMIT ?"
+        values.append(max(1, min(int(limit), 500)))
+        with self._lock:
+            try:
+                rows = self._conn.execute(sql, tuple(values)).fetchall()
+            except sqlite3.Error:
+                return []
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            body = dict(row)
+            body["payload"] = _loads(body.pop("payload_json", "{}"))
+            result.append(body)
+        return result
+
+    # -- persistent operator authorization -----------------------------------
+
+    def grant_authorization(
+        self, grant: AuthorizationGrant, *, now: datetime
+    ) -> dict[str, Any]:
+        """Persist an operator grant and its audit event atomically."""
+
+        with self._lock:
+            try:
+                existing = self._conn.execute(
+                    "SELECT 1 FROM autonomy_authorization WHERE authorization_id = ?",
+                    (grant.authorization_id,),
+                ).fetchone()
+                if existing is not None:
+                    raise AutonomyValidationError(
+                        f"authorization {grant.authorization_id!r} already exists; "
+                        "revoke it before granting a replacement"
+                    )
+                self._conn.execute(
+                    """
+                    INSERT INTO autonomy_authorization
+                        (authorization_id, scope_json, scope_fingerprint,
+                         granted_by, granted_at, effective_from, expires_at,
+                         revoked_at, revocation_reason, reason, recurring,
+                         paper_only, live_trading, broker_connected)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, '', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        grant.authorization_id,
+                        _json(grant.scope.to_dict()),
+                        grant.scope.digest(),
+                        grant.granted_by,
+                        _iso(grant.granted_at),
+                        _iso(grant.effective_from),
+                        _iso(grant.expires_at) if grant.expires_at else None,
+                        grant.reason,
+                        1 if grant.recurring else 0,
+                        1 if grant.paper_only else 0,
+                        1 if grant.live_trading else 0,
+                        1 if grant.broker_connected else 0,
+                    ),
+                )
+                self._conn.execute(
+                    """
+                    INSERT INTO autonomy_authorization_events
+                        (event_id, occurred_at, authorization_id, operation,
+                         actor, reason, scope_json, outcome)
+                    VALUES (?, ?, ?, 'grant', ?, ?, ?, 'applied')
+                    """,
+                    (
+                        uuid4().hex,
+                        _iso(now),
+                        grant.authorization_id,
+                        grant.granted_by,
+                        grant.reason,
+                        _json(grant.scope.to_dict()),
+                    ),
+                )
+                self._conn.commit()
+            except (AutonomyValidationError, AutonomyStoreError):
+                self._conn.rollback()
+                raise
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not grant authorization: {type(exc).__name__}: {exc}"
+                ) from exc
+        return grant.to_dict()
+
+    def revoke_authorization(
+        self,
+        authorization_id: str,
+        *,
+        now: datetime,
+        reason: str,
+        actor: str,
+    ) -> dict[str, Any]:
+        if not str(reason or "").strip():
+            raise AutonomyValidationError("a revocation needs a reason")
+        with self._lock:
+            try:
+                row = self._conn.execute(
+                    "SELECT * FROM autonomy_authorization WHERE authorization_id = ?",
+                    (authorization_id,),
+                ).fetchone()
+                if row is None:
+                    raise AutonomyValidationError(
+                        f"unknown authorization {authorization_id!r}"
+                    )
+                if row["revoked_at"]:
+                    raise AutonomyValidationError(
+                        f"authorization {authorization_id!r} is already revoked"
+                    )
+                self._conn.execute(
+                    "UPDATE autonomy_authorization SET revoked_at = ?, "
+                    "revocation_reason = ? WHERE authorization_id = ?",
+                    (_iso(now), str(reason)[:1000], authorization_id),
+                )
+                self._conn.execute(
+                    """
+                    INSERT INTO autonomy_authorization_events
+                        (event_id, occurred_at, authorization_id, operation,
+                         actor, reason, scope_json, outcome)
+                    VALUES (?, ?, ?, 'revoke', ?, ?, ?, 'applied')
+                    """,
+                    (
+                        uuid4().hex,
+                        _iso(now),
+                        authorization_id,
+                        str(actor or "system"),
+                        str(reason)[:1000],
+                        str(row["scope_json"] or "{}"),
+                    ),
+                )
+                self._conn.commit()
+            except (AutonomyValidationError, AutonomyStoreError):
+                self._conn.rollback()
+                raise
+            except sqlite3.Error as exc:
+                self._conn.rollback()
+                raise AutonomyStoreError(
+                    f"could not revoke authorization: {type(exc).__name__}: {exc}"
+                ) from exc
+        stored = self.authorization(authorization_id)
+        if stored is None:
+            raise AutonomyStoreError("the revoked authorization disappeared")
+        return stored.to_dict()
+
+    def authorization(self, authorization_id: str) -> AuthorizationGrant | None:
+        with self._lock:
+            try:
+                row = self._conn.execute(
+                    "SELECT * FROM autonomy_authorization WHERE authorization_id = ?",
+                    (authorization_id,),
+                ).fetchone()
+            except sqlite3.Error:
+                return None
+        return _grant_from_row(row) if row is not None else None
+
+    def authorizations(self, *, limit: int = 50) -> list[AuthorizationGrant]:
+        with self._lock:
+            try:
+                rows = self._conn.execute(
+                    "SELECT * FROM autonomy_authorization "
+                    "ORDER BY granted_at DESC LIMIT ?",
+                    (max(1, min(int(limit), 200)),),
+                ).fetchall()
+            except sqlite3.Error:
+                return []
+        return [_grant_from_row(row) for row in rows]
+
+    def active_authorization(self, now: datetime) -> AuthorizationGrant | None:
+        """The most recent grant that is currently in force, if any."""
+
+        moment = _utc(now)
+        for grant in self.authorizations(limit=200):
+            if grant.revoked:
+                continue
+            if grant.effective_from > moment:
+                continue
+            if grant.expires_at is not None and moment >= grant.expires_at:
+                continue
+            return grant
+        return None
+
+    def authorization_events(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            try:
+                rows = self._conn.execute(
+                    "SELECT * FROM autonomy_authorization_events "
+                    "ORDER BY seq DESC LIMIT ?",
+                    (max(1, min(int(limit), 200)),),
+                ).fetchall()
+            except sqlite3.Error:
+                return []
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            body = dict(row)
+            body["scope"] = _loads(body.pop("scope_json", "{}"))
+            result.append(body)
+        return result
+
+    def close(self) -> None:
+        with self._lock, contextlib.suppress(sqlite3.Error):
+            self._conn.close()
 
 
 __all__ = ["AutonomyStore"]

@@ -87,6 +87,34 @@ The backend exposes its methodology in each workbench response. In summary:
   not truncate that set; it does not mean every catalogue row has bars.
 - Derivative and option-chain values are never synthesized.
 
+## Combined NSE + BSE Top 20 / Bottom 20
+
+The ranked-universe screen uses one combined company universe, not one exchange at a
+time. `rank_combined()` reads the same stored daily bars, clock and `score_row()`
+function as the legacy per-exchange rankings, then:
+
+- deduplicates a dual-listed company through an explicit ISIN/company/issuer id
+  when present, otherwise through the same symbol and a normalised legal name;
+- keeps different symbols and DVR/share classes separate unless an authoritative
+  id proves they are one company;
+- selects one listing per company by newest eligible bar, deeper closed-bar history,
+  freshness, NSE priority on a tie, then instrument id;
+- scores only that listing, so NSE/BSE prices and volumes are never blended;
+- sorts Top descending and Bottom ascending with a deterministic company-key
+  tie-break, and returns up to 20 or reports the exact shortfall.
+
+The combined result does not apply the legacy ±20 directional threshold; the
+legacy exchange-specific lists still do. Both combined lists share one snapshot,
+metric (`uni-1` composite) and period (latest stored closed daily bar, with 20-bar
+context). `coverage` discloses mixed timestamps, excluded companies, the selected
+source counts and Top/Bottom overlap when fewer than 40 companies are eligible.
+
+`GET /market/universe/rankings` returns the combined object alongside the unchanged
+`rankings.NSE` and `rankings.BSE`; `GET /market/universe` adds the combined company
+universe. The UI renders both NSE/BSE listing badges per row and the selected
+source, and shows loading, empty, not-generated, partial, mixed, overlap, short-list
+and error states.
+
 ## Verification
 
 ```bash

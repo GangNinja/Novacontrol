@@ -296,7 +296,9 @@ export function OrderBlockPage() {
               {coverage.complete ? "Full scan" : coverage.truncated ? "Limited scan" : "Partial scan"}
             </Badge>
             <span>{data?.timeframe_label || "Daily"} structure · weekly context</span>
-            <span>{coverage.analysed ?? 0} analysed of {coverage.eligible ?? coverage.instruments_with_bars ?? 0} eligible</span>
+            <span title="Instruments with the minimum validated closed-bar history. Freshness for ranking is a separate five-day gate.">
+              {coverage.analysed ?? 0} analysed of {coverage.eligible ?? coverage.instruments_with_bars ?? 0} validated historical listings
+            </span>
           </>
         }
         actions={
@@ -318,7 +320,7 @@ export function OrderBlockPage() {
         <Badge tone={data?.live ? "good" : "warn"}>{data?.live ? "Live" : "Not live"}</Badge>
         <span className="workbench-strip-right">
           {coverage.sample_only ? "Partial coverage · " : ""}
-          {coverage.scanned ?? 0} scanned / {coverage.eligible ?? coverage.instruments_with_bars ?? 0} eligible
+          {coverage.scanned ?? 0} scanned / {coverage.eligible ?? coverage.instruments_with_bars ?? 0} validated historical listings
           {" · "}{coverage.failed ?? 0} failed · {coverage.catalogue_total ?? 0} catalogue
         </span>
       </div>
@@ -348,7 +350,7 @@ export function OrderBlockPage() {
       </div>
 
       {board.loading && !data ? (
-        <Card><LoadingBlock rows={8} label="Ranking closed-candle structure across the eligible stored-bar catalogue…" /></Card>
+        <Card><LoadingBlock rows={8} label="Ranking closed-candle structure across the validated historical-listing catalogue…" /></Card>
       ) : board.error && !data ? (
         <Card><ErrorBlock message={board.error.detail} onRetry={board.refresh} /></Card>
       ) : (

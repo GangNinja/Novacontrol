@@ -63,6 +63,39 @@ at cost and counted as stale.
 and reports any discrepancy instead of adjusting it away. `GET /market/wallet/
 reconcile` performs the same check across every wallet.
 
+## Initial capital versus current book value — 2026-12-09
+
+`initial_capital` is the amount recorded when the book is created. It is not a
+safe aggregate: a book can transfer part of its cash to another book, so
+summing initial capital counts the same money twice. The wallet overview's
+`allocated_capital` therefore sums each book's current `value` (cash plus
+invested); the per-book `initial_capital` remains available for provenance.
+
+Live example: Core began with ₹20,000, transferred it to the long-term book and
+now has ₹0. Core's initial capital is ₹20,000 and the long-term book's is
+₹20,000, but the normal portfolio value is ₹10,20,000 (Swing ₹10,00,000 plus
+long-term ₹20,000), not ₹10,40,000. The overview separates **operator capital**
+₹20,000 (primary cash plus operator-funded book value) from
+**clearing-funded paper capital** ₹10,00,000; total paper capital is the
+reporting sum, not operator cash. Books whose persisted funding wallet has role
+`acceptance`, `service_environment` or `system` are marked `is_test` and are
+excluded from the normal summary and normal portfolio lists.
+
+## Closed-book lifecycle — 2026-12-10
+
+Closing a book is terminal. Any positions are sold to the clearing account, the
+remaining cash is transferred back to the persisted funding wallet under the
+idempotency key `pf-release-<portfolio_id>`, and the book status becomes
+`closed`. The capital-release record now stores the actual wallet transaction
+ID, not the idempotency key. A regression test pins that provenance.
+
+A closed book is history, not an active allocation. `wallet_overview()` and the
+normal portfolio lists exclude closed books; `GET /market/portfolio` still
+returns them with `status=closed` and the capital moves for audit. The book
+wallet normally ends at `0.00`. Do not reopen, merge, delete or re-point a
+closed book without explicit operator authorization and a verified migration
+plan.
+
 ## Fees, taxes and FX
 
 `fee_bps` is zero and no tax or FX model exists in NM-07, so returns are gross

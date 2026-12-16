@@ -25,6 +25,7 @@ import asyncio
 import logging
 import random
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -62,6 +63,7 @@ from novacontrol.novamarket.marketdata.models import (
     IngestionReport,
     Instrument,
     InstrumentIngestResult,
+    is_fixture_instrument,
     OhlcvBar,
     PriceObservation,
     ProviderHealth,
@@ -150,6 +152,7 @@ class MarketDataEngine:
         self._cache_misses = 0
         self._last_freshness: dict[str, str] = {}
         self._last_report: IngestionReport | None = None
+        self._last_full_report: IngestionReport | None = None
         self._last_error = ""
         self._last_event_error = ""
         self._last_store_error = ""
@@ -157,13 +160,23 @@ class MarketDataEngine:
         self._stop_event: asyncio.Event | None = None
         self._ingest_lock = asyncio.Lock()
         self._started_at: datetime | None = None
+        #: The start of the cycle currently executing.  This is an ATTEMPT
+        #: timestamp; it is never promoted to a success timestamp and it is
+        #: cleared when the cycle ends or the worker is stopped.
+        self._cycle_started_at: datetime | None = None
         self._cycles = 0
+        self._full_cycles = 0
+        self._operation_counts: dict[str, int] = {}
         # Per-cycle provider accounting; reset at the start of each cycle so a
         # report describes THIS run, not the process lifetime.
         self._provider_attempts = 0
         self._provider_failures = 0
         self._provider_retries = 0
         self._retries_by_provider: dict[str, int] = {}
+
+    @property
+    def last_report(self) -> IngestionReport | None:
+        return self._last_report
 
     # -- configuration --------------------------------------------------------
 
@@ -298,11 +311,16 @@ class MarketDataEngine:
         *,
         asset_class: str | None = None,
         exchange: str | None = None,
+        query: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> InstrumentPage:
         return self.store.list_instruments(
-            asset_class=asset_class, exchange=exchange, limit=limit, offset=offset
+            asset_class=asset_class,
+            exchange=exchange,
+            query=query,
+            limit=limit,
+            offset=offset,
         )
 
     async def lookup_instrument(
@@ -635,6 +653,7 @@ class MarketDataEngine:
             except Exception as exc:  # noqa: BLE001 - shutdown must continue
                 self._last_error = f"worker stop: {type(exc).__name__}: {exc}"
         self._started_at = None
+        self._cycle_started_at = None
         return self.ingestion_status()
 
     def ingestion_status(self) -> dict[str, Any]:
@@ -651,8 +670,17 @@ class MarketDataEngine:
             "max_concurrency": self._ingestion.max_concurrency,
             "universe_size": len(self._universe),
             "started_at": self._started_at.isoformat() if self._started_at else None,
+            "cycle_started_at": (
+                self._cycle_started_at.isoformat() if self._cycle_started_at else None
+            ),
+            "cycle_in_progress": self._cycle_started_at is not None,
             "cycles": self._cycles,
+            "full_cycles": self._full_cycles,
+            "operation_counts": dict(sorted(self._operation_counts.items())),
             "last_report": self._last_report.to_dict() if self._last_report else None,
+            "last_full_report": (
+                self._last_full_report.to_dict() if self._last_full_report else None
+            ),
             "last_error": self._last_error,
         }
 
@@ -686,6 +714,8 @@ class MarketDataEngine:
         intervals: Sequence[DataInterval | str] | None = None,
         force_quotes: bool = False,
         include_quotes: bool | None = None,
+        operation_type: str = "partial",
+        universe_size: int = 0,
     ) -> IngestionReport:
         """Run exactly one bounded cycle; overlapping cycles are refused.
 
@@ -707,6 +737,8 @@ class MarketDataEngine:
                 intervals=intervals,
                 force_quotes=force_quotes,
                 include_quotes=include_quotes,
+                operation_type=operation_type,
+                universe_size=universe_size,
             )
 
     async def _run_cycle(
@@ -717,8 +749,11 @@ class MarketDataEngine:
         intervals: Sequence[DataInterval | str] | None,
         force_quotes: bool = False,
         include_quotes: bool | None = None,
+        operation_type: str = "partial",
+        universe_size: int = 0,
     ) -> IngestionReport:
         started = self._clock()
+        operation_id = uuid.uuid4().hex
         ids = tuple(
             dict.fromkeys(
                 str(item).strip()
@@ -742,16 +777,21 @@ class MarketDataEngine:
                 intervals if intervals is not None else self._ingestion.intervals
             )
         )
+        self._cycle_started_at = started
         if not self._enabled_names:
             report = IngestionReport(
                 started_at=started,
                 finished_at=self._clock(),
                 trigger=trigger,
+                operation_id=operation_id,
+                operation_type=operation_type,
+                universe_size=max(0, int(universe_size or 0)),
                 instruments_requested=len(ids),
                 instruments_unavailable=len(ids),
                 errors=("no market-data provider is enabled",),
             )
-            self._last_report = report
+            self._record_report(report)
+            self._cycle_started_at = None
             return report
 
         semaphore = asyncio.Semaphore(self._ingestion.max_concurrency)
@@ -780,10 +820,37 @@ class MarketDataEngine:
                         detail=f"{type(exc).__name__}: {exc}",
                     )
 
-        results = await asyncio.gather(*(one(item) for item in ids))
-        report = self._build_report(started, trigger, results)
-        self._last_report = report
-        self._cycles += 1
+        try:
+            results = await asyncio.gather(*(one(item) for item in ids))
+        except BaseException as exc:
+            # A cancelled or crashed attempt is not an in-progress attempt
+            # forever.  Record it as interrupted so it is distinct from a
+            # failed provider report and from a clean full-universe success.
+            report = IngestionReport(
+                started_at=started,
+                finished_at=self._clock(),
+                trigger=trigger,
+                operation_id=operation_id,
+                operation_type=operation_type,
+                universe_size=max(0, int(universe_size or 0)),
+                interrupted=True,
+                instruments_requested=len(ids),
+                instruments_unavailable=len(ids),
+                errors=(f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__,),
+            )
+            self._record_report(report)
+            self._cycle_started_at = None
+            raise
+        report = self._build_report(
+            started,
+            trigger,
+            results,
+            operation_id=operation_id,
+            operation_type=operation_type,
+            universe_size=universe_size,
+        )
+        self._record_report(report)
+        self._cycle_started_at = None
         self._last_error = ""
         if report.instruments_succeeded:
             await self._publish(
@@ -829,6 +896,28 @@ class MarketDataEngine:
         except (InstrumentNotFoundError, MarketDataStoreError) as exc:
             return InstrumentIngestResult(
                 instrument_id=instrument_id, status="unavailable", detail=str(exc)
+            )
+        if is_fixture_instrument(instrument):
+            # A seeded acceptance fixture is not an NSE/BSE issue.  Skip it
+            # before compatibility/provider routing so a restart cannot record
+            # a fresh "unavailable" attempt against an ordinary provider.
+            return InstrumentIngestResult(
+                instrument_id=instrument.instrument_id,
+                status="skipped",
+                detail=(
+                    "synthetic fixture (provider mapping: "
+                    + ", ".join(sorted(instrument.provider_symbols))
+                    + "); ordinary market-data providers are not used"
+                ),
+                fixture=True,
+            )
+        compatible = self._compatible(instrument)
+        if not compatible:
+            return InstrumentIngestResult(
+                instrument_id=instrument_id,
+                status="unavailable",
+                detail="no provider supported it",
+                unsupported=True,
             )
         calendar = calendar_for(instrument)
         now = self._clock()
@@ -1111,6 +1200,7 @@ class MarketDataEngine:
                 status="unavailable",
                 detail="; ".join(dict.fromkeys(errors)) or "no provider supported it",
                 quote_rejected=rejected > 0,
+                unsupported=not errors,
             )
         try:
             reconciliation = reconcile(
@@ -1719,11 +1809,27 @@ class MarketDataEngine:
 
     # -- reporting and events -------------------------------------------------
 
+    def _record_report(self, report: IngestionReport) -> None:
+        """Record one completed operation without conflating its scope."""
+
+        self._last_report = report
+        self._cycles += 1
+        self._operation_counts[report.operation_type] = (
+            self._operation_counts.get(report.operation_type, 0) + 1
+        )
+        if report.full_universe:
+            self._full_cycles += 1
+            self._last_full_report = report
+
     def _build_report(
         self,
         started: datetime,
         trigger: str,
         results: Sequence[InstrumentIngestResult],
+        *,
+        operation_id: str = "",
+        operation_type: str = "partial",
+        universe_size: int = 0,
     ) -> IngestionReport:
         quotes_inserted = sum(1 for item in results if item.quote_inserted)
         quotes_duplicate = sum(1 for item in results if item.quote_duplicate)
@@ -1737,6 +1843,9 @@ class MarketDataEngine:
             started_at=started,
             finished_at=self._clock(),
             trigger=trigger,
+            operation_id=operation_id,
+            operation_type=operation_type,
+            universe_size=max(0, int(universe_size or 0)),
             instruments_requested=len(results),
             instruments_succeeded=sum(
                 1 for item in results if item.status == "ok"
@@ -1837,7 +1946,12 @@ class MarketDataEngine:
             "last_error": self._last_error,
             "last_event_error": self._last_event_error,
             "last_report": self._last_report.to_dict() if self._last_report else None,
+            "last_full_report": (
+                self._last_full_report.to_dict() if self._last_full_report else None
+            ),
             "cycles": self._cycles,
+            "full_cycles": self._full_cycles,
+            "operation_counts": dict(sorted(self._operation_counts.items())),
             "provider_retries": dict(sorted(self._retries_by_provider.items())),
         }
 

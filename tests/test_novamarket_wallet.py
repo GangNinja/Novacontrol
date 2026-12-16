@@ -1216,6 +1216,52 @@ class LedgerGateAndReplayTests(unittest.IsolatedAsyncioTestCase):
     async def test_status_reports_the_wallet_schema_version(self) -> None:
         self.assertEqual(self.engine.status()["schema_version"], WALLET_SCHEMA_VERSION)
 
+    async def test_funding_purpose_returns_only_user_owned_wallets(self) -> None:
+        operator = (await self.engine.create_wallet("operator"))["wallet"]
+        alice = (await self.engine.create_wallet("alice"))["wallet"]
+        self.store.create_wallet("novamarket:portfolio", wallet_id="pfw_orphan")
+        self.store.create_wallet("acceptance-test", wallet_id="wal_acceptance")
+        self.store.create_wallet("stage-c:demo", wallet_id="wal_stage_c")
+        self.store.create_wallet("novamarket", wallet_id="wal_clearing")
+        self.store.ensure_system_wallet()
+
+        all_rows = self.engine.wallets(limit=100)
+        all_ids = {wallet["wallet_id"] for wallet in all_rows["wallets"]}
+        self.assertIn("pfw_orphan", all_ids)
+        self.assertNotIn(self.store.system_wallet_id, all_ids)
+
+        funding = self.engine.wallets(purpose="funding", limit=100)
+        self.assertEqual(funding["total"], 2)
+        self.assertEqual(
+            {wallet["wallet_id"] for wallet in funding["wallets"]},
+            {operator["wallet_id"], alice["wallet_id"]},
+        )
+        self.assertTrue(all(wallet["funding_eligible"] for wallet in funding["wallets"]))
+        self.assertIn(
+            "primary_operator", {wallet["role"] for wallet in funding["wallets"]}
+        )
+
+        orphan = self.engine.wallet("pfw_orphan")["wallet"]
+        self.assertEqual(orphan["role"], "portfolio_book")
+        self.assertFalse(orphan["funding_eligible"])
+
+        operator_view = self.engine.wallets(purpose="operator", limit=100)
+        operator_ids = {wallet["wallet_id"] for wallet in operator_view["wallets"]}
+        self.assertIn("pfw_orphan", operator_ids)
+        self.assertIn("wal_clearing", operator_ids)
+        self.assertNotIn("wal_acceptance", operator_ids)
+        self.assertNotIn("wal_stage_c", operator_ids)
+
+    async def test_the_primary_operator_wallet_is_unique(self) -> None:
+        first = await self.engine.create_wallet("operator")
+        with self.assertRaises(WalletConflictError):
+            await self.engine.create_wallet("operator")
+        listed = self.engine.wallets(owner="operator")["wallets"]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]["wallet_id"], first["wallet"]["wallet_id"])
+        self.assertEqual(listed[0]["role"], "primary_operator")
+        self.assertTrue(listed[0]["is_primary_operator"])
+
     async def test_the_issuance_account_is_readable_but_never_listed(self) -> None:
         body = self.engine.wallet(self.store.system_wallet_id)
         self.assertTrue(body["wallet"]["system"])

@@ -1255,7 +1255,7 @@ class LSTMForecastingService(GradientForecastingService):
         contract = ForecastOutput(
             forecast_id=forecast_id,
             lifecycle_id=prediction_id(
-                "lstm_lifecycle_", _MODEL_ID, instrument_id, chosen_horizon.value
+                "lstm_lifecycle_", _MODEL_ID, forecast_id
             ),
             lifecycle_stage=ConfirmationStage.INITIAL,
             instrument_id=instrument_id,

@@ -213,11 +213,32 @@ class TestScreenerFilters:
         assert result["summary"]["stocks"] == 1
         assert result["summary"]["quotes_available"] == 1
         assert result["summary"]["quotes_available_listings"] == 2
+        assert result["summary"]["quoted_stocks"] == 1
+        assert result["summary"]["quoted_listings"] == 2
+        # The mover counts answer two different questions: how many companies
+        # moved, and how many exchange listing observations moved.
+        assert result["summary"]["gainers"] == 1
+        assert result["summary"]["gainers_stocks"] == 1
+        assert result["summary"]["gainers_listings"] == 2
         large = result["summary"]["by_market_cap"]["large"]
         assert large["count"] == 1
         assert large["listings"] == 2
         assert large["quotes_available"] == 1
         assert large["gainers"] == 1
+
+    def test_dual_listed_loser_is_one_stock_and_two_listing_observations(self) -> None:
+        rows = [
+            row("RELIANCE", price="90"),
+            row("RELIANCE", exchange="BSE", price="90"),
+            row("TCS", price="110"),
+        ]
+        result = board(rows, available_only=False)
+        summary = result["summary"]
+        assert summary["losers"] == 1
+        assert summary["losers_stocks"] == 1
+        assert summary["losers_listings"] == 2
+        assert summary["gainers"] == 1
+        assert summary["gainers_listings"] == 1
 
     def test_unknown_filter_is_rejected(self) -> None:
         rows = [row("RELIANCE")]

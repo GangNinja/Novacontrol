@@ -50,13 +50,14 @@ export function signTone(value: unknown): "positive" | "negative" | "muted" {
   if (value === null || value === undefined || value === "") return "muted";
   const number = num(value, NaN);
   if (!Number.isFinite(number)) return "muted";
-  return number >= 0 ? "positive" : "negative";
+  const rounded = Number(number.toFixed(2));
+  return rounded > 0 ? "positive" : rounded < 0 ? "negative" : "muted";
 }
 
 export function horizonSlug(value: unknown): string {
   const text = String(value ?? "").toLowerCase();
-  if (text.startsWith("short")) return "short";
-  if (text.startsWith("medium")) return "medium";
+  if (text.startsWith("short") || text === "day") return "short";
+  if (text.startsWith("medium") || text.startsWith("swing")) return "medium";
   if (text.startsWith("long")) return "long";
   return text;
 }
@@ -73,14 +74,15 @@ export function pct(value: unknown, fallback = "—"): string {
   if (value === null || value === undefined || value === "") return fallback;
   const number = num(value, NaN);
   if (!Number.isFinite(number)) return fallback;
-  return `${number >= 0 ? "+" : ""}${number.toFixed(2)}%`;
+  const rounded = Number(number.toFixed(2));
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}%`;
 }
 
 export function pctUnsigned(value: unknown, fallback = "—"): string {
   if (value === null || value === undefined || value === "") return fallback;
   const number = num(value, NaN);
   if (!Number.isFinite(number)) return fallback;
-  return `${number.toFixed(2)}%`;
+  return `${Number(number.toFixed(2)).toFixed(2)}%`;
 }
 
 export function quantity(value: unknown): string {

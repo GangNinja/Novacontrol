@@ -46,6 +46,8 @@ export function useApi<T = any>(
     refreshKey?: number;
     enabled?: boolean;
     operatorToken?: string;
+    /** Keep background refreshes out of the companion's operator-state view. */
+    observe?: boolean;
   } = {},
 ): ApiState<T> {
   const [data, setData] = useState<T | null>(null);
@@ -56,7 +58,7 @@ export function useApi<T = any>(
   const active = useRef(true);
 
   const load = useCallback(
-    async (silent = false) => {
+    async (silent = false, observe = true) => {
       if (!path || options.enabled === false) {
         setLoading(false);
         return;
@@ -68,6 +70,7 @@ export function useApi<T = any>(
       try {
         const body = await apiGet<T>(path, undefined, undefined, {
           operatorToken: options.operatorToken,
+          observe: options.observe !== false && observe,
         });
         if (active.current && current === version.current) {
           setData(body);
@@ -84,7 +87,7 @@ export function useApi<T = any>(
         }
       }
     },
-    [path, options.enabled, options.operatorToken],
+    [path, options.enabled, options.operatorToken, options.observe],
   );
 
   useEffect(() => {
@@ -92,7 +95,7 @@ export function useApi<T = any>(
     setData(null);
     setError(null);
     setLoading(Boolean(path && options.enabled !== false));
-    void load(false);
+    void load(false, options.observe !== false);
     return () => {
       active.current = false;
       version.current += 1;
@@ -101,13 +104,13 @@ export function useApi<T = any>(
 
   useEffect(() => {
     if (!path || !options.refreshMs) return;
-    const timer = window.setInterval(() => void load(true), options.refreshMs);
+    const timer = window.setInterval(() => void load(true, false), options.refreshMs);
     return () => window.clearInterval(timer);
   }, [path, options.refreshMs, load]);
 
   useEffect(() => {
     if (!path || !options.refreshKey) return;
-    void load(true);
+    void load(true, options.observe !== false);
     // `load` is keyed by the request path; the revision is the refresh trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.refreshKey]);
@@ -117,7 +120,7 @@ export function useApi<T = any>(
     loading,
     refreshing,
     error,
-    refresh: () => void load(true),
+    refresh: () => void load(true, options.observe !== false),
     setData,
   };
 }

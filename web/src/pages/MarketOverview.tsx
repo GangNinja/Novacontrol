@@ -178,17 +178,17 @@ function LiveInstrument({
   const toast = useToast();
   const id = rowId(row);
   const plan = session?.refresh || {};
-  const live = plan.phase === "live";
   // The exchange calendar supplies one cadence: fifteen minutes while the
   // session is active, 15-minute open probes, then hourly. The provider is
   // delayed, so this is a refresh plan, never a claim that the quote is an
   // exchange tick.
+  const live = plan.phase === "live";
   const refreshMs = Math.max(60_000, Number(plan.interval_ms) || 15 * 60_000);
   const quoteRefreshMs = refreshMs;
   const barRefreshMs = refreshMs;
-  const quotePath = id
-    ? `/market/data/quote/${encodeURIComponent(id)}${live ? "?refresh=true" : ""}`
-    : null;
+  // Automatic polling reads the stored quote only; a provider fetch runs
+  // solely through the explicit "Refresh latest quote" button (refreshQuote).
+  const quotePath = id ? `/market/data/quote/${encodeURIComponent(id)}` : null;
   const intradayPath = id
     ? `/market/data/bars/${encodeURIComponent(id)}?interval=1m&limit=240&ascending=false`
     : null;
@@ -217,35 +217,8 @@ function LiveInstrument({
     setFresh(null);
   }, [id]);
 
-  useEffect(() => {
-    if (!id) return;
-    let cancelled = false;
-    const refreshStored = async () => {
-      try {
-        await apiPost<any>("/market/data/ingest", {
-          instrument_ids: [id],
-          // Closed: collect both, because the daily bar may not yet include
-          // the completed session while the one-minute bars do.
-          intervals: live ? ["1m"] : ["1d", "1m"],
-          trigger: live ? "live-ui" : "session-ui",
-        });
-        if (!cancelled) {
-          bars.refresh();
-          daily.refresh();
-          quote.refresh();
-          onBoardRefresh();
-        }
-      } catch {
-        // quote/bars show their own errors; an automatic probe must not toast.
-      }
-    };
-    void refreshStored();
-    const timer = window.setInterval(refreshStored, refreshMs);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [id, live, refreshMs]); // refresh functions intentionally excluded
+  // The page only reads stored data. Provider ingestion is never started on
+  // mount, on a timer or on navigation. The explicit refresh buttons do it.
 
   const body = fresh || quote.data;
   const price = quoteValue(body) ?? (row?.quote_available ? row.price : null);
@@ -612,7 +585,8 @@ export function MarketPage() {
             <strong>{session.label || "Calendar unavailable"}</strong>
           </div>
         </div>
-        <div><span>Quoted stocks</span><strong>{summary.quotes_available ?? 0} / {summary.stocks ?? coverage.catalogue_total ?? 0}</strong></div>
+        <div><span>Quoted stocks</span><strong>{summary.quoted_stocks ?? summary.quotes_available ?? 0} / {summary.stocks ?? coverage.catalogue_total ?? 0}</strong></div>
+        <div><span>Quoted listings</span><strong>{summary.quoted_listings ?? summary.quotes_available_listings ?? 0} / {summary.listings ?? coverage.catalogue_total ?? 0}</strong></div>
         <div><span>Board rows</span><strong>{rows.length} shown of {coverage.matched ?? 0} matched</strong></div>
         <div><span>Advance / decline</span><strong><span className="positive">{summary.gainers ?? 0}</span> / <span className="negative">{summary.losers ?? 0}</span></strong></div>
         <div><span>Index snapshot</span><strong>{data?.reference?.as_of || "—"}</strong></div>
@@ -632,25 +606,28 @@ export function MarketPage() {
           onClick={() => setFilter("movers", "all")}
         >
           All stocks <strong>{summary.stocks ?? 0}</strong>
+          <span className="market-population-unit">companies</span>
         </button>
         <button
           type="button"
           className={`market-move-indicator market-move-up ${filters.movers === "gainers" ? "active" : ""}`}
           onClick={() => setFilter("movers", filters.movers === "gainers" ? "all" : "gainers")}
         >
-          <TrendingUp size={14} /> Gainers <strong>{summary.gainers ?? 0}</strong>
+          <TrendingUp size={14} /> Gainers <strong>{summary.gainers_stocks ?? summary.gainers ?? 0}</strong>
+          <span className="market-population-unit">{summary.gainers_listings ?? 0} listings</span>
         </button>
         <button
           type="button"
           className={`market-move-indicator market-move-down ${filters.movers === "losers" ? "active" : ""}`}
           onClick={() => setFilter("movers", filters.movers === "losers" ? "all" : "losers")}
         >
-          <TrendingDown size={14} /> Losers <strong>{summary.losers ?? 0}</strong>
+          <TrendingDown size={14} /> Losers <strong>{summary.losers_stocks ?? summary.losers ?? 0}</strong>
+          <span className="market-population-unit">{summary.losers_listings ?? 0} listings</span>
         </button>
         <span className={`market-breadth-label ${summary.gainers > summary.losers ? "positive" : summary.losers > summary.gainers ? "negative" : "muted"}`}>
           {summary.average_change_pct == null ? "Average move unavailable" : `Average move ${pct(summary.average_change_pct)}`}
         </span>
-        <span className="market-signal-coverage">{summary.quotes_missing ? `${summary.quotes_missing} without a stored quote` : "Every matched row has a quote"}</span>
+        <span className="market-signal-coverage">{summary.quotes_missing ? `${summary.quotes_missing} stocks without a stored quote` : "Every matched stock has a quote"}</span>
       </div>
 
       <div className="market-cap-grid">
@@ -666,7 +643,7 @@ export function MarketPage() {
       <Card className="market-board-card">
         <CardHeader
           title="Market board"
-          subtitle="Canonical instrument identities, shared by every NovaMarket desk"
+          subtitle="One row per exchange listing. Aggregate counts above deduplicate dual-listed companies."
           action={<Badge tone="neutral">{coverage.returned ?? rows.length} of {coverage.matched ?? 0}</Badge>}
         />
         <div className="market-filter-bar">
@@ -822,7 +799,7 @@ export function MarketPage() {
             />
             {pageCount > 1 && (
               <div className="pagination-row">
-                <span className="muted">Page {safePage + 1} of {pageCount} · {totalRows.toLocaleString()} listings match</span>
+                <span className="muted">Page {safePage + 1} of {pageCount} · {totalRows.toLocaleString()} listing rows match</span>
                 <div className="row-actions">
                   <Button variant="ghost" size="sm" disabled={safePage === 0} onClick={() => setPage(Math.max(0, safePage - 1))}>Previous</Button>
                   <Button variant="ghost" size="sm" disabled={safePage >= pageCount - 1} onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}>Next</Button>
@@ -843,7 +820,7 @@ export function MarketPage() {
                 {eventRows.map((event, index) => (
                   <button type="button" className="event-row" key={event.event_id || index} onClick={() => navigate("events")}>
                     <span className={`event-marker event-${String(event.importance || "normal").toLowerCase()}`} />
-                    <span className="event-copy"><strong>{event.title || event.headline || event.summary || "Market event"}</strong><small>{title(event.category || "event")} · {timeAgo(event.detected_at || event.created_at)}</small></span>
+                    <span className="event-copy"><strong>{event.title || event.headline || event.summary || "Market event"}</strong><small>{title(event.category || "event")} · {timeAgo(event.discovered_at || event.detected_at || event.created_at)}</small></span>
                     <Badge tone="neutral">{title(event.verification_state || event.status || "recorded")}</Badge>
                   </button>
                 ))}
@@ -874,7 +851,7 @@ export function MarketPage() {
           <div><strong>Change</strong><span>Provider observation versus provider previous close. If the provider does not expose one, only a same-session or last-four-day stored close is used; otherwise change is unavailable.</span></div>
           <div><strong>1D range / volume</strong><span>Only a daily bar in the same session as the quote is used. Stale bars are not relabelled as today.</span></div>
           <div><strong>Index / cap</strong><span>Exact NSE symbol match. Cap tier is index-defined, not a calculated market capitalisation.</span></div>
-          <div><strong>Sample</strong><span>{coverage.scanned ?? 0} catalogue rows scanned; {coverage.quotes_available ?? 0} have a usable stored quote; {coverage.quotes_missing ?? 0} are explicitly unavailable.</span></div>
+          <div><strong>Sample</strong><span>{coverage.scanned ?? 0} catalogue listing rows scanned; {summary.quoted_stocks ?? coverage.quotes_available ?? 0} unique stocks ({summary.quoted_listings ?? coverage.quotes_available_listings ?? 0} listings) have a usable stored quote; {summary.quotes_missing ?? coverage.quotes_missing ?? 0} stocks are explicitly unavailable.</span></div>
           <div><strong>Boundary</strong><span>No real-money execution. Risk, paper trading and Shadow Mode remain separate books and are not bypassed by this screen.</span></div>
         </div>
         <p className="market-disclaimer">{data?.disclaimer || "Provider observations only; not investment advice."}</p>

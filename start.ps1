@@ -73,6 +73,22 @@ if ([string]::IsNullOrWhiteSpace($env:NOVACONTROL_ADMIN_TOKEN) -or $env:NOVACONT
     }
     $env:NOVACONTROL_ADMIN_TOKEN = $StoredAdminToken
 }
+# Explicit contract for manually launched backends too: no implicit search, but
+# the documented file is read when the environment variable is absent.
+if ([string]::IsNullOrWhiteSpace($env:NOVACONTROL_ADMIN_TOKEN_FILE)) {
+    $env:NOVACONTROL_ADMIN_TOKEN_FILE = $AdminTokenPath
+}
+# One build id for this launch, inherited by both the API and the Vite process.
+# The UI can then distinguish a stale frontend/backend pairing from a live one.
+if ([string]::IsNullOrWhiteSpace($env:NOVAMARKET_BUILD_ID)) {
+    try {
+        $Revision = (& git -C $Root rev-parse --short HEAD 2>$null).Trim()
+        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($Revision)) {
+            $env:NOVAMARKET_BUILD_ID = $Revision
+        }
+    }
+    catch { }
+}
 $Parent = Split-Path -Parent $Root
 $Python = Join-Path $Parent ".venv\Scripts\python.exe"
 $WebDir = Join-Path $Root "web"
@@ -446,11 +462,14 @@ Write-Host "API: http://127.0.0.1:$ApiPort"
 if ($ApiReused -and $WebReused) {
     Write-Host "Nothing new was started; the running API and UI were reused."
 }
-if ($env:NOVACONTROL_API_TOKEN) {
-    Write-Host "API authentication is enabled; paste your token in the UI."
+if ($env:NOVACONTROL_ADMIN_TOKEN -or $env:NOVACONTROL_ADMIN_TOKEN_FILE) {
+    Write-Host "Loopback admin session: enabled (admin key is configured; it is never printed)."
 }
-else {
-    Write-Host "API authentication is OFF. The API is loopback-only; set NOVACONTROL_API_TOKEN before launching if this PC is shared."
+if ($env:NOVACONTROL_API_TOKEN) {
+    Write-Host "API bearer authentication is also enabled for remote clients."
+}
+if (-not $env:NOVACONTROL_API_TOKEN -and -not $env:NOVACONTROL_ADMIN_TOKEN -and -not $env:NOVACONTROL_ADMIN_TOKEN_FILE) {
+    Write-Host "WARNING: no API or admin credential is configured; the backend will fail closed." -ForegroundColor Yellow
 }
 Write-Host "Close the 'NovaMarket API' and 'NovaMarket Web' windows to stop them."
 Write-Host ""

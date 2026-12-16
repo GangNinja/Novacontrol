@@ -425,6 +425,16 @@ class ApiSurface:
                 # drives the real subsystem lifecycle; there is no market-data or
                 # trading route because those phases have not shipped.
                 ApiRoute(
+                    "POST",
+                    "/market/local-session",
+                    "Exchange the loopback admin key for an opaque, HttpOnly local session cookie.",
+                ),
+                ApiRoute(
+                    "DELETE",
+                    "/market/local-session",
+                    "Revoke the loopback local session and clear its HttpOnly cookie.",
+                ),
+                ApiRoute(
                     "GET",
                     "/market/status",
                     "NovaMarket lifecycle, health, capabilities, dependencies and configuration.",
@@ -458,6 +468,60 @@ class ApiSurface:
                     "POST",
                     "/market/notifications/test",
                     "Send one real test email through the configured NovaMarket SMTP transport.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/notifications",
+                    "Bounded notification history with delivery state, filters and pagination.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/notifications/unread-count",
+                    "Unread notification count and the persisted channel preferences.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/notifications/health",
+                    "Notification queue, retry and scheduler health.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/notifications/preferences",
+                    "Per-channel notification consent and webhook status (secret masked).",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/notifications/preferences",
+                    "Update per-channel consent and an optional HTTPS webhook.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/notifications/read",
+                    "Mark the given notifications as read.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/notifications/unread",
+                    "Mark the given notifications as unread.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/notifications/read-all",
+                    "Mark every notification as read.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/notifications/{notification_id}",
+                    "One notification by id, or 404.",
                     authenticated=True,
                 ),
                 ApiRoute(
@@ -533,6 +597,50 @@ class ApiSurface:
                     "POST",
                     "/market/autonomy/stop",
                     "Disable the autonomy shell and release its lease; requires the operator token.",
+                    authenticated=True,
+                ),
+                # Persistent host service: the native supervisor's lifecycle,
+                # operator controls and recurring-authorization revocation.
+                ApiRoute(
+                    "GET",
+                    "/market/service/status",
+                    "Persisted host-service status: effective running state, startup trigger, session phases, leases, authorization, reconciliation and recent errors; never RUNNING from configuration alone.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/service/logs",
+                    "Tail of the host's append-only lifecycle log; requires the autonomy operator token.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/service/start",
+                    "Start the detached persistent host with the OS lock rejecting duplicates; requires the operator token.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/service/stop",
+                    "Gracefully stop new decisions, release AT-01 leases and stop the host; requires the operator token.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/service/restart",
+                    "Gracefully restart the host through the same lock; requires the operator token.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/service/autostart",
+                    "Enable or disable the native startup trigger without deleting service data; requires the operator token.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/service/authorization/revoke",
+                    "Revoke a recurring paper-only grant by id; requires the operator token.",
                     authenticated=True,
                 ),
                 # AT-02: session-aware monitoring and discovery. Reads never trade;
@@ -894,6 +1002,69 @@ class ApiSurface:
                     "Historical replay cut at `end_date`, with indicator values computed only from the prefix at each cursor.",
                     authenticated=True,
                 ),
+                # NM-24: exchange-specific ranked universes and manual paper
+                # orders. The ranking reads stored closed bars; the manual order
+                # is a proposal that still passes NM-08 and NM-10.
+                ApiRoute(
+                    "GET",
+                    "/market/universe",
+                    "Automatically ranked and operator-selected members per exchange, plus the deduplicated NSE+BSE company universe.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/universe/status",
+                    "Latest per-exchange and combined rankings, member counts, slot shortfalls and the active methodology.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/universe/rankings",
+                    "Latest persisted per-exchange rankings plus the combined NSE+BSE Top 20 / Bottom 20 with score contributions and both listings; query parameter: `exchange`.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/universe/refresh",
+                    "Recalculate per-exchange and combined rankings from one stored-bar snapshot; optional body `exchanges`.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/universe/instruments",
+                    "Search loaded NSE/BSE instruments with ranking, eligibility and selection state; query parameters: `query`, `exchange`, `limit`.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/universe/selections",
+                    "Add an operator-selected instrument to the combined universe without duplicating a ranked membership.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "DELETE",
+                    "/market/universe/selections/{instrument_id}",
+                    "Remove an operator selection; an automatic ranking membership is preserved.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/manual/instruments",
+                    "Search NSE/BSE paper instruments for manual order entry; query parameters: `query`, `exchange`, `limit`.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/manual/preview",
+                    "Price, session, portfolio, fee and NM-08 risk preview of a manual paper order.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/manual/orders",
+                    "Submit a confirmed manual paper order through NM-08 risk and NM-10 execution.",
+                    authenticated=True,
+                ),
                 # NovaMarket NM-03: NovaCoin wallets and the deterministic
                 # ledger. Money moves only through balanced, append-only
                 # transactions; no route writes a balance directly.
@@ -901,6 +1072,12 @@ class ApiSurface:
                     "GET",
                     "/market/wallet/status",
                     "Ledger totals, schema version and the last reconciliation result.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "GET",
+                    "/market/wallet/overview",
+                    "The primary operator wallet, cash, portfolio allocations, recent transactions and reconciliation state.",
                     authenticated=True,
                 ),
                 ApiRoute(
@@ -1306,7 +1483,13 @@ class ApiSurface:
                 ApiRoute(
                     "GET",
                     "/market/portfolios/{portfolio_id}/valuation",
-                    "Value the book, store a snapshot and publish the result.",
+                    "Current valuation without persisting a snapshot or mark.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/market/portfolios/{portfolio_id}/valuation",
+                    "Explicitly revalue the book, store one snapshot and publish it.",
                     authenticated=True,
                 ),
                 ApiRoute(

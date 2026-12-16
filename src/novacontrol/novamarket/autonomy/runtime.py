@@ -8,9 +8,12 @@ order, and nothing in this package imports an execution or financial engine.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock, Thread
 from uuid import uuid4
 
 from novacontrol.novamarket.autonomy.models import (
@@ -60,9 +63,15 @@ def closed_status(
         "available": True,
         "mode": AutonomyMode.DISABLED.value,
         "runtime_state": RuntimeState.STOPPED.value,
+        "configured_mode": AutonomyMode.DISABLED.value,
+        "effective_mode": AutonomyMode.DISABLED.value,
+        "operational_status": "stopped",
         "desired_mode": AutonomyMode.DISABLED.value,
         "trading_implemented": TRADING_IMPLEMENTED,
-        "orders_possible": TRADING_IMPLEMENTED,
+        "authorization_ready": False,
+        "execution_ready": False,
+        "orders_possible": False,
+        "blocking_reason": "the autonomy runtime is stopped",
         "release_gate": RELEASE_GATE,
         "paper_only": PAPER_ONLY,
         "live_trading": LIVE_TRADING,
@@ -126,6 +135,17 @@ class AutonomyRuntime:
         self._started_at: datetime | None = None
         self._closed = False
         self._failed = False
+        self._path = str(path) if str(path) == ":memory:" else str(Path(path))
+        # The lease keeper is deliberately independent of the monitoring loop.
+        # It renews the same token from its own thread, so a long discovery or
+        # decision stage cannot starve the lease.  Recovery is attempted once
+        # per backoff window and never steals a live foreign lease.
+        self._lease_keeper: Thread | None = None
+        self._keeper_stop = threading.Event()
+        self._keeper_interval_seconds = max(0.05, min(self.lease_seconds / 6.0, 10.0))
+        self._degraded_persisted = False
+        self._keeper_backoff_until = 0.0
+        self._renew_lock = Lock()
         # Opening the store is a recovery point, never an auto-resume point.
         self._store.recover(self._now())
 
@@ -146,6 +166,176 @@ class AutonomyRuntime:
         """The persisted runtime configuration, including auto-start policy."""
 
         return self._config()
+
+    @property
+    def lease_keeper_running(self) -> bool:
+        """True while the independent lease-renewal thread is alive."""
+
+        return bool(self._lease_keeper is not None and self._lease_keeper.is_alive())
+
+    def start_lease_keeper(self, *, interval_seconds: float | None = None) -> bool:
+        """Start independent lease renewal; safe to call more than once."""
+
+        if self._closed or not self._lease_token or self._mode is AutonomyMode.DISABLED:
+            return False
+        if interval_seconds is not None:
+            requested = max(0.05, float(interval_seconds))
+            if self.lease_keeper_running and requested != self._keeper_interval_seconds:
+                # A test or a controlled recovery may need a faster cadence.
+                # Restart the keeper so the new interval takes effect.
+                self.stop_lease_keeper()
+            self._keeper_interval_seconds = requested
+        if self.lease_keeper_running:
+            return True
+        self._keeper_stop.clear()
+        thread = Thread(
+            target=self._lease_keeper_loop,
+            name=f"novamarket-lease-keeper-{self.owner_id[-6:]}",
+            daemon=True,
+        )
+        self._lease_keeper = thread
+        thread.start()
+        return True
+
+    def stop_lease_keeper(self, *, timeout: float = 2.0) -> None:
+        """Stop the keeper; a stopped runtime must never renew its old token."""
+
+        self._keeper_stop.set()
+        thread = self._lease_keeper
+        self._lease_keeper = None
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=max(0.0, float(timeout)))
+
+    def _lease_keeper_loop(self) -> None:
+        interval = max(0.05, self._keeper_interval_seconds)
+        while not self._keeper_stop.wait(interval):
+            try:
+                self.renew_or_recover()
+            except Exception as exc:  # noqa: BLE001 - the keeper must keep running
+                self._last_error = f"lease keeper: {type(exc).__name__}: {exc}"
+                self._state = RuntimeState.DEGRADED
+
+    def _persist_runtime_state(
+        self,
+        state: str,
+        *,
+        error: str = "",
+        reason: str = "",
+    ) -> None:
+        token = self._lease_token
+        if not token:
+            return
+        try:
+            self._store.set_runtime_state(
+                self.owner_id,
+                token,
+                state=state,
+                error=error,
+                reason=reason,
+                now=self._now(),
+            )
+        except Exception as exc:  # noqa: BLE001 - status remains authoritative
+            _LOGGER.warning(
+                "novamarket.autonomy.state_persist_unavailable: %s", exc
+            )
+
+    def _mark_degraded(self, error: str, *, reason: str = "lease renewal failed") -> None:
+        self._state = RuntimeState.DEGRADED
+        self._last_error = str(error or "the runtime is degraded")
+        if not self._degraded_persisted:
+            self._persist_runtime_state(
+                RuntimeState.DEGRADED.value, error=self._last_error, reason=reason
+            )
+            self._degraded_persisted = True
+
+    def renew_or_recover(self) -> bool:
+        """Renew the lease, or recover this owner's expired lease once.
+
+        The keeper and the API heartbeat both call this.  A lock makes the two
+        callers one operation, so a recovery cannot race a renewal.  A live
+        foreign lease is never touched; recovery only reacquires the same
+        owner/token pair.
+        """
+
+        with self._renew_lock:
+            if self._closed or not self._lease_token or self._mode is AutonomyMode.DISABLED:
+                return False
+            now = self._now()
+            renewed = False
+            error = ""
+            try:
+                renewed = self._store.heartbeat(
+                    self.owner_id,
+                    self._lease_token,
+                    lease_seconds=self.lease_seconds,
+                    now=now,
+                )
+            except Exception as exc:  # noqa: BLE001 - recovery may still succeed
+                error = f"{type(exc).__name__}: {exc}"
+            if renewed:
+                was_degraded = self._degraded_persisted or self._state is RuntimeState.DEGRADED
+                self._degraded_persisted = False
+                self._keeper_backoff_until = 0.0
+                if not self._failed:
+                    self._state = RuntimeState.RUNNING
+                    self._last_error = ""
+                if was_degraded:
+                    self._persist_runtime_state(
+                        RuntimeState.RUNNING.value,
+                        reason="lease renewed",
+                    )
+                try:
+                    self._store.recover_stale_cycles(
+                        now=now,
+                        max_cycle_seconds=max(300.0, float(self.lease_seconds) * 5.0),
+                    )
+                    self._store.reconcile_active_cycle(now=now)
+                except Exception as exc:  # noqa: BLE001 - watchdog failure is not fatal
+                    _LOGGER.warning(
+                        "novamarket.autonomy.watchdog_unavailable: %s", exc
+                    )
+                return True
+
+            message = error or "the runtime lease could not be renewed"
+            self._mark_degraded(message)
+            # A transient store failure must not disable recovery forever.
+            # Retry only after the backoff, so a dead foreign lease cannot
+            # make this keeper spin or steal a live owner.
+            if time.monotonic() < self._keeper_backoff_until:
+                return False
+            try:
+                recovered = self._store.renew_expired_own_lease(
+                    self.owner_id,
+                    self._lease_token,
+                    lease_seconds=self.lease_seconds,
+                    now=self._now(),
+                )
+            except Exception as exc:  # noqa: BLE001 - report, do not crash
+                recovered = False
+                message = f"{type(exc).__name__}: {exc}"
+            if recovered:
+                self._state = RuntimeState.RUNNING
+                self._last_error = ""
+                self._degraded_persisted = False
+                self._keeper_backoff_until = 0.0
+                self._record_control(
+                    "lease_recovered",
+                    actor="system",
+                    reason="the lease watchdog recovered this owner's expired lease",
+                    outcome="applied",
+                )
+                return True
+            self._keeper_backoff_until = time.monotonic() + max(
+                2.0, float(self.lease_seconds) / 2.0
+            )
+            self._record_control(
+                "lease_recovery_failed",
+                actor="system",
+                reason=message,
+                outcome="failed",
+                error=message,
+            )
+            return False
 
     def _require_open(self) -> None:
         if self._closed:
@@ -194,7 +384,10 @@ class AutonomyRuntime:
     def _require_lease(self) -> None:
         self._require_open()
         if not self._lease_token or not self._lease_valid():
-            self._state = RuntimeState.DEGRADED
+            self._mark_degraded(
+                "the runtime lease is missing, expired or owned by another process",
+                reason="lease invalid while the runtime was active",
+            )
             raise AutonomyLeaseError(
                 "the runtime lease is missing, expired or owned by another process"
             )
@@ -323,14 +516,55 @@ class AutonomyRuntime:
         if active:
             reasons.append("an autonomy cycle is recorded as active")
 
+        configured_mode = str(snapshot.get("desired_mode") or self._mode.value)
+        authorization_ready = bool(operator_authorized)
+        execution_ready = bool(
+            self._mode is AutonomyMode.AUTONOMOUS
+            and local_lease
+            and authorization_ready
+        )
+        if state in (RuntimeState.FAILED, RuntimeState.DEGRADED):
+            operational_status = state.value
+        elif self._mode is AutonomyMode.DISABLED:
+            operational_status = "stopped"
+        elif self._mode is AutonomyMode.PAUSED:
+            operational_status = "paused"
+        elif self._mode is AutonomyMode.MONITORING:
+            operational_status = "monitoring"
+        elif execution_ready:
+            operational_status = "ready"
+        else:
+            operational_status = "blocked"
+        if execution_ready:
+            blocking_reason = ""
+        elif self._mode is AutonomyMode.AUTONOMOUS:
+            blocking_reason = (
+                "execution requires a valid scoped authorization"
+                if local_lease
+                else "execution requires a valid runtime lease and authorization"
+            )
+        elif self._mode is AutonomyMode.MONITORING:
+            blocking_reason = "financial execution is disabled in monitoring mode"
+        elif self._mode is AutonomyMode.PAUSED:
+            blocking_reason = "the runtime is paused"
+        else:
+            blocking_reason = "the runtime is stopped"
         return {
             "ok": not reasons or state is RuntimeState.RUNNING,
             "available": True,
             "mode": self._mode.value,
             "runtime_state": state.value,
+            "configured_mode": configured_mode,
+            "effective_mode": self._mode.value,
+            "operational_status": operational_status,
             "desired_mode": snapshot.get("desired_mode", "disabled"),
             "trading_implemented": TRADING_IMPLEMENTED,
+            "authorization_ready": authorization_ready,
+            "execution_ready": execution_ready,
+            # This is the implemented capability, not a grant.  The service
+            # narrows it to False when no authorization callback is attached.
             "orders_possible": TRADING_IMPLEMENTED,
+            "blocking_reason": blocking_reason,
             "release_gate": RELEASE_GATE,
             "paper_only": PAPER_ONLY,
             "live_trading": LIVE_TRADING,
@@ -354,6 +588,7 @@ class AutonomyRuntime:
             ),
             "last_error": self._last_error or snapshot.get("last_error", ""),
             "last_reason": snapshot.get("last_reason", ""),
+            "heartbeat_at": snapshot.get("heartbeat_at"),
             "started_at": self._started_at.isoformat() if self._started_at else None,
             "paused_exit_policy": PAUSED_EXIT_POLICY,
             "exit_supervision_implemented": EXIT_SUPERVISION_IMPLEMENTED,
@@ -492,6 +727,7 @@ class AutonomyRuntime:
             )
             raise AutonomyStateError(error)
         if self._mode == wanted and self._lease_valid():
+            self.start_lease_keeper()
             self._record_control(
                 "start",
                 actor=actor,
@@ -548,6 +784,7 @@ class AutonomyRuntime:
             self._last_error = f"{type(exc).__name__}: {exc}"
             raise
         self._started_at = self._now()
+        self.start_lease_keeper()
         return self.status()
 
     def pause(self, *, reason: str = "", actor: str = "system") -> dict[str, object]:
@@ -677,6 +914,7 @@ class AutonomyRuntime:
         self._set_mode(
             wanted, operation="resume", actor=actor, reason=reason or "operator resume"
         )
+        self.start_lease_keeper()
         return self.status()
 
     def stop(
@@ -706,6 +944,7 @@ class AutonomyRuntime:
     ) -> dict[str, object]:
         if self._closed:
             return self.status()
+        self.stop_lease_keeper()
         now = self._now()
         from_mode = self._mode.value
         if disable_autostart:
@@ -760,6 +999,8 @@ class AutonomyRuntime:
         return self.status()
 
     def heartbeat(self) -> bool:
+        """Renew the lease once; the keeper calls :meth:`renew_or_recover`."""
+
         self._require_open()
         if not self._lease_token or self._mode is AutonomyMode.DISABLED:
             return False
@@ -770,8 +1011,7 @@ class AutonomyRuntime:
             now=self._now(),
         )
         if not renewed:
-            self._state = RuntimeState.DEGRADED
-            self._last_error = "the runtime lease could not be renewed"
+            self._mark_degraded("the runtime lease could not be renewed")
         return renewed
 
     def recover(self) -> dict[str, object]:
@@ -784,6 +1024,7 @@ class AutonomyRuntime:
         """
 
         self._require_open()
+        self.stop_lease_keeper()
         if self._lease_token:
             now = self._now()
             self._store.release_lease(

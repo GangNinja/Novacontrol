@@ -33,6 +33,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from novacontrol.novamarket.marketdata.engine import MarketDataEngine
+from novacontrol.novamarket.marketdata.dedupe import one_close_per_session
 from novacontrol.novamarket.marketdata.derivatives import scan_futures_snapshot
 from novacontrol.novamarket.marketdata.models import DataInterval, OhlcvBar
 from novacontrol.novamarket.marketdata.screener import load_index_reference
@@ -385,7 +386,7 @@ class MarketWorkbench:
                 limit=source_limit,
                 ascending=False,
             )
-            bars = self._normalize(page.items)
+            bars = self._normalize(page.items, interval=source_interval)
         except Exception as exc:  # noqa: BLE001 - the API should explain, not traceback
             return {
                 "ok": False,
@@ -456,7 +457,11 @@ class MarketWorkbench:
                 limit=30,
                 ascending=False,
             )
-            bars = [bar for bar in self._normalize(page.items) if not bar.partial]
+            bars = [
+                bar
+                for bar in self._normalize(page.items, interval=data_interval)
+                if not bar.partial
+            ]
         except Exception:
             bars = []
         if len(bars) >= 2:
@@ -655,7 +660,9 @@ class MarketWorkbench:
     def _instrument(self, instrument_id: str) -> dict[str, Any]:
         return self._engine.get_instrument(str(instrument_id).strip()).to_dict()
 
-    def _normalize(self, raw_bars: Sequence[OhlcvBar]) -> list[_Bar]:
+    def _normalize(
+        self, raw_bars: Sequence[OhlcvBar], *, interval: DataInterval | None = None
+    ) -> list[_Bar]:
         """Deduplicate a provider series in a stable, auditable order."""
         priority = {
             str(name).strip().lower(): index
@@ -671,13 +678,19 @@ class MarketWorkbench:
             candidate = (rank, -raw.retrieved_at.timestamp(), raw)
             if existing is None or candidate[:2] < existing[:2]:
                 chosen[observed] = candidate
+        selected = [chosen[observed][2] for observed in sorted(chosen)]
+        if interval is DataInterval.DAY_1:
+            # The store keeps provider rows append-only, so an official close and
+            # a quote-provider close can both exist for one session. A daily
+            # chart and every indicator built from it must see one bar per
+            # exchange session, exactly as the strategy and forecast paths do.
+            selected = one_close_per_session(selected)
         normalized: list[_Bar] = []
-        for index, observed in enumerate(sorted(chosen)):
-            raw = chosen[observed][2]
+        for index, raw in enumerate(selected):
             normalized.append(
                 _Bar(
                     index=index,
-                    observed_at=observed,
+                    observed_at=raw.observed_at.astimezone(UTC),
                     open=float(raw.open),
                     high=float(raw.high),
                     low=float(raw.low),
@@ -713,7 +726,7 @@ class MarketWorkbench:
                 limit=320,
                 ascending=False,
             )
-            bars = self._normalize(page.items)
+            bars = self._normalize(page.items, interval=interval)
         except Exception as exc:  # noqa: BLE001 - a missing series is a stated outcome
             return {
                 "ok": True,

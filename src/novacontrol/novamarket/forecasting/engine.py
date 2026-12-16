@@ -267,6 +267,13 @@ class ForecastEngine:
         )
         cursor = at.astimezone(zone)
         remaining = sessions
+        row = SESSION_TABLE.get(exchange)
+        if row is not None and cursor.weekday() < 5 and cursor.time() < row[2]:
+            # Today's session has not closed yet, so today is the first session.
+            cursor = cursor.replace(
+                hour=row[2].hour, minute=row[2].minute, second=0, microsecond=0
+            )
+            remaining -= 1
         while remaining > 0:
             cursor += timedelta(days=1)
             if cursor.weekday() >= 5:

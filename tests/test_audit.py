@@ -255,6 +255,30 @@ class AuditLoggerTests(unittest.TestCase):
         self.assertEqual(len(kept), 2)
         self.assertEqual([row.task_id for row in kept], ["t2", "t3"])
 
+    def test_a_failed_prune_does_not_discard_the_record_that_was_just_appended(self) -> None:
+        class PruneFailingSink(InMemoryAuditSink):
+            def replace(self, records):  # type: ignore[no-untyped-def]
+                raise OSError("retention rewrite is blocked")
+
+        sink = PruneFailingSink()
+        logger = AuditLogger(
+            sink=sink,
+            retention=RetentionPolicy(retention_days=0, max_records=1),
+            clock=lambda: CLOCK,
+        )
+
+        with self.assertLogs("novacontrol.audit", level="CRITICAL"):
+            logger.record(task_id="first", user_request="one")
+            # The second append succeeds before the cap tries to prune.  A
+            # failed retention rewrite must not tell the caller the audit
+            # record was lost, because it is already durable.
+            logger.record(task_id="second", user_request="two")
+
+        self.assertEqual([row.task_id for row in logger.entries()], ["first", "second"])
+        report = logger.report()
+        self.assertTrue(report["degraded"])
+        self.assertIn("retention rewrite is blocked", report["last_write_error"])
+
     def test_report_describes_the_trail_without_leaking_it(self) -> None:
         self.logger.record(
             task_id="t",

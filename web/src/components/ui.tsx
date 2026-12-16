@@ -20,7 +20,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { money, statusTone, title } from "../lib";
+import { dateTime, money, statusTone, title } from "../lib";
 
 export function cx(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(" ");
@@ -351,6 +351,111 @@ export function KeyValue({ label, children, mono }: { label: string; children: R
   );
 }
 
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+function structuredScalar(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "string" && ISO_TIMESTAMP.test(value)) return dateTime(value);
+  return String(value);
+}
+
+function isStructuredRecord(value: unknown): value is Record<string, any> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function structuredLabel(row: Record<string, any>, index: number): string {
+  return String(row.name || row.label || row.title || row.id || row.instrument_id || row.policy_id || row.regime_id || `Record ${index + 1}`);
+}
+
+/** Readable, bounded rendering of API objects and arrays.
+ *
+ * Advanced NovaMarket responses carry nested evidence and policy payloads. A
+ * raw JSON blob is unreadable for a user, while dropping it hides diagnostics.
+ * This renders scalar fields as facts, arrays as records or lists, and keeps the
+ * original payload in an explicit technical-details disclosure. */
+export function StructuredData({
+  value,
+  empty = "No records supplied.",
+  technical = true,
+  depth = 0,
+}: {
+  value: unknown;
+  empty?: string;
+  technical?: boolean;
+  depth?: number;
+}) {
+  if (value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0)) {
+    return <p className="muted">{empty}</p>;
+  }
+  const raw = technical && depth === 0 ? (
+    <details className="technical-details">
+      <summary>Technical data</summary>
+      <pre className="code-block">{JSON.stringify(value, null, 2)}</pre>
+    </details>
+  ) : null;
+  if (Array.isArray(value)) {
+    if (value.every((item) => !isStructuredRecord(item) && !Array.isArray(item))) {
+      return (
+        <div className="structured-data">
+          <ul className="plain-list">
+            {value.map((item, index) => <li key={index}>{structuredScalar(item)}</li>)}
+          </ul>
+          {raw}
+        </div>
+      );
+    }
+    return (
+      <div className="structured-data">
+        {value.map((item, index) => (
+          <div className="structured-record" key={index}>
+            <h4 className="structured-record-title">{structuredLabel(isStructuredRecord(item) ? item : {}, index)}</h4>
+            <StructuredData value={item} technical={false} depth={depth + 1} />
+          </div>
+        ))}
+        {raw}
+      </div>
+    );
+  }
+  if (!isStructuredRecord(value)) {
+    return (
+      <div className="structured-data">
+        <p className="structured-text">{structuredScalar(value)}</p>
+        {raw}
+      </div>
+    );
+  }
+  const entries = Object.entries(value);
+  const scalarEntries = entries.filter(([, item]) => !isStructuredRecord(item) && !Array.isArray(item));
+  const nestedEntries = entries.filter(([, item]) => isStructuredRecord(item) || Array.isArray(item));
+  return (
+    <div className="structured-data">
+      {scalarEntries.length > 0 && (
+        <dl className="key-value-grid">
+          {scalarEntries.map(([key, item]) => (
+            <KeyValue key={key} label={title(key)}>{structuredScalar(item)}</KeyValue>
+          ))}
+        </dl>
+      )}
+      {nestedEntries.map(([key, item]) => (
+        <div className="structured-nested" key={key}>
+          <h4>{title(key)}</h4>
+          {depth >= 3 ? (
+            <details className="technical-details">
+              <summary>Technical data</summary>
+              <pre className="code-block">{JSON.stringify(item, null, 2)}</pre>
+            </details>
+          ) : (
+            <StructuredData value={item} empty="None recorded." technical={false} depth={depth + 1} />
+          )}
+        </div>
+      ))}
+      {!scalarEntries.length && !nestedEntries.length && <p className="muted">{empty}</p>}
+      {raw}
+    </div>
+  );
+}
+
 export function Money({ value, className }: { value: unknown; className?: string }) {
   const text = money(value);
   const negative = String(value ?? "").trim().startsWith("-");
@@ -360,11 +465,14 @@ export function Money({ value, className }: { value: unknown; className?: string
 export function Delta({ value }: { value: unknown }) {
   const number = Number(value);
   if (!Number.isFinite(number)) return <span className="muted">—</span>;
-  const positive = number >= 0;
+  // Round before deciding the sign: -0.004 is displayed as 0.00%, not a
+  // green +0.00% or a negative-looking -0.00%.
+  const rounded = Number(number.toFixed(2));
+  const tone = rounded > 0 ? "positive" : rounded < 0 ? "negative" : "muted";
   return (
-    <span className={cx("delta", positive ? "positive" : "negative")}>
-      {positive ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}
-      {`${positive ? "+" : ""}${number.toFixed(2)}%`}
+    <span className={cx("delta", tone)}>
+      {rounded > 0 ? <ArrowUpRight size={13} /> : rounded < 0 ? <ArrowDownRight size={13} /> : null}
+      {`${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}%`}
     </span>
   );
 }

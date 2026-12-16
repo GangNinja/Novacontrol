@@ -235,7 +235,7 @@ export function DashboardPage() {
             <span>weighted return across {portfolio.count || 0} book{portfolio.count === 1 ? "" : "s"}</span>
           </div>
           <div className="hero-metrics">
-            <div><span>Invested</span><strong>{hasPortfolios ? money(summary.portfolio_invested_inr) : "—"}</strong></div>
+            <div><span>Positions</span><strong>{hasPortfolios ? money(summary.portfolio_invested_inr) : "—"}</strong></div>
             <div><span>Available</span><strong>{hasPortfolios ? money(summary.portfolio_cash_inr) : "—"}</strong></div>
             <div><span>Exposure</span><strong>{hasPortfolios ? pctUnsigned(summary.portfolio_exposure_pct) : "—"}</strong></div>
           </div>
@@ -258,7 +258,7 @@ export function DashboardPage() {
         </Card>
 
         <Card className="wallet-glance">
-          <CardHeader title="NovaCoin wallet" subtitle="Available balance" action={<WalletCards size={17} />} />
+          <CardHeader title="NovaCoin wallets" subtitle="Unconsolidated non-portfolio total" action={<WalletCards size={17} />} />
           <div className="wallet-value">
             {walletBalance !== undefined && walletBalance !== null ? <Money value={walletBalance} /> : <span className="not-funded">No wallet</span>}
             <small>NC</small>
@@ -267,7 +267,7 @@ export function DashboardPage() {
             <div><span>Ledger entries</span><strong>{summary.ledger_entries ?? "—"}</strong></div>
             <div><span>Wallets</span><strong>{summary.wallets ?? "—"}</strong></div>
           </div>
-          <div className="wallet-note">Wallet balances and portfolio values are separate books. They are never added together.</div>
+          <div className="wallet-note">This aggregate is not one spendable account; it includes every active wallet outside portfolio books, including the paper clearing wallet. Portfolio cash is a separate book and is never added to this total.</div>
           <Button variant="secondary" size="sm" onClick={() => navigate("wallet")}>Open wallet <ArrowRight size={13} /></Button>
         </Card>
       </div>
@@ -336,7 +336,7 @@ export function DashboardPage() {
                     <span className="event-marker" />
                     <span className="event-copy">
                       <strong>{event.title || event.headline || event.summary || "Market event"}</strong>
-                      <small>{event.category ? title(event.category) : "Event"} · {timeAgo(event.detected_at || event.created_at || event.published_at)}</small>
+                      <small>{event.category ? title(event.category) : "Event"} · {timeAgo(event.discovered_at || event.detected_at || event.created_at || event.published_at)}</small>
                     </span>
                     <Badge tone={String(event.verification_state || event.status || "").toLowerCase().includes("verif") ? "good" : "neutral"}>{title(event.verification_state || event.status || "recorded")}</Badge>
                   </button>

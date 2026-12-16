@@ -37,6 +37,7 @@ import {
   TextInput,
   useToast,
 } from "../components/ui";
+import { InstrumentPicker } from "../components/InstrumentPicker";
 import { LineChart } from "../components/charts";
 
 const HORIZONS = ["5m", "15m", "20m", "1h", "1d", "3d", "5d", "30d", "90d"];
@@ -87,7 +88,6 @@ export function PredictionEvaluationPage() {
   const status = useApi<any>("/market/evaluations/status");
   const contract = useApi<any>("/market/evaluations/contracts");
   const evaluations = useApi<any>("/market/evaluations?limit=50");
-  const instruments = useApi<any>("/market/instruments?limit=200");
   const policies = useApi<any>("/market/risk/policies");
   const backtests = useApi<any>("/market/backtests?limit=50");
   const [source, setSource] = useState("both");
@@ -330,14 +330,7 @@ export function PredictionEvaluationPage() {
                   {SOURCES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                 </SelectInput>
               </Field>
-              <Field label="Instrument" hint="Leave empty for the stored universe">
-                <TextInput value={instrument} onChange={(event) => setInstrument(event.target.value)} placeholder="XNSE:RELIANCE" list="evaluation-instruments" />
-                <datalist id="evaluation-instruments">
-                  {arrayFrom(instruments.data, "instruments").map((item) => (
-                    <option key={item.instrument_id} value={item.instrument_id} />
-                  ))}
-                </datalist>
-              </Field>
+              <InstrumentPicker value={instrument} onChange={setInstrument} label="Instrument" hint="Leave empty for the stored universe." placeholder="Search symbol or company name…" />
               <Field label="Model / ensemble" hint="Exact model, version or ensemble id; empty means all">
                 <TextInput value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} placeholder="model_id or ensemble_id" list="evaluation-models" />
                 <datalist id="evaluation-models">

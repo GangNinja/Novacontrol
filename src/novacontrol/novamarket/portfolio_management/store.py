@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from novacontrol.novamarket.portfolio_management.models import (
     CycleStatus,
@@ -62,6 +63,13 @@ class PortfolioManagementStore:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS pm_scheduler_lease (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    owner_id TEXT,
+                    lease_token TEXT,
+                    heartbeat_at TEXT,
+                    expires_at TEXT
                 );
                 CREATE TABLE IF NOT EXISTS pm_configs (
                     version INTEGER PRIMARY KEY,
@@ -239,6 +247,85 @@ class PortfolioManagementStore:
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
                 "updated_at=excluded.updated_at",
                 (str(key), str(value), moment),
+            )
+
+    # -- scheduler lease ------------------------------------------------------
+    def scheduler_lease(self, now: datetime | None = None) -> dict[str, Any]:
+        """Read the durable scheduled-review lease without taking it."""
+
+        moment = now or _now()
+        row = self._connection.execute(
+            "SELECT * FROM pm_scheduler_lease WHERE id = 1"
+        ).fetchone()
+        if row is None:
+            return {
+                "owner_id": "",
+                "valid": False,
+                "expires_at": None,
+                "heartbeat_at": None,
+            }
+        expires = parse_time(row["expires_at"])
+        return {
+            "owner_id": str(row["owner_id"] or ""),
+            "valid": bool(expires is not None and expires > moment),
+            "expires_at": str(row["expires_at"] or "") or None,
+            "heartbeat_at": str(row["heartbeat_at"] or "") or None,
+        }
+
+    def acquire_scheduler_lease(
+        self,
+        owner_id: str,
+        *,
+        lease_seconds: int,
+        now: datetime | None = None,
+    ) -> str:
+        """Take the PM scheduler lease; return the token, or '' when owned."""
+
+        moment = now or _now()
+        expires = moment + timedelta(seconds=max(5, int(lease_seconds)))
+        with self._connection:
+            row = self._connection.execute(
+                "SELECT * FROM pm_scheduler_lease WHERE id = 1"
+            ).fetchone()
+            if row is not None:
+                current = parse_time(row["expires_at"])
+                if str(row["owner_id"] or "") != owner_id and current is not None and current > moment:
+                    return ""
+            token = f"pmlease_{uuid4().hex}"
+            self._connection.execute(
+                "INSERT INTO pm_scheduler_lease"
+                "(id, owner_id, lease_token, heartbeat_at, expires_at) "
+                "VALUES(1,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET owner_id=excluded.owner_id, "
+                "lease_token=excluded.lease_token, "
+                "heartbeat_at=excluded.heartbeat_at, expires_at=excluded.expires_at",
+                (str(owner_id), token, moment.isoformat(), expires.isoformat()),
+            )
+        return token
+
+    def renew_scheduler_lease(
+        self,
+        owner_id: str,
+        token: str,
+        *,
+        lease_seconds: int,
+        now: datetime | None = None,
+    ) -> bool:
+        moment = now or _now()
+        expires = moment + timedelta(seconds=max(5, int(lease_seconds)))
+        with self._connection:
+            cursor = self._connection.execute(
+                "UPDATE pm_scheduler_lease SET heartbeat_at=?, expires_at=? "
+                "WHERE id=1 AND owner_id=? AND lease_token=?",
+                (moment.isoformat(), expires.isoformat(), str(owner_id), str(token)),
+            )
+        return cursor.rowcount == 1
+
+    def release_scheduler_lease(self, owner_id: str, token: str) -> None:
+        with self._connection:
+            self._connection.execute(
+                "DELETE FROM pm_scheduler_lease WHERE id=1 AND owner_id=? AND lease_token=?",
+                (str(owner_id), str(token)),
             )
 
     # -- cycle lease/idempotency --------------------------------------------

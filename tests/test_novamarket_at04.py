@@ -310,6 +310,7 @@ class ExecutionHarness(unittest.IsolatedAsyncioTestCase):
             self.portfolios,
             market_data=self.market,
             clock=self.clock,
+            authorization=lambda: True,
         )
 
     async def asyncTearDown(self) -> None:
@@ -600,6 +601,7 @@ class FailureRecoveryTests(ExecutionHarness):
             self.portfolios,
             market_data=self.market,
             clock=self.clock,
+            authorization=lambda: True,
         )
         try:
             first = await service.run_cycle(
@@ -634,6 +636,7 @@ class FailureRecoveryTests(ExecutionHarness):
             self.portfolios,
             market_data=self.market,
             clock=self.clock,
+            authorization=lambda: True,
         )
         try:
             result = await service.run_cycle(
@@ -658,11 +661,16 @@ class FailureRecoveryTests(ExecutionHarness):
 
 class RuntimeGateTests(ExecutionHarness):
     async def test_monitoring_mode_cannot_forward(self) -> None:
+        checks: list[bool] = []
+        self.executions.set_authorization(lambda: checks.append(True) or True)
         self.runtime.pause()
         self.runtime.resume("monitoring")
         with self.assertRaises(AutonomyExecutionError) as caught:
             await self.run_execution()
         self.assertEqual(caught.exception.code, "RUNTIME_NOT_AUTONOMOUS")
+        # Monitoring is refused before the grant check, so it cannot reach
+        # the financial execution path even with a valid grant.
+        self.assertEqual(checks, [])
         self.assertEqual(len(self.execution_store.orders()), 0)
 
     async def test_paused_mode_cannot_forward(self) -> None:
@@ -677,6 +685,30 @@ class RuntimeGateTests(ExecutionHarness):
         with self.assertRaises(AutonomyExecutionError) as caught:
             await self.run_execution()
         self.assertEqual(caught.exception.code, "LEASE_INVALID")
+        self.assertEqual(len(self.execution_store.orders()), 0)
+
+    async def test_revoked_authorization_cannot_forward(self) -> None:
+        self.executions.set_authorization(lambda: False)
+        with self.assertRaises(AutonomyExecutionError) as caught:
+            await self.run_execution()
+        self.assertEqual(caught.exception.code, "AUTHORIZATION_INVALID")
+        self.assertEqual(len(self.execution_store.orders()), 0)
+
+    async def test_a_missing_authorization_check_fails_closed(self) -> None:
+        self.executions.set_authorization(None)
+        with self.assertRaises(AutonomyExecutionError) as caught:
+            await self.run_execution()
+        self.assertEqual(caught.exception.code, "AUTHORIZATION_UNAVAILABLE")
+        self.assertEqual(len(self.execution_store.orders()), 0)
+
+    async def test_an_unreadable_authorization_fails_closed(self) -> None:
+        def broken() -> bool:
+            raise RuntimeError("grant store unavailable")
+
+        self.executions.set_authorization(broken)
+        with self.assertRaises(AutonomyExecutionError) as caught:
+            await self.run_execution()
+        self.assertEqual(caught.exception.code, "AUTHORIZATION_UNAVAILABLE")
         self.assertEqual(len(self.execution_store.orders()), 0)
 
 
@@ -695,6 +727,7 @@ class IdempotencyTests(ExecutionHarness):
             self.portfolios,
             market_data=self.market,
             clock=self.clock,
+            authorization=lambda: True,
         )
         try:
             result = await restarted.run_cycle(

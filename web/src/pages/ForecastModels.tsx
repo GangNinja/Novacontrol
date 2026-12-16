@@ -40,6 +40,7 @@ import {
   StatusBadge,
   useToast,
 } from "../components/ui";
+import { InstrumentPicker } from "../components/InstrumentPicker";
 
 const FORECAST_HORIZONS = ["5m", "15m", "20m", "1h", "1d", "3d", "5d", "30d", "90d"];
 const FORECAST_ENGINES = [
@@ -100,7 +101,6 @@ export function ForecastsPage() {
   const forecasts = useApi<any>(forecastPath);
   const models = useApi<any>(`/market/forecasts/models?engine=${encodeURIComponent(engine)}`);
   const status = useApi<any>("/market/forecasts/status");
-  const instruments = useApi<any>("/market/instruments?limit=200");
   const cycles = useApi<any>("/market/forecasts/cycles?limit=50");
   const scheduler = useApi<any>("/market/forecasts/scheduler");
   const outlookStatus = useApi<any>("/market/forecasts/horizons/status");
@@ -313,10 +313,7 @@ export function ForecastsPage() {
           action={<Badge tone={outlookResult?.partial ? "warn" : "info"}>{outlookResult ? `${num(outlookResult.generated ?? outlookResult.available_horizons, 0)} / 5 horizons` : "PI-10"}</Badge>}
         />
         <div className="filter-row">
-          <SelectInput value={outlookInstrument} onChange={(event) => setOutlookInstrument(event.target.value)} aria-label="Outlook instrument">
-            <option value="">Choose an instrument…</option>
-            {arrayFrom(instruments.data, "items").map((item) => <option key={item.instrument_id} value={item.instrument_id}>{item.symbol || item.instrument_id} · {item.exchange || item.mic}</option>)}
-          </SelectInput>
+          <InstrumentPicker value={outlookInstrument} onChange={setOutlookInstrument} label="Outlook instrument" />
           <Button variant="primary" icon={<Target size={15} />} loading={outlookLoading} disabled={!outlookInstrument} onClick={generateOutlook}>Generate five horizons</Button>
           <Button variant="secondary" icon={<RefreshCw size={14} />} disabled={!outlookInstrument || outlookLoading} onClick={loadOutlookLatest}>Load latest stored</Button>
           <Button variant="ghost" loading={outlookPerformanceLoading} onClick={loadOutlookPerformance}>Outcome metrics</Button>
@@ -438,10 +435,7 @@ export function ForecastsPage() {
           action={<Badge tone={scheduler.error ? "bad" : scheduler.loading ? "neutral" : scheduler.data?.running ? "good" : "warn"}>{scheduler.error ? "scheduler unavailable" : scheduler.loading ? "scheduler reading" : scheduler.data?.running ? "scheduler running" : "scheduler idle"}</Badge>}
         />
         <div className="filter-row">
-          <SelectInput value={lifecycleInstrument} onChange={(event) => setLifecycleInstrument(event.target.value)} aria-label="Lifecycle instrument">
-            <option value="">Choose an instrument…</option>
-            {arrayFrom(instruments.data, "items").map((item) => <option key={item.instrument_id} value={item.instrument_id}>{item.symbol || item.instrument_id} · {item.exchange || item.mic}</option>)}
-          </SelectInput>
+          <InstrumentPicker value={lifecycleInstrument} onChange={setLifecycleInstrument} label="Lifecycle instrument" />
           <SelectInput value={lifecycleHorizon} onChange={(event) => setLifecycleHorizon(event.target.value)} aria-label="Lifecycle horizon">
             {FORECAST_HORIZONS.map((item) => <option key={item} value={item}>{item}</option>)}
           </SelectInput>
@@ -657,7 +651,7 @@ export function ForecastsPage() {
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Generate a forecast" description="The backend uses only observations at or before the cutoff and refuses when the engine has no versioned model." footer={<><Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button><Button variant="primary" loading={saving} disabled={!instrumentId} onClick={create}>Generate and store</Button></>}>
         <div className="form-grid">
-          <Field label="Instrument"><SelectInput value={instrumentId} onChange={(event) => setInstrumentId(event.target.value)}><option value="">Choose an instrument…</option>{arrayFrom(instruments.data, "items").map((item) => <option key={item.instrument_id} value={item.instrument_id}>{item.symbol || item.instrument_id} · {item.name || item.asset_class}</option>)}</SelectInput></Field>
+          <InstrumentPicker value={instrumentId} onChange={setInstrumentId} label="Instrument" />
           <Field label="Horizon"><SelectInput value={forecastHorizon} onChange={(event) => setForecastHorizon(event.target.value)}>{FORECAST_HORIZONS.map((item) => <option key={item} value={item}>{item}</option>)}</SelectInput></Field>
         </div>
         <div className="inline-warning">{engine === "ensemble" ? "The ensemble runs only registered, validation-evidenced constituents for this instrument and horizon. It may abstain; a single eligible model is labelled as a fallback, never as a blend." : engine === "gradient" ? "Gradient forecasts require a trained, versioned model for this horizon; no family is silently substituted." : engine === "lstm" ? "LSTM forecasts require a trained, versioned sequence model for this horizon; no other engine is silently substituted." : "Statistical baselines do not emit calibrated probabilities; only intervals are shown."}</div>
@@ -665,7 +659,7 @@ export function ForecastsPage() {
 
       <Modal open={trainOpen} onClose={() => setTrainOpen(false)} title={engine === "lstm" ? "Train and evaluate LSTM sequence models" : "Train and evaluate gradient models"} description="Chronological PI-02 splits and PI-04 features. Validation selects the configuration; the test window is reported once." footer={<><Button variant="ghost" onClick={() => setTrainOpen(false)}>Cancel</Button><Button variant="primary" loading={training} disabled={!trainInstrument} onClick={train}>Run evaluation</Button></>}>
         <div className="form-grid">
-          <Field label="Instrument"><SelectInput value={trainInstrument} onChange={(event) => setTrainInstrument(event.target.value)}><option value="">Choose an instrument…</option>{arrayFrom(instruments.data, "items").map((item) => <option key={item.instrument_id} value={item.instrument_id}>{item.symbol || item.instrument_id} · {item.name || item.asset_class}</option>)}</SelectInput></Field>
+          <InstrumentPicker value={trainInstrument} onChange={setTrainInstrument} label="Instrument" />
           <Field label="Horizon"><SelectInput value={trainHorizon} onChange={(event) => setTrainHorizon(event.target.value)}>{FORECAST_HORIZONS.map((item) => <option key={item} value={item}>{item}</option>)}</SelectInput></Field>
         </div>
         <div className="inline-warning">{engine === "lstm" ? "This fits bounded CPU LSTM candidates with early stopping, checkpoint restoration and training-only preprocessing. It does not promote them or change any risk or execution setting." : "This fits two bounded families and their classifiers. It does not promote them or change any risk or execution setting."}</div>

@@ -101,7 +101,7 @@ Hot reload is normally handled by restarting Uvicorn; the accepted app does not 
 
 ## 4. Frontend development
 
-- `src/nav.ts` is the route/navigation registry (25 routes in 7 groups).
+- `src/nav.ts` is the route/navigation registry (9 workspaces with 44 routes).
 - `src/App.tsx` is the route shell. Hash routes are resolved to page components there.
 - `src/pages/*.tsx` contain page workflows.
 - `src/api.ts` is the JSON client, token/session handling and error normalization.
@@ -118,7 +118,7 @@ npm run build
 npm run preview
 ```
 
-There is no configured frontend unit-test runner in `package.json`; `npm run build` (including `tsc -b`) is the current frontend verification. Do not invent a test command or a new framework as part of a documentation change.
+`package.json` has no test script. Frontend tests under `web/tests/` use Node's built-in test runner: run `node --test tests/*.test.ts` from `web/`. `npm run build` runs `tsc -b` and the Vite production build.
 
 ## 5. Adding a backend module
 
@@ -183,6 +183,7 @@ NovaMarket uses SQLite with idempotent schema creation; it does **not** use Alem
 - Main store: `data/novamarket.sqlite3` — market data, radar, discovery, forecasts, wallets, ledger, portfolios, risk, strategies, execution, backtests.
 - Shadow store: `data/novamarket_shadow.sqlite3`.
 - Learning store: `data/novamarket_learning.sqlite3`.
+- Host stores: `data/service/xnse/novamarket.sqlite3` and `data/service/xbom/novamarket.sqlite3` hold per-exchange host campaign, scheduler and decision state; `data/service/service.lock` keeps one host active.
 - Evidence: `.ui_audit/nse_import.sqlite3` is isolated, never runtime.
 
 Rules:

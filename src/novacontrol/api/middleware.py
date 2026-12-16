@@ -28,16 +28,28 @@ from uuid import uuid4
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from novacontrol.api.auth import ApiTokenAuthenticator
+from novacontrol.api.auth import LOCAL_SESSION_COOKIE, ApiTokenAuthenticator, LocalSessionTokens
 
 
 _REQUEST_ID = contextvars.ContextVar("novacontrol_request_id", default="")
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 _PUBLIC_PATHS = frozenset(
-    {"/", "/health", "/favicon.ico", "/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"}
+    {
+        "/",
+        "/health",
+        "/favicon.ico",
+        "/docs",
+        "/docs/oauth2-redirect",
+        "/openapi.json",
+        "/redoc",
+        # The handler proves the loopback admin credential and mints the
+        # short-lived cookie; the middleware must let the bootstrap reach it.
+        "/market/local-session",
+    }
 )
 _PUBLIC_PREFIXES = ("/static/",)
 _LOOPBACK_CLIENTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testserver"})
 # SSE validates its own separate cookie/session; a raw API token is never
 # accepted in the URL.  Keeping the stream out of the generic gate avoids
 # double-reading the cookie while still failing closed inside the handler.
@@ -60,6 +72,24 @@ def _is_loopback_client(scope: Scope) -> bool:
     client = scope.get("client")
     host = str(client[0]).strip().lower() if client and client[0] else ""
     return host in _LOOPBACK_CLIENTS or host.startswith("127.")
+
+
+def _is_loopback_page(scope: Scope) -> bool:
+    """A genuinely local page: loopback socket peer AND loopback Host header."""
+
+    if not _is_loopback_client(scope):
+        return False
+    host_header = _headers(scope).get("host", "").strip()
+    hostname = (urlsplit(f"//{host_header}").hostname or "").strip("[]").lower()
+    return hostname in _LOOPBACK_HOSTS
+
+
+def _cookie_value(headers: dict[str, str], name: str) -> str | None:
+    for part in headers.get("cookie", "").split(";"):
+        key, separator, value = part.strip().partition("=")
+        if separator and key == name:
+            return value.strip() or None
+    return None
 
 
 class RequestContextMiddleware:
@@ -111,12 +141,14 @@ class SensitivePathAuthMiddleware:
         admin_authenticator: ApiTokenAuthenticator,
         legacy_admin_authenticator: ApiTokenAuthenticator | None = None,
         anonymous_local: bool = False,
+        local_sessions: LocalSessionTokens | None = None,
     ) -> None:
         self.app = app
         self.authenticator = authenticator
         self.admin_authenticator = admin_authenticator
         self.legacy_admin_authenticator = legacy_admin_authenticator
         self.anonymous_local = anonymous_local
+        self.local_sessions = local_sessions
 
     def _admin_from_loopback(self, headers: dict[str, str], scope: Scope) -> bool:
         if not _is_loopback_client(scope):
@@ -158,7 +190,16 @@ class SensitivePathAuthMiddleware:
 
         headers = _headers(scope)
         auth_result = self.authenticator.authenticate(headers.get("authorization"))
-        allowed = auth_result.authenticated or self._admin_from_loopback(headers, scope)
+        local_session = None
+        if self.local_sessions is not None and _is_loopback_page(scope):
+            local_session = self.local_sessions.principal(
+                _cookie_value(headers, LOCAL_SESSION_COOKIE)
+            )
+        allowed = (
+            auth_result.authenticated
+            or bool(local_session)
+            or self._admin_from_loopback(headers, scope)
+        )
         if allowed:
             await self.app(scope, receive, send)
             return
@@ -418,6 +459,12 @@ class OriginGuardMiddleware:
             for key, value in scope.get("headers", [])
         }
         raw_origin = headers.get("origin")
+        fetch_site = headers.get("sec-fetch-site", "").strip().lower()
+        if fetch_site == "cross-site":
+            # Origin is usually present too, but a browser may omit it for some
+            # form navigations.  Treat an explicitly cross-site write as a
+            # refusal even when the Origin header is absent or forged.
+            raw_origin = "cross-site"
         if raw_origin is None:
             # Non-browser clients (curl, tests, the packaged desktop app) do not
             # send Origin.  The loopback/token boundary still applies to them.

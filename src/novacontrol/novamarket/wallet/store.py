@@ -420,10 +420,28 @@ class WalletStore:
         *,
         owner: str | None = None,
         include_system: bool = False,
+        purpose: str = "",
         limit: int = DEFAULT_PAGE_LIMIT,
         offset: int = 0,
     ) -> tuple[Wallet, ...]:
         clause = "" if include_system else " AND system = 0"
+        if str(purpose or "").strip().lower() == "funding":
+            # Portfolio books, clearing accounts, acceptance fixtures and
+            # isolated service environments are accounting records, not
+            # operator funding sources.  Classification is by the recorded
+            # owner, never by a display label.
+            clause += (
+                " AND owner NOT LIKE 'novamarket%'"
+                " AND owner NOT LIKE 'acceptance%'"
+                " AND owner NOT LIKE 'stage-c%'"
+            )
+        elif str(purpose or "").strip().lower() == "operator":
+            # The normal operator view keeps portfolio books and the clearing
+            # account visible, but hides acceptance and isolated-service rows.
+            clause += (
+                " AND owner NOT LIKE 'acceptance%'"
+                " AND owner NOT LIKE 'stage-c%'"
+            )
         params: list[Any] = []
         if owner is not None:
             clause += " AND owner = ?"
@@ -437,8 +455,19 @@ class WalletStore:
             ).fetchall()
         return tuple(_wallet_from_row(row) for row in rows)
 
-    def count_wallets(self, *, include_system: bool = False) -> int:
+    def count_wallets(self, *, include_system: bool = False, purpose: str = "") -> int:
         clause = "" if include_system else " WHERE system = 0"
+        if str(purpose or "").strip().lower() == "funding":
+            clause += (
+                " AND owner NOT LIKE 'novamarket%'"
+                " AND owner NOT LIKE 'acceptance%'"
+                " AND owner NOT LIKE 'stage-c%'"
+            )
+        elif str(purpose or "").strip().lower() == "operator":
+            clause += (
+                " AND owner NOT LIKE 'acceptance%'"
+                " AND owner NOT LIKE 'stage-c%'"
+            )
         with self._lock:
             return int(
                 self._connection.execute(

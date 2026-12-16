@@ -27,6 +27,7 @@ ROUTE_CONSUMERS: dict[tuple[str, str], str] = {
     # no wallet panel yet (the workspace is deferred past NovaControl Phase 39),
     # so these are API/CLI surfaces rather than renderer-owned bodies.
     ("GET", "/market/wallet/status"): "no-render",
+    ("GET", "/market/wallet/overview"): "no-render",
     ("GET", "/market/wallets"): "no-render",
     ("POST", "/market/wallets"): "no-render",
     ("POST", "/market/wallets/transfer"): "no-render",
@@ -118,12 +119,23 @@ ROUTE_CONSUMERS: dict[tuple[str, str], str] = {
     ("POST", "/vision/click"): "renderGeneric",  # Vision panel guided click
     # NovaMarket NM-01 is managed programmatically; the final workspace/UI is
     # deferred until after NovaControl Phase 39, so these own no panel yet.
+    ("POST", "/market/local-session"): "no-render",  # local session bootstrap; no UI surface
+    ("DELETE", "/market/local-session"): "no-render",  # sign-out clears the local session
     ("GET", "/market/status"): "no-render",
     ("GET", "/market/overview"): "no-render",  # standalone market-workspace.js
     ("GET", "/market/contracts"): "no-render",
     ("GET", "/market/config"): "no-render",
     ("POST", "/market/config"): "no-render",
     ("POST", "/market/notifications/test"): "no-render",  # settings card shows the toast
+    ("GET", "/market/notifications"): "no-render",  # React Notifications page
+    ("GET", "/market/notifications/unread-count"): "no-render",
+    ("GET", "/market/notifications/health"): "no-render",
+    ("GET", "/market/notifications/preferences"): "no-render",
+    ("POST", "/market/notifications/preferences"): "no-render",
+    ("POST", "/market/notifications/read"): "no-render",
+    ("POST", "/market/notifications/unread"): "no-render",
+    ("POST", "/market/notifications/read-all"): "no-render",
+    ("GET", "/market/notifications/{notification_id}"): "no-render",
     ("POST", "/market/universe/sync"): "no-render",  # settings card shows the count
     ("POST", "/market/enable"): "no-render",
     ("POST", "/market/disable"): "no-render",
@@ -139,6 +151,14 @@ ROUTE_CONSUMERS: dict[tuple[str, str], str] = {
     ("POST", "/market/autonomy/stop"): "no-render",
     # AT-02 session/monitoring reads and the operator-gated cycle controls are
     # rendered by the same standalone React Autonomy page.
+    # NM-25 persistent host service is rendered by the standalone Service page.
+    ("GET", "/market/service/status"): "no-render",
+    ("GET", "/market/service/logs"): "no-render",
+    ("POST", "/market/service/start"): "no-render",
+    ("POST", "/market/service/stop"): "no-render",
+    ("POST", "/market/service/restart"): "no-render",
+    ("POST", "/market/service/autostart"): "no-render",
+    ("POST", "/market/service/authorization/revoke"): "no-render",
     ("GET", "/market/autonomy/session"): "no-render",
     ("GET", "/market/autonomy/monitoring/contracts"): "no-render",
     ("GET", "/market/autonomy/monitoring"): "no-render",
@@ -203,6 +223,18 @@ ROUTE_CONSUMERS: dict[tuple[str, str], str] = {
     ("GET", "/market/tradingwatch"): "no-render",
     ("GET", "/market/tradingwatch/watchlists"): "no-render",
     ("GET", "/market/tradingwatch/replay/{instrument_id}"): "no-render",
+    # NM-24 universes and manual paper trading are rendered by the standalone
+    # React app (web/src/pages/Rankings.tsx and ManualTrading.tsx).
+    ("GET", "/market/universe"): "no-render",
+    ("GET", "/market/universe/status"): "no-render",
+    ("GET", "/market/universe/rankings"): "no-render",
+    ("POST", "/market/universe/refresh"): "no-render",
+    ("GET", "/market/universe/instruments"): "no-render",
+    ("POST", "/market/universe/selections"): "no-render",
+    ("DELETE", "/market/universe/selections/{instrument_id}"): "no-render",
+    ("GET", "/market/manual/instruments"): "no-render",
+    ("POST", "/market/manual/preview"): "no-render",
+    ("POST", "/market/manual/orders"): "no-render",
     ("POST", "/market/watchlists/{watchlist_id}/rename"): "no-render",
     # NovaForge has its own panel module (js/novaforge.js) that polls the session
     # and updates in place — it never goes through run(type) -> render(), so each
@@ -791,6 +823,7 @@ ROUTE_CONSUMERS: dict[tuple[str, str], str] = {
     ("GET", "/market/portfolios/{portfolio_id}"): "no-render",
     ("GET", "/market/portfolios/{portfolio_id}/holdings"): "no-render",
     ("GET", "/market/portfolios/{portfolio_id}/valuation"): "no-render",
+    ("POST", "/market/portfolios/{portfolio_id}/valuation"): "no-render",
     ("GET", "/market/portfolios/{portfolio_id}/valuations"): "no-render",
     ("GET", "/market/portfolios/{portfolio_id}/performance"): "no-render",
     ("GET", "/market/portfolios/{portfolio_id}/decisions"): "no-render",

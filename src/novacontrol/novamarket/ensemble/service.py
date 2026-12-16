@@ -1482,7 +1482,7 @@ class EnsembleForecastingService:
             predictions,
             model_metadata,
             lifecycle_id=prediction_id(
-                "ens_lifecycle_", instrument_id, chosen_horizon.value
+                "ens_lifecycle_", instrument_id, chosen_horizon.value, cutoff.isoformat()
             ),
             stage=ConfirmationStage.INITIAL,
             now=cutoff,

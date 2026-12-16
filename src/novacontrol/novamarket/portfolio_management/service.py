@@ -94,6 +94,7 @@ SCHEDULED_REVIEW_MIN_INTERVAL_SECONDS = 30
 SCHEDULED_LAST_ATTEMPT_KEY = "scheduled_last_attempt_at"
 SCHEDULED_LAST_CYCLE_KEY = "scheduled_last_cycle_id"
 SCHEDULED_CURSOR_KEY = "scheduled_cursor_portfolio_id"
+SCHEDULED_CATCHUP_KEY = "scheduled_last_catchup_count"
 
 
 def _text(value: object, limit: int = 400) -> str:
@@ -328,15 +329,17 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
                 "recommendation_quality": "not inferred from P&L",
             },
             "scheduler": {
-                "hosted_by": "novamarket_runtime",
+                "hosted_by": "novamarket_pm_scheduler",
                 "second_scheduler": False,
                 "default_interval_seconds": SCHEDULED_REVIEW_INTERVAL_SECONDS,
                 "triggers": ["manual", "scheduled"],
                 "gates": [
                     "autonomy mode monitoring or autonomous",
-                    "valid runtime lease owned by this process",
+                    "valid durable PM scheduler lease owned by this process",
                     "autonomy kill switch clear",
                 ],
+                "survives_api_restart": True,
+                "catch_up_limit": 3,
             },
             "limits": {
                 "max_cycles_per_query": MAX_CYCLES_PER_QUERY,
@@ -768,6 +771,25 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
     def _scheduled_last_attempt(self) -> datetime | None:
         return _mtime(self._store.meta(SCHEDULED_LAST_ATTEMPT_KEY))
 
+    # -- durable scheduler lease -------------------------------------------
+    def scheduler_lease_state(self) -> dict[str, Any]:
+        return self._store.scheduler_lease(self._now())
+
+    def acquire_scheduler_lease(self, owner_id: str, *, lease_seconds: int = 180) -> str:
+        return self._store.acquire_scheduler_lease(
+            owner_id, lease_seconds=lease_seconds, now=self._now()
+        )
+
+    def renew_scheduler_lease(
+        self, owner_id: str, token: str, *, lease_seconds: int = 180
+    ) -> bool:
+        return self._store.renew_scheduler_lease(
+            owner_id, token, lease_seconds=lease_seconds, now=self._now()
+        )
+
+    def release_scheduler_lease(self, owner_id: str, token: str) -> None:
+        self._store.release_scheduler_lease(owner_id, token)
+
     def scheduled_state(
         self, *, runtime: Mapping[str, Any] | None = None
     ) -> dict[str, Any]:
@@ -779,7 +801,9 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
 
         body = dict(runtime if runtime is not None else self._runtime())
         mode = self._mode(body)
-        lease_valid = bool(_dict(body.get("lease")).get("valid"))
+        autonomy_lease_valid = bool(_dict(body.get("lease")).get("valid"))
+        durable = self.scheduler_lease_state()
+        lease_valid = bool(durable.get("valid"))
         kill_switch = self._kill_switch(body)
         last = self._scheduled_last_attempt()
         next_due = (
@@ -788,11 +812,16 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
             else None
         )
         return {
-            "hosted_by": "novamarket_runtime",
+            "hosted_by": "novamarket_pm_scheduler",
             "second_scheduler": False,
             "running": mode in {"monitoring", "autonomous"} and lease_valid and not kill_switch,
             "mode": mode,
             "lease_valid": lease_valid,
+            "autonomy_lease_valid": autonomy_lease_valid,
+            "scheduler_lease_owner": str(durable.get("owner_id") or ""),
+            "scheduler_lease_expires_at": durable.get("expires_at"),
+            "scheduler_hosted_by_api": True,
+            "survives_api_restart": True,
             "kill_switch": kill_switch,
             "interval_seconds": self._scheduled_interval_seconds,
             "last_attempt_at": last.isoformat() if last is not None else None,
@@ -808,14 +837,21 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
             "orders_possible": False,
         }
 
-    async def maybe_run(self) -> dict[str, Any]:
-        """Run one scheduled review if the hosting runtime says it is due.
+    async def maybe_run(
+        self,
+        *,
+        scheduler_lease_valid: bool | None = None,
+        force: bool = False,
+        slot: str = "",
+    ) -> dict[str, Any]:
+        """Run one scheduled review if the independent PM scheduler is due.
 
-        The single NovaMarket autonomy runtime tick calls this; the method adds
-        no thread, timer or second scheduler.  It refuses with a stable status
-        instead of raising, so a refusal is reported rather than silencing the
-        runtime tick.  The autonomy mode, the durable runtime lease and the
-        kill switch are re-checked here as well as in :meth:`run_cycle`.
+        ``scheduler_lease_valid`` is the durable PM lease, not the autonomy
+        lease.  A degraded autonomy runtime must not stop advisory portfolio
+        reviews.  The mode and kill switch remain gates.  ``force`` and
+        ``slot`` are used only by bounded catch-up after downtime; the slot
+        becomes the deterministic idempotency key, so a retried schedule cannot
+        create a duplicate cycle.
         """
 
         if self._closed:
@@ -834,9 +870,11 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
                 "RUNTIME_UNKNOWN",
                 f"scheduled portfolio reviews need a started runtime, not {mode}",
             )
-        if not _bool(_dict(runtime.get("lease")).get("valid")):
+        if scheduler_lease_valid is None:
+            scheduler_lease_valid = bool(_dict(runtime.get("lease")).get("valid"))
+        if not scheduler_lease_valid:
             return self._scheduled_refusal(
-                "LEASE_INVALID", "the runtime lease is not valid"
+                "LEASE_INVALID", "the PM scheduler lease is not valid"
             )
         if self._kill_switch(runtime):
             return self._scheduled_refusal(
@@ -844,7 +882,7 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
             )
         now = self._now()
         last = self._scheduled_last_attempt()
-        if last is not None:
+        if not force and last is not None:
             elapsed = (now - last).total_seconds()
             if elapsed < self._scheduled_interval_seconds:
                 return {
@@ -874,7 +912,8 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
                 portfolio_id=portfolio_id,
                 horizon=horizon,
                 trigger="scheduled",
-                actor="autonomy-runtime",
+                actor="pm-scheduler",
+                request_id=f"scheduled:{slot}" if slot else "",
             )
         except PortfolioManagementConflict as exc:
             self._scheduled_error = str(exc)
@@ -895,6 +934,7 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
         self._store.set_meta(
             SCHEDULED_LAST_CYCLE_KEY, str(cycle.get("cycle_id") or ""), at=now
         )
+        self._store.set_meta(SCHEDULED_CATCHUP_KEY, "0", at=now)
         status = _text(cycle.get("status"), 32) or "unknown"
         failed = status == CycleStatus.FAILED.value
         self._scheduled_error = str(cycle.get("error") or "") if failed else ""
@@ -911,6 +951,45 @@ class PortfolioManagementService(PortfolioManagementAnalysisMixin, PortfolioMana
             "financial_mutation": False,
             "orders_possible": False,
         }
+
+    async def catch_up(self, *, max_cycles: int = 3) -> list[dict[str, Any]]:
+        """Run bounded missed advisory reviews after downtime.
+
+        The durable last-attempt time is the only clock.  At most three slots
+        are replayed, each with a deterministic idempotency key; a retry of the
+        same slot returns the persisted cycle instead of creating a duplicate.
+        A failed slot stops the catch-up so the next scheduler tick can report
+        the failure rather than compounding it.
+        """
+
+        if self._closed:
+            return []
+        now = self._now()
+        last = self._scheduled_last_attempt()
+        if last is None:
+            return []
+        interval = max(
+            SCHEDULED_REVIEW_MIN_INTERVAL_SECONDS,
+            int(self._scheduled_interval_seconds),
+        )
+        missed = int((now - last).total_seconds() // interval)
+        if missed <= 0:
+            return []
+        bounded = max(1, min(int(max_cycles), missed))
+        base_slot = int(now.timestamp() // interval)
+        results: list[dict[str, Any]] = []
+        for offset in range(bounded):
+            slot = f"catchup:{base_slot - bounded + offset + 1}"
+            result = await self.maybe_run(
+                scheduler_lease_valid=True,
+                force=True,
+                slot=slot,
+            )
+            results.append(result)
+            if result.get("status") != "completed":
+                break
+        self._store.set_meta(SCHEDULED_CATCHUP_KEY, str(len(results)), at=now)
+        return results
 
     def _declared_review_horizon(self, portfolio_id: str) -> str:
         """The horizon a review analyses for this portfolio by declaration.

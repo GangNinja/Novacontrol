@@ -65,6 +65,24 @@ remaining cash back to the funding wallet and records the reason. Capital is
 therefore released, not stranded. A close is idempotent: closing a closed
 portfolio replays the stored record.
 
+## Funding source policy — 2026-12-09
+
+A portfolio can be funded only from an active `primary_operator` or `user`
+wallet. Portfolio books, clearing, acceptance/test, service, system and
+inactive wallets are rejected before the portfolio wallet is created. The
+balance check uses only the selected wallet's own available balance; there is
+no cross-wallet borrowing.
+
+The live normal funding list therefore contains one wallet, the primary
+operator wallet, with ₹0.00. The six acceptance books and their funding
+wallets remain in the store for diagnostics but are not funding choices. The
+Swing book's ₹10,00,000 is clearing-funded internal paper liquidity, not
+operator cash.
+
+The consolidated wallet page reports current book value, not the sum of each
+book's `initial_capital`. An internal transfer from one book to another must
+not count the same capital twice. Initial capital remains visible per book.
+
 ## What this is not
 
 - No leverage, no margin, no borrowing.

@@ -254,7 +254,14 @@ class AutoStartIntegrationTests(unittest.IsolatedAsyncioTestCase):
             first_status = first.autonomy_status()
             self.assertEqual(first_status["mode"], "autonomous")
             self.assertTrue(first_status["trading_implemented"])
-            self.assertTrue(first_status["orders_possible"])
+            # This application shell attaches no scoped authorization callback,
+            # so it is configured for autonomy but cannot execute an order.
+            self.assertFalse(first_status["authorization_callback_attached"])
+            self.assertFalse(first_status["authorization_ready"])
+            self.assertFalse(first_status["execution_ready"])
+            self.assertFalse(first_status["orders_possible"])
+            self.assertEqual(first_status["operational_status"], "blocked")
+            self.assertIn("callback", first_status["blocking_reason"])
             self.assertFalse(first_status["live_orders_possible"])
             self.assertEqual(first_status["release_gate"], "open")
             self.assertFalse(first_status["lease"]["foreign"])

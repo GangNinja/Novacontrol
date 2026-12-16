@@ -292,7 +292,7 @@ export function MarketPage() {
                 {eventRows.map((event, index) => (
                   <button type="button" className="event-row" key={event.event_id || index} onClick={() => navigate("events")}>
                     <span className={`event-marker event-${String(event.importance || "normal").toLowerCase()}`} />
-                    <span className="event-copy"><strong>{event.title || event.headline || event.summary || "Market event"}</strong><small>{title(event.category || "event")} · {timeAgo(event.detected_at || event.created_at)}</small></span>
+                    <span className="event-copy"><strong>{event.title || event.headline || event.summary || "Market event"}</strong><small>{title(event.category || "event")} · {timeAgo(event.discovered_at || event.detected_at || event.created_at)}</small></span>
                     <Badge tone="neutral">{title(event.verification_state || event.status || "recorded")}</Badge>
                   </button>
                 ))}

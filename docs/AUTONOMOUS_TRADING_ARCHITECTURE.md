@@ -131,6 +131,34 @@ This last distinction is central. The autonomous engine uses the strategy propos
 
 That is the gap this design fills.
 
+### 3.5 Autonomous open-session preparation (implemented 2026-12-06)
+
+The existing `SessionOrchestrator` remains the only scheduler-facing lifecycle owner. `Campaign` now supplies it with a premarket hook that opens one `HostPipeline` per exchange (without starting a runtime lease) and calls:
+
+```
+HostPipeline.premarket_refresh()
+  -> NovaMarketService.premarket_refresh()
+     -> existing NM-02 ingest_market_data()
+HostPipeline.premarket_evaluate()
+  -> NovaMarketService.premarket_evaluate()
+     -> existing NM-09 StrategyEngine.run() -> NM-08 RiskEngine.assess()
+```
+
+The hook then evaluates the fail-closed C7 readiness report and derives one `PreparationVerdict`: `READY`, `READY_WITH_WARNINGS`, `MARKET_CLOSED`, `WAITING_FOR_DATA`, `BLOCKED` or `FAILED`. Only a ready verdict permits activation; no proposal is forwarded and no order path is opened by preparation.
+
+The normal live-day schedule is:
+
+| Time (IST) | Stage |
+|---|---|
+| 09:00 | premarket wake; calendar classification, refresh, readiness, proposals |
+| 09:30 | activation target; existing authorization + lease + market-open readiness |
+| Continuous session | existing AT-02 → AT-03 → AT-04 → AT-05 monitoring cadence |
+| 15:30 | close; stop runtime, reconcile, session summary |
+| after 18:00 | bounded official end-of-day ingest for the completed session |
+| next session wake | premarket preparation runs again for the new trading date |
+
+A weekday is never treated as a trading day by itself: the NSE/BSE calendar and its coverage are authoritative, and an unavailable/unverified calendar produces `BLOCKED` rather than a market-open assumption. Premarket steps are claimed durably under `MIC:trading_date:action` keys with a five-minute retry window; a restart reuses a passed step instead of replaying it. A read-only campaign never opens a writer, runtime, provider path or order path.
+
 ---
 
 ## 4. Target architecture

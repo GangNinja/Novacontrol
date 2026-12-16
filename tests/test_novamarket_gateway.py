@@ -6,7 +6,6 @@ real adapter/engine/store path; no test here claims a live exchange feed.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -124,7 +123,9 @@ def _instrument(symbol: str, *, exchange: str = "NSE") -> Instrument:
         asset_class=AssetClass.EQUITY,
         currency="INR",
         timezone="Asia/Kolkata",
-        provider_symbols={"fixture": symbol},
+        # An explicit non-fixture mapping keeps this deterministic test issue
+        # ingestible while the adapter itself is still named "fixture".
+        provider_symbols={"fixture": symbol, "nse": symbol},
     )
 
 
@@ -544,13 +545,15 @@ class GatewaySettingsTests(unittest.TestCase):
 
     def test_failure_classification_is_explicit(self) -> None:
         self.assertEqual(
-            classify_failure("ProviderRateLimitedError"), gateway_module.ProviderFailureClass.RATE_LIMITED
+            classify_failure("ProviderRateLimitedError"),
+            gateway_module.ProviderFailureClass.RATE_LIMITED,
         )
         self.assertEqual(
             classify_failure("ProviderTimeoutError"), gateway_module.ProviderFailureClass.TIMEOUT
         )
         self.assertEqual(
-            classify_failure("ServiceDown", "HTTP 429"), gateway_module.ProviderFailureClass.RATE_LIMITED
+            classify_failure("ServiceDown", "HTTP 429"),
+            gateway_module.ProviderFailureClass.RATE_LIMITED,
         )
 
 

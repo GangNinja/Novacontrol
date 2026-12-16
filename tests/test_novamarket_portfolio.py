@@ -450,6 +450,21 @@ class ValuationTests(Harness):
             any(row["stale"] for row in self.engine.holdings(portfolio_id)["holdings"])
         )
 
+    async def test_performance_uses_the_same_live_marks_as_the_book(self) -> None:
+        """The performance read must not report zero stale positions for a stale book."""
+
+        portfolio_id = await self.make()
+        self.market.prices["XNSE:ALPHA"] = Decimal("110.00")
+        self.market.observed_at = NOW - timedelta(days=10)
+
+        detail = self.engine.detail(portfolio_id)["valuation"]
+        measured = self.engine.performance(portfolio_id)["valuation"]
+
+        self.assertEqual(measured["stale_positions"], detail["stale_positions"])
+        self.assertEqual(measured["stale_positions"], 2)
+        self.assertEqual(measured["total_value"], detail["total_value"])
+        self.assertEqual(measured["unrealized_pnl"], detail["unrealized_pnl"])
+
     async def test_valuations_accumulate_append_only(self) -> None:
         portfolio_id = await self.make()
         before = len(self.store.valuations(portfolio_id))
@@ -557,6 +572,19 @@ class LifecycleTests(Harness):
             ],
             "0.00",
         )
+        release = next(
+            move
+            for move in self.store.capital_moves(portfolio_id)
+            if move["direction"] == "release"
+        )
+        transactions = self.wallets.transactions(
+            wallet_id=self.portfolio_wallet(portfolio_id), limit=100
+        )["transactions"]
+        release_transaction = next(
+            row for row in transactions if row["idempotency_key"] == f"pf-release-{portfolio_id}"
+        )
+        self.assertEqual(release["transaction_id"], release_transaction["transaction_id"])
+        self.assertTrue(release["transaction_id"].startswith("txn_"))
 
 
 class LedgerTests(Harness):
@@ -673,6 +701,25 @@ class PortfolioApiTests(unittest.TestCase):
             patcher.stop()
         self._tmp.cleanup()
 
+    def _wallet(self, owner: str, amount: str = "0.00") -> str:
+        response = self.client.post("/market/wallets", json={"owner": owner})
+        self.assertEqual(response.status_code, 200, response.text)
+        wallet_id = response.json()["wallet"]["wallet_id"]
+        if amount != "0.00":
+            deposited = self.client.post(
+                f"/market/wallets/{wallet_id}/deposit", json={"amount": amount}
+            )
+            self.assertEqual(deposited.status_code, 200, deposited.text)
+        return wallet_id
+
+    def _wallet_ids(self) -> set[str]:
+        body = self.client.get("/market/wallets?limit=100").json()
+        return {wallet["wallet_id"] for wallet in body["wallets"]}
+
+    def _balance(self, wallet_id: str) -> str:
+        body = self.client.get(f"/market/wallets/{wallet_id}").json()
+        return body["wallet"]["balance"]["available"]
+
     def test_status_reports_three_horizons(self) -> None:
         body = self.client.get("/market/portfolios/status").json()
         self.assertTrue(body["initialised"])
@@ -697,6 +744,178 @@ class PortfolioApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 422)
+
+    def test_insufficient_funding_leaves_no_new_portfolio_wallet(self) -> None:
+        wallet_id = self._wallet("broke-user")
+        before = self._wallet_ids()
+        response = self.client.post(
+            "/market/portfolios",
+            json={
+                "horizon": "short_term",
+                "funding_wallet_id": wallet_id,
+                "capital": "100.00",
+            },
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self._wallet_ids(), before)
+        self.assertEqual(self.client.get("/market/portfolios").json()["total"], 0)
+
+    def test_acceptance_and_portfolio_accounts_cannot_fund(self) -> None:
+        wallet_id = self._wallet("house", "5000.00")
+        created = self.client.post(
+            "/market/portfolios",
+            json={
+                "horizon": "short_term",
+                "funding_wallet_id": wallet_id,
+                "capital": "2000.00",
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        portfolio_wallet = created.json()["portfolio"]["wallet_id"]
+        acceptance = self._wallet("acceptance-api-test")
+
+        for source in (portfolio_wallet, acceptance):
+            response = self.client.post(
+                "/market/portfolios",
+                json={
+                    "horizon": "short_term",
+                    "funding_wallet_id": source,
+                    "capital": "100.00",
+                },
+            )
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertIn("not an eligible operator funding source", response.text)
+
+        self.assertEqual(self.client.get("/market/portfolios").json()["total"], 1)
+        funding = self.client.get("/market/wallets?purpose=funding&limit=100").json()
+        self.assertEqual(funding["total"], 1)
+        self.assertEqual({w["wallet_id"] for w in funding["wallets"]}, {wallet_id})
+        self.assertTrue(all(w["funding_eligible"] for w in funding["wallets"]))
+
+    def test_selected_wallet_cannot_borrow_from_another_wallet(self) -> None:
+        selected = self._wallet("house-a", "5000.00")
+        other = self._wallet("house-b", "20000.00")
+        refused = self.client.post(
+            "/market/portfolios",
+            json={
+                "horizon": "short_term",
+                "funding_wallet_id": selected,
+                "capital": "8000.00",
+            },
+        )
+        self.assertEqual(refused.status_code, 422, refused.text)
+        self.assertEqual(self._balance(selected), "5000.00")
+        self.assertEqual(self._balance(other), "20000.00")
+
+        accepted = self.client.post(
+            "/market/portfolios",
+            json={
+                "horizon": "short_term",
+                "funding_wallet_id": selected,
+                "capital": "5000.00",
+            },
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(accepted.json()["cash"], "5000.00")
+        self.assertEqual(accepted.json()["portfolio"]["funding_wallet_id"], selected)
+        self.assertEqual(self._balance(selected), "0.00")
+        self.assertEqual(self._balance(other), "20000.00")
+
+    def test_wallet_overview_separates_cash_from_portfolio_books(self) -> None:
+        operator = self._wallet("operator", "5000.00")
+        created = self.client.post(
+            "/market/portfolios",
+            json={
+                "horizon": "short_term",
+                "funding_wallet_id": operator,
+                "capital": "2000.00",
+                "name": "Operator short book",
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        overview = self.client.get("/market/wallet/overview")
+        self.assertEqual(overview.status_code, 200, overview.text)
+        body = overview.json()
+        self.assertEqual(body["primary_wallet_id"], operator)
+        self.assertEqual(body["totals"]["available_cash"], "3000.00")
+        self.assertEqual(body["totals"]["unallocated_cash"], "3000.00")
+        self.assertEqual(body["totals"]["allocated_capital"], "2000.00")
+        self.assertEqual(body["totals"]["total_capital"], "5000.00")
+        self.assertEqual(body["totals"]["operator_allocated_capital"], "2000.00")
+        self.assertEqual(body["totals"]["clearing_funded_capital"], "0.00")
+        self.assertEqual(body["totals"]["operator_capital"], "5000.00")
+        self.assertEqual(body["totals"]["total_paper_capital"], "5000.00")
+        self.assertEqual(len(body["books"]), 1)
+        self.assertEqual(body["books"][0]["funding_role"], "primary_operator")
+        self.assertEqual(body["books"][0]["funding_kind"], "operator")
+        short = next(row for row in body["allocations"] if row["horizon"] == "short_term")
+        self.assertEqual(short["allocated"], "2000.00")
+        self.assertEqual(short["operator_allocated"], "2000.00")
+        self.assertEqual(short["clearing_allocated"], "0.00")
+        self.assertEqual(short["count"], 1)
+        self.assertEqual(body["reconciliation_status"], "not_run")
+        self.assertTrue(body["recent_transactions"])
+
+    def test_a_closed_book_leaves_the_active_wallet_overview(self) -> None:
+        operator = self._wallet("operator", "5000.00")
+        created = self.client.post(
+            "/market/portfolios",
+            json={
+                "horizon": "short_term",
+                "funding_wallet_id": operator,
+                "capital": "2000.00",
+                "name": "Closed acceptance test book",
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        portfolio_id = created.json()["portfolio"]["portfolio_id"]
+        closed = self.client.post(
+            f"/market/portfolios/{portfolio_id}/close",
+            json={"reason": "acceptance test complete"},
+        )
+        self.assertEqual(closed.status_code, 200, closed.text)
+        self.assertEqual(closed.json()["portfolio"]["status"], "closed")
+
+        overview = self.client.get("/market/wallet/overview").json()
+        self.assertEqual(overview["books"], [])
+        self.assertEqual(overview["totals"]["available_cash"], "5000.00")
+        self.assertEqual(overview["totals"]["total_capital"], "5000.00")
+        self.assertEqual(
+            next(
+                row for row in overview["allocations"] if row["horizon"] == "short_term"
+            )["count"],
+            0,
+        )
+        # The raw portfolio history still returns the closed book.
+        listed = self.client.get("/market/portfolios").json()
+        self.assertEqual(listed["total"], 1)
+        self.assertEqual(listed["portfolios"][0]["status"], "closed")
+
+    def test_operator_wallet_purpose_hides_acceptance_accounts(self) -> None:
+        operator = self._wallet("operator", "100.00")
+        self._wallet("acceptance-api-hidden", "50.00")
+        rows = self.client.get("/market/wallets?purpose=operator&limit=100").json()["wallets"]
+        self.assertEqual({row["wallet_id"] for row in rows}, {operator})
+
+    def test_an_explicit_operator_wallet_id_cannot_bypass_uniqueness(self) -> None:
+        first = self.client.post("/market/wallets", json={"owner": "operator"})
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self.client.post(
+            "/market/wallets",
+            json={"owner": "operator", "wallet_id": "wal_second_operator"},
+        )
+        self.assertEqual(second.status_code, 409, second.text)
+
+    def test_a_second_operator_wallet_is_refused(self) -> None:
+        first = self.client.post("/market/wallets", json={"owner": "operator"})
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self.client.post("/market/wallets", json={"owner": "operator"})
+        self.assertEqual(second.status_code, 409, second.text)
+        listed = self.client.get("/market/wallets?owner=operator").json()
+        self.assertEqual(len(listed["wallets"]), 1)
+        funding = self.client.get("/market/wallets?purpose=funding").json()
+        self.assertEqual(funding["total"], 1)
+        self.assertEqual(funding["wallets"][0]["role"], "primary_operator")
 
     def test_a_funded_wallet_creates_a_portfolio_end_to_end(self) -> None:
         wallet = self.client.post("/market/wallets", json={"owner": "house"}).json()
@@ -727,6 +946,47 @@ class PortfolioApiTests(unittest.TestCase):
             f"/market/portfolios/{body['portfolio']['portfolio_id']}"
         ).json()
         self.assertEqual(detail["valuation"]["total_value"], "2000.00")
+
+    def test_valuation_get_is_read_only_and_post_is_the_explicit_write(self) -> None:
+        wallet = self.client.post("/market/wallets", json={"owner": "house"}).json()
+        wallet_id = wallet["wallet"]["wallet_id"]
+        self.client.post(
+            f"/market/wallets/{wallet_id}/deposit", json={"amount": "5000.00"}
+        )
+        created = self.client.post(
+            "/market/portfolios",
+            json={
+                "horizon": "short_term",
+                "funding_wallet_id": wallet_id,
+                "capital": "2000.00",
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        portfolio_id = created.json()["portfolio"]["portfolio_id"]
+        before = self.client.get(
+            f"/market/portfolios/{portfolio_id}/valuations"
+        ).json()["total"]
+
+        read = self.client.get(f"/market/portfolios/{portfolio_id}/valuation")
+        self.assertEqual(read.status_code, 200, read.text)
+        self.assertIn("valuation", read.json())
+        self.assertNotIn("snapshot", read.json())
+        self.assertEqual(
+            self.client.get(
+                f"/market/portfolios/{portfolio_id}/valuations"
+            ).json()["total"],
+            before,
+        )
+
+        written = self.client.post(f"/market/portfolios/{portfolio_id}/valuation")
+        self.assertEqual(written.status_code, 200, written.text)
+        self.assertIn("snapshot", written.json())
+        self.assertEqual(
+            self.client.get(
+                f"/market/portfolios/{portfolio_id}/valuations"
+            ).json()["total"],
+            before + 1,
+        )
 
     def test_rebalance_on_an_unknown_portfolio_is_a_404(self) -> None:
         response = self.client.post(
@@ -772,6 +1032,91 @@ class PriceProvenanceTests(Harness):
         cleared = self.engine.detail(portfolio_id)
         self.assertEqual(cleared["provenance"], {"fixture_priced": [], "note": ""})
         self.assertTrue(all(not row["fixture_priced"] for row in cleared["holdings"]))
+
+
+class HoldingsReadTests(Harness):
+    """A holdings read is pure; only the explicit valuation path writes."""
+
+    async def test_repeated_holdings_reads_do_not_persist_marks_or_ledger_rows(self) -> None:
+        portfolio_id = await self.make()
+        wallet_id = self.portfolio_wallet(portfolio_id)
+        before_positions = {
+            row.instrument_id: row.to_dict()
+            for row in self.store.positions(portfolio_id)
+        }
+        before_valuations = len(self.store.valuations(portfolio_id, limit=500))
+        before_transactions = self.wallets.transactions(wallet_id=wallet_id)["total"]
+        before_entries = self.wallets.entries(wallet_id=wallet_id)["total"]
+        before_balance = self.funding_balance()
+
+        self.market.prices = {
+            instrument: Decimal("101.00") for instrument in INSTRUMENTS
+        }
+        self.market.observed_at = self.now + timedelta(minutes=1)
+        self.now += timedelta(minutes=5)
+
+        for _ in range(5):
+            body = self.engine.holdings(portfolio_id)
+            self.assertEqual(
+                {row["last_price"] for row in body["holdings"]}, {"101.00"}
+            )
+
+        after_positions = {
+            row.instrument_id: row.to_dict()
+            for row in self.store.positions(portfolio_id)
+        }
+        self.assertEqual(after_positions, before_positions)
+        self.assertEqual(
+            len(self.store.valuations(portfolio_id, limit=500)), before_valuations
+        )
+        self.assertEqual(
+            self.wallets.transactions(wallet_id=wallet_id)["total"],
+            before_transactions,
+        )
+        self.assertEqual(
+            self.wallets.entries(wallet_id=wallet_id)["total"], before_entries
+        )
+        self.assertEqual(self.funding_balance(), before_balance)
+
+    async def test_valuation_read_is_pure_and_explicit_update_is_auditable(self) -> None:
+        portfolio_id = await self.make()
+        before_positions = {
+            row.instrument_id: row.to_dict()
+            for row in self.store.positions(portfolio_id)
+        }
+        before_valuations = len(self.store.valuations(portfolio_id, limit=500))
+
+        self.market.prices = {
+            instrument: Decimal("102.00") for instrument in INSTRUMENTS
+        }
+        self.market.observed_at = self.now + timedelta(minutes=1)
+        self.now += timedelta(minutes=5)
+
+        read = self.engine.valuation(portfolio_id)["valuation"]
+        self.assertGreater(Decimal(read["invested"]), Decimal("0"))
+        self.assertEqual(
+            {
+                row.instrument_id: row.to_dict()
+                for row in self.store.positions(portfolio_id)
+            },
+            before_positions,
+        )
+        self.assertEqual(
+            len(self.store.valuations(portfolio_id, limit=500)), before_valuations
+        )
+
+        updated = await self.engine.valuate(portfolio_id)
+        self.assertEqual(updated["snapshot"]["portfolio_id"], portfolio_id)
+        after_positions = self.store.positions(portfolio_id)
+        self.assertTrue(after_positions)
+        self.assertTrue(
+            all(row.last_price == Decimal("102.00") for row in after_positions)
+        )
+        self.assertEqual(
+            len(self.store.valuations(portfolio_id, limit=500)),
+            before_valuations + 1,
+        )
+        self.assertIn("novamarket.portfolio.valuation.updated", self.published)
 
 
 class PortfolioTransactionBoundaryTests(unittest.TestCase):

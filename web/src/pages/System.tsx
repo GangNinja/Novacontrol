@@ -19,8 +19,20 @@ import {
   XCircle,
   Zap,
 } from "lucide-react";
-import { apiGet, apiPost, getToken, hasApiAccess, setToken } from "../api";
+import {
+  apiGet,
+  apiPost,
+  getToken,
+  hasLocalSession,
+  LOCAL_LOOPBACK,
+  setToken,
+  signInWithAdminKey,
+  signOutLocalSession,
+  verifyBackendIdentity,
+  type BackendIdentity,
+} from "../api";
 import { useApi, useDocumentTitle, useLocalState, navigate } from "../hooks";
+import { NotificationHistoryPanel } from "./NotificationHistoryPanel";
 import {
   arrayFrom,
   dateTime,
@@ -73,10 +85,11 @@ export function NotificationsPage() {
   const openCount = items.filter((item) => item.source !== "Activity" && String(item.status || "open").toLowerCase() === "open").length;
   return (
     <div className="page">
-      <PageHeader eyebrow="System / Notifications" title={<>What needs attention, <em>nothing else.</em></>} description="Risk and learning alerts, plus meaningful activity. Notifications are derived from the backend; no unread count is invented."
+      <PageHeader eyebrow="System / Notifications" title={<>What needs attention, <em>nothing else.</em></>} description="Risk and learning alerts, plus saved notification history with backend-persisted unread state."
         meta={<><span className="meta-item"><Bell size={13} /> {openCount} open</span><span className="meta-item"><Activity size={13} /> {items.length} current signals</span></>}
         actions={<><Button variant="ghost" icon={<RefreshCw size={14} />} onClick={() => { riskAlerts.refresh(); learningAlerts.refresh(); overview.refresh(); }}>Refresh</Button>{dismissed.length > 0 && <Button variant="secondary" onClick={() => setDismissed([])}>Restore dismissed</Button>}</>}
       />
+      <NotificationHistoryPanel />
       <div className="filter-row"><div className="chip-row"><button type="button" className={filter === "all" ? "chip chip-active" : "chip"} onClick={() => setFilter("all")}>All</button><button type="button" className={filter === "risk" ? "chip chip-active" : "chip"} onClick={() => setFilter("risk")}>Risk</button><button type="button" className={filter === "learning" ? "chip chip-active" : "chip"} onClick={() => setFilter("learning")}>Learning</button><button type="button" className={filter === "activity" ? "chip chip-active" : "chip"} onClick={() => setFilter("activity")}>Activity</button></div><Badge tone="neutral">{visible.length} shown</Badge></div>
       {(riskAlerts.error || learningAlerts.error || overview.error) && <ErrorBlock message={(riskAlerts.error || learningAlerts.error || overview.error)?.detail || "Some notification sources are unavailable."} />}
       <Card><CardHeader title="Signal inbox" subtitle="Live alerts and recent committed activity" />{visible.length ? <div className="notification-list">{visible.map((item: any) => <div className="notification-item" key={item.alert_id || `${item.source}-${item.created_at || item.at}`}><span className={`alert-badge alert-${String(item.severity || "info").toLowerCase()}`}>{item.severity === "info" ? <Activity size={14} /> : <AlertTriangle size={14} />}</span><div className="notification-copy"><div><strong>{item.message || item.explanation || item.kind || "Notification"}</strong><Badge tone={alertTone(String(item.severity || "info"))}>{title(item.severity || "info")}</Badge></div><p>{item.source} · {timeAgo(item.created_at || item.at || item.timestamp)}</p></div><div className="row-actions"><Button size="sm" variant="ghost" onClick={() => navigate(item.href || "activity")}>Open</Button><Button size="sm" variant="quiet" onClick={() => setDismissed([...dismissed, item.alert_id || `${item.source}-${item.created_at}`])} aria-label="Dismiss"><XCircle size={13} /></Button></div></div>)}</div> : <EmptyState icon={<CheckCircle2 size={22} />} title="Nothing needs attention" description="No open risk alerts, learning alerts or recent activity match this filter." />}</Card>
@@ -166,6 +179,7 @@ export function HealthPage() {
 function OperatorControls({ status, toast, onStop }: { status: any; toast: ReturnType<typeof useToast>; onStop: () => void }) {
   const config = status.data?.config || {};
   const notifications = status.data?.notifications || {};
+  const smtpDiagnostics = notifications.smtp_diagnostics || {};
   const paused = Boolean(config.paused);
   const [email, setEmail] = useState("");
   const [enabled, setEnabled] = useState(true);
@@ -221,7 +235,7 @@ function OperatorControls({ status, toast, onStop }: { status: any; toast: Retur
     setTesting(true);
     try {
       const result = await apiPost<any>("/market/notifications/test", {});
-      toast.push(result?.detail || "Test email delivered.", "success");
+      toast.push(result?.detail || "SMTP test accepted; check the inbox for receipt.", "success");
       status.refresh();
     } catch (error: any) {
       toast.push(error?.detail || "The test email could not be delivered.", "error");
@@ -256,11 +270,19 @@ function OperatorControls({ status, toast, onStop }: { status: any; toast: Retur
       <CardHeader
         title="Live market alerts"
         subtitle="Email on NSE/BSE open/close and per-stock thresholds"
-        action={<Badge tone={notifications.smtp_configured ? "good" : "warn"}>{notifications.smtp_configured ? "SMTP ready" : "SMTP missing"}</Badge>}
+        action={<Badge tone={notifications.smtp_configured && smtpDiagnostics.valid !== false ? "good" : "warn"}>{notifications.smtp_configured ? "SMTP ready" : "SMTP missing"}</Badge>}
       />
       {!notifications.smtp_configured && (
         <Banner tone="warn" title="Email transport needs server configuration">
           Set <code>NOVAMARKET_SMTP_HOST</code> and <code>NOVAMARKET_SMTP_FROM</code> (and user/password if required) in the backend environment. The recipient and thresholds below are saved in NovaMarket; no SMTP secret is sent to this browser.
+        </Banner>
+      )}
+      {notifications.smtp_configured && smtpDiagnostics.valid === false && (
+        <Banner tone="warn" title="SMTP configuration is incomplete">
+          {Array.isArray(smtpDiagnostics.problems) && smtpDiagnostics.problems.length
+            ? smtpDiagnostics.problems.join(" ")
+            : "The transport is present but failed validation."}
+          {" "}Review the server environment; values are never shown in this browser.
         </Banner>
       )}
       <div className="settings-fields">
@@ -310,16 +332,45 @@ export function SettingsPage() {
   const status = useApi<any>("/market/status");
   const [tokenDraft, setTokenDraft] = useState("");
   const [savedToken, setSavedToken] = useState(Boolean(getToken()));
-  const proxyAdmin = !savedToken && hasApiAccess();
+  const [identity, setIdentity] = useState<BackendIdentity | null>(null);
+  const proxyAdmin = hasLocalSession();
   const [lifecycle, setLifecycle] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const apiOrigin = import.meta.env.VITE_API_BASE_URL || `${window.location.origin} (same origin / Vite proxy)`;
-  const applyToken = () => {
-    setToken(tokenDraft);
-    setSavedToken(Boolean(tokenDraft.trim()));
-    setTokenDraft("");
-    toast.push(tokenDraft.trim() ? "Session token saved for this tab." : "Session token cleared.", "success");
+  const apiOrigin = identity?.origin
+    || import.meta.env.VITE_API_BASE_URL
+    || `${window.location.origin} (same origin / Vite proxy)`;
+  useEffect(() => {
+    void verifyBackendIdentity(true).then(setIdentity);
+  }, []);
+  const applyToken = async () => {
+    const credential = tokenDraft.trim();
+    if (!credential) {
+      toast.push("Paste the admin key or API token first.", "error");
+      return;
+    }
+    if (LOCAL_LOOPBACK) {
+      const exchanged = await signInWithAdminKey(credential);
+      if (!exchanged) {
+        toast.push("The local admin key was refused. Check .runtime/admin-token and the API target.", "error");
+        return;
+      }
+      setTokenDraft("");
+      setSavedToken(false);
+      toast.push("Local admin session unlocked; the key was not retained.", "success");
+    } else {
+      setToken(credential);
+      setSavedToken(true);
+      setTokenDraft("");
+      toast.push("Session token saved for this tab.", "success");
+    }
     window.setTimeout(() => window.location.reload(), 350);
+  };
+  const clearSession = async () => {
+    await signOutLocalSession();
+    setSavedToken(false);
+    setTokenDraft("");
+    toast.push("Local session revoked and browser credentials cleared.", "success");
+    window.setTimeout(() => window.location.reload(), 300);
   };
   const changeLifecycle = async () => {
     if (!lifecycle) return;
@@ -335,7 +386,7 @@ export function SettingsPage() {
     <div className="page">
       <PageHeader eyebrow="System / Settings" title={<>Connection and <em>operating boundaries.</em></>} description="The recipient, thresholds and pause state are persisted by the NovaMarket backend. SMTP credentials stay in the server environment; this browser never receives them." />
       <div className="settings-grid">
-        <Card><CardHeader title="API connection" subtitle="The browser talks only to the NovaMarket API" action={<Badge tone={savedToken || proxyAdmin ? "good" : "neutral"}>{proxyAdmin ? "Local admin" : savedToken ? "Token present" : "No token"}</Badge>} /><div className="settings-fields"><KeyValue label="API origin" mono>{apiOrigin}</KeyValue><KeyValue label="Transport">{proxyAdmin ? "Local Vite admin proxy" : "Bearer token, session storage"}</KeyValue><KeyValue label="Live status"><StatusBadge value={status.data?.health?.state || (status.error ? "offline" : "unknown")} /></KeyValue><KeyValue label="Lifecycle">{title(status.data?.lifecycle || "unknown")}</KeyValue></div><div className="inline-note"><strong>Secrets stay out of the bundle.</strong><p>{proxyAdmin ? "The local Vite proxy supplies the loopback-only admin session. The credential stays in the dev server configuration, not in this browser or the bundle." : "The token is entered at runtime and held in this tab's session storage. It is never written to a source file, local storage or a chart."}</p></div><Field label="Session API token" hint={proxyAdmin ? "The local proxy already holds the loopback admin session; no token is needed here." : "Set NOVACONTROL_API_TOKEN on the backend; leave empty only for an unauthenticated local backend."}><div className="input-with-action"><TextInput type="password" value={tokenDraft} onChange={(event) => setTokenDraft(event.target.value)} placeholder={savedToken ? "Replace current token…" : "Paste token"} autoComplete="off" /><Button variant="primary" size="sm" onClick={applyToken}>Save</Button></div></Field>{savedToken && <Button variant="ghost" size="sm" onClick={() => { setToken(""); setSavedToken(false); toast.push("Session token cleared.", "success"); window.setTimeout(() => window.location.reload(), 300); }}>Clear session token</Button>}<Button variant="secondary" size="sm" icon={<KeyRound size={14} />} onClick={() => window.location.reload()}>Reconnect</Button></Card>
+        <Card><CardHeader title="API connection" subtitle="The browser talks only to the NovaMarket API" action={<Badge tone={savedToken || proxyAdmin ? "good" : "neutral"}>{proxyAdmin ? "Local session" : savedToken ? "Token present" : "No token"}</Badge>} /><div className="settings-fields"><KeyValue label="API origin" mono>{apiOrigin}</KeyValue><KeyValue label="Backend identity" mono>{identity ? `${identity.service || "unknown"} · ${identity.build || identity.api_version || "dev"}` : "not verified"}</KeyValue><KeyValue label="Instance" mono>{identity?.instance_id?.slice(0, 12) || "—"}</KeyValue><KeyValue label="Transport">{proxyAdmin ? `HttpOnly local session cookie${identity?.auth?.local_session_expires_in ? ` · ${identity.auth.local_session_expires_in}s left` : ""}` : "Bearer token, session storage"}</KeyValue><KeyValue label="Credential source">{identity?.auth?.credential_source || "none"}</KeyValue><KeyValue label="Admin source">{identity?.auth?.admin_credential_source || "not configured"}</KeyValue><KeyValue label="Live status"><StatusBadge value={status.data?.health?.state || (status.error ? "offline" : "unknown")} /></KeyValue><KeyValue label="Lifecycle">{title(status.data?.lifecycle || "unknown")}</KeyValue></div><div className="inline-note"><strong>Secrets stay out of the bundle.</strong><p>{proxyAdmin ? "The local bootstrap exchanges the loopback admin key for a short-lived HttpOnly session cookie. The key stays in the dev server or a pasted credential; it is never written into HTML or local storage." : "The token is entered at runtime and held in this tab's session storage. It is never written to a source file, local storage or a chart."}</p></div><Field label="Admin key or API token" hint={proxyAdmin ? "The local session is already unlocked. Paste the admin key only if the automatic local exchange was refused." : "Use the loopback admin key for operator features; a regular NOVACONTROL_API_TOKEN only opens ordinary reads."}><div className="input-with-action"><TextInput type="password" value={tokenDraft} onChange={(event) => setTokenDraft(event.target.value)} placeholder={savedToken ? "Replace current token…" : "Paste token"} autoComplete="off" /><Button variant="primary" size="sm" onClick={applyToken}>Save</Button></div></Field><Button variant="ghost" size="sm" onClick={clearSession}>Sign out / clear session</Button><Button variant="secondary" size="sm" icon={<KeyRound size={14} />} onClick={() => window.location.reload()}>Reconnect</Button></Card>
         <Card><CardHeader title="Operating boundaries" subtitle="Non-negotiable" /><div className="contract-list"><div><ShieldCheck size={15} /><span>Real-money trading is absent from the permission model.</span></div><div><ShieldCheck size={15} /><span>Paper, backtest and shadow books are deliberately separate.</span></div><div><ShieldCheck size={15} /><span>Risk approval cannot be bypassed from this interface.</span></div><div><ShieldCheck size={15} /><span>Learning promotion requires explicit governance.</span></div></div><div className="settings-lifecycle"><div><span className="eyebrow">Subsystem lifecycle</span><StatusBadge value={status.data?.lifecycle || "unknown"} /></div>          <div className="row-actions">{status.data?.lifecycle !== "running" ? <Button variant="primary" onClick={() => setLifecycle("enable")}>Start NovaMarket</Button> : <Button variant="danger" onClick={() => setLifecycle("disable")}>Stop NovaMarket</Button>}<Button variant="ghost" onClick={() => status.refresh()}>Refresh status</Button></div></div></Card>
         <OperatorControls status={status} toast={toast} onStop={() => setLifecycle("disable")} />
       </div>

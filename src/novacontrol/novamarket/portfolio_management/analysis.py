@@ -188,7 +188,9 @@ class PortfolioManagementAnalysisMixin:
             targets=targets,
         )
         decisions = self._attach_proposal_candidates(portfolio_id, decisions)
-        analytics = self._analytics(snapshot, decisions, positions, rebalance, config)
+        analytics = self._analytics(
+            snapshot, decisions, positions, opportunities, rebalance, config
+        )
         data_status = self._data_status(snapshot, positions, evidence)
         status = self._cycle_status(
             mode=str(cycle.get("mode") or self._mode()),
@@ -303,6 +305,41 @@ class PortfolioManagementAnalysisMixin:
         score = 50.0
         supporting: list[str] = []
         contradictory: list[str] = []
+        components: list[dict[str, Any]] = [
+            {
+                "component": "base",
+                "delta": 50.0,
+                "reason": "Neutral prior; no evidence is assumed.",
+                "status": "base",
+                "source": "PI-21 scoring policy",
+                "observed_at": "not applicable",
+            }
+        ]
+
+        def adjust(
+            component: str,
+            delta: float,
+            reason: str,
+            *,
+            source: str,
+            observed_at: Any = None,
+            status: str = "supporting",
+        ) -> None:
+            nonlocal score
+            if abs(delta) < 1e-9:
+                return
+            score += delta
+            components.append(
+                {
+                    "component": component,
+                    "delta": _round(delta, 2),
+                    "reason": reason,
+                    "status": status,
+                    "source": source,
+                    "observed_at": observed_at or "not recorded",
+                }
+            )
+
         if consensus.get("available"):
             counts = _dict(consensus.get("counts"))
             supporting.append(
@@ -314,35 +351,94 @@ class PortfolioManagementAnalysisMixin:
         expected = _num(consensus.get("expected_return"))
         direction = str(consensus.get("direction") or "uncertain")
         agreement = _num(consensus.get("agreement")) or 0.0
+        forecast_at = consensus.get("observed_at")
         if expected is not None:
-            score += max(-15.0, min(15.0, expected * 200.0))
+            adjust(
+                "forecast.expected_return",
+                max(-15.0, min(15.0, expected * 200.0)),
+                f"Expected {horizon} return is {expected:.2%}.",
+                source="PI-21 forecast store",
+                observed_at=forecast_at,
+            )
         if direction == "up":
-            score += 12.0 * agreement
+            adjust(
+                "forecast.direction",
+                12.0 * agreement,
+                f"Forecast consensus is upward with {agreement:.0%} agreement.",
+                source="PI-21 forecast store",
+                observed_at=forecast_at,
+            )
             supporting.append("The forecast consensus is upward.")
         elif direction == "down":
-            score -= 20.0 * max(0.35, agreement)
+            adjust(
+                "forecast.direction",
+                -20.0 * max(0.35, agreement),
+                f"Forecast consensus is downward with {agreement:.0%} agreement.",
+                source="PI-21 forecast store",
+                observed_at=forecast_at,
+                status="contradictory",
+            )
             contradictory.append("The forecast consensus is downward.")
         elif direction == "uncertain":
-            score -= 8.0
+            adjust(
+                "forecast.direction",
+                -8.0,
+                "Forecast directions disagree or are uncertain.",
+                source="PI-21 forecast store",
+                observed_at=forecast_at,
+                status="contradictory",
+            )
             contradictory.append("Forecast directions disagree or are uncertain.")
         uncertainty = str(consensus.get("uncertainty") or "unknown")
         if uncertainty == "high":
-            score -= 8.0
+            adjust(
+                "forecast.uncertainty",
+                -8.0,
+                "Forecast uncertainty is high.",
+                source="PI-21 forecast store",
+                observed_at=forecast_at,
+                status="contradictory",
+            )
             contradictory.append("Forecast uncertainty is high.")
         elif uncertainty == "low":
-            score += 4.0
+            adjust(
+                "forecast.uncertainty",
+                4.0,
+                "Forecast uncertainty is low.",
+                source="PI-21 forecast store",
+                observed_at=forecast_at,
+            )
         if consensus.get("freshness") in {"stale", "delayed"}:
-            score -= 5.0
             contradictory.append(f"Forecast data is {consensus['freshness']}.")
         if int(consensus.get("model_count") or 0) >= 2 and direction != "uncertain":
-            score += 4.0
+            adjust(
+                "forecast.corroboration",
+                4.0,
+                f"{consensus.get('model_count')} independent model observations agree.",
+                source="PI-21 forecast store",
+                observed_at=forecast_at,
+            )
         stance = research.get("stance")
+        research_at = research.get("as_of")
         if research.get("status") in {"completed", "completed_with_warnings", "available"}:
             if stance in POSITIVE_STANCES:
-                score += 8.0
+                adjust(
+                    "research.stance",
+                    8.0,
+                    f"PI-19 thesis stance is {stance}.",
+                    source="PI-19 research",
+                    observed_at=research_at,
+                )
                 supporting.append(f"PI-19 thesis stance is {stance}.")
             elif stance in NEGATIVE_STANCES:
-                score -= 12.0
+                adjust(
+                    "research.stance",
+                    -12.0,
+                    f"PI-19 thesis stance is {stance}.",
+                    source="PI-19 research",
+                    observed_at=research_at,
+                    status="contradictory",
+                )
                 contradictory.append(f"PI-19 thesis stance is {stance}.")
             elif stance == "insufficient_evidence":
                 contradictory.append("PI-19 research has insufficient evidence.")
@@ -351,26 +447,74 @@ class PortfolioManagementAnalysisMixin:
         if research.get("negative_factors"):
             contradictory.extend(research["negative_factors"][:2])
         agent_action = str(agent.get("action") or "").lower()
+        agent_at = agent.get("observed_at")
         if agent_action == "buy":
-            score += 8.0
+            adjust(
+                "agent.action",
+                8.0,
+                "PI-17 multi-agent action is buy (advisory).",
+                source="PI-17 multi-agent decisions",
+                observed_at=agent_at,
+            )
             supporting.append("The PI-17 multi-agent decision is buy (advisory).")
         elif agent_action == "sell":
-            score -= 12.0
+            adjust(
+                "agent.action",
+                -12.0,
+                "PI-17 multi-agent action is sell (advisory).",
+                source="PI-17 multi-agent decisions",
+                observed_at=agent_at,
+                status="contradictory",
+            )
             contradictory.append("The PI-17 multi-agent decision is sell (advisory).")
         elif agent_action in {"wait", "abstain"}:
-            score -= 4.0
+            adjust(
+                "agent.action",
+                -4.0,
+                f"PI-17 multi-agent action is {agent_action} (advisory).",
+                source="PI-17 multi-agent decisions",
+                observed_at=agent_at,
+                status="contradictory",
+            )
             contradictory.append(f"The PI-17 multi-agent decision is {agent_action}.")
         if agent.get("unresolved_conflicts"):
-            score -= 5.0
+            adjust(
+                "agent.unresolved_conflicts",
+                -5.0,
+                "PI-17 reports unresolved agent conflicts.",
+                source="PI-17 multi-agent decisions",
+                observed_at=agent_at,
+                status="conflict",
+            )
             contradictory.append("PI-17 reports unresolved agent conflicts.")
         if events.get("negative_count"):
-            score -= min(10.0, float(events["negative_count"]) * 2.5)
+            adjust(
+                "events.negative",
+                -min(10.0, float(events["negative_count"]) * 2.5),
+                f"{events['negative_count']} recorded negative event(s).",
+                source="stored instrument events",
+                observed_at=events.get("observed_at"),
+                status="contradictory",
+            )
             contradictory.append(f"{events['negative_count']} recorded negative event(s).")
         if events.get("positive_count"):
-            score += min(5.0, float(events["positive_count"]) * 1.5)
+            adjust(
+                "events.positive",
+                min(5.0, float(events["positive_count"]) * 1.5),
+                f"{events['positive_count']} recorded positive event(s).",
+                source="stored instrument events",
+                observed_at=events.get("observed_at"),
+            )
             supporting.append(f"{events['positive_count']} recorded positive event(s).")
         if current_weight is not None and current_weight > float(config.max_position_weight):
-            score -= 10.0
+            adjust(
+                "position.weight",
+                -10.0,
+                f"Position weight {current_weight:.2%} exceeds the management threshold.",
+                source="NM-07 portfolio snapshot",
+                observed_at=holding.get("priced_at"),
+                status="contradictory",
+            )
             contradictory.append(
                 f"Position weight {current_weight:.2%} exceeds the management threshold."
             )
@@ -379,14 +523,44 @@ class PortfolioManagementAnalysisMixin:
                 _text(row.get("severity"), 20).lower() == "hard"
                 for row in _items(risk_position.get("breaches"))
             )
-            score -= 18.0 if hard else 8.0
+            adjust(
+                "risk.position_breach",
+                -18.0 if hard else -8.0,
+                "NM-08 records a position-level risk breach; NM-08 remains authoritative.",
+                source="NM-08 risk",
+                status="contradictory",
+            )
             contradictory.append(
                 "NM-08 records a position-level risk breach; NM-08 remains authoritative."
             )
         if _items(risk.get("restrictions")):
-            score -= 5.0
+            adjust(
+                "risk.portfolio_restriction",
+                -5.0,
+                "NM-08 portfolio restrictions apply.",
+                source="NM-08 risk",
+                status="contradictory",
+            )
             contradictory.append("NM-08 portfolio restrictions apply.")
+        quality_components, quality_delta, quality = self._evidence_quality(
+            instrument=instrument,
+            consensus=consensus,
+            research=research,
+            agent=agent,
+            evidence=evidence,
+            now=self._now(),
+            config=config,
+        )
+        components.extend(quality_components)
+        score += quality_delta
+        for component in quality_components:
+            if component["status"] == "supporting":
+                supporting.append(str(component["reason"]))
+            else:
+                contradictory.append(str(component["reason"]))
+        raw_score = score
         score = _clamp(score)
+        quality["score"] = _round(score, 2)
         has_any = bool(consensus.get("available") or stance or agent_action or protective)
         downward_evidence = direction == "down" and (
             stance in NEGATIVE_STANCES
@@ -480,6 +654,32 @@ class PortfolioManagementAnalysisMixin:
             "exit_recommendation": exit_recommendation.value,
             "evidence_score": _round(score, 2),
             "score_kind": "evidence_score_not_probability",
+            "evidence_score_breakdown": {
+                "base": 50.0,
+                "components": components,
+                "component_delta_sum": _round(raw_score - 50.0, 2),
+                "raw_score": _round(raw_score, 2),
+                "final_score": _round(score, 2),
+                "clamped": abs(raw_score - score) > 1e-9,
+            },
+            "evidence_quality": quality,
+            "evidence_provenance": {
+                "forecast_ids": [
+                    _text(row.get("forecast_id"), 120)
+                    for row in _items(consensus.get("forecast_versions"))
+                ],
+                "forecast_models": [
+                    _text(row.get("model_id"), 120)
+                    for row in _items(consensus.get("forecast_versions"))
+                ],
+                "forecast_observed_at": consensus.get("observed_at"),
+                "research_run_id": research.get("run_id"),
+                "research_as_of": research.get("as_of"),
+                "agent_decision_id": agent.get("decision_id"),
+                "agent_observed_at": agent.get("observed_at"),
+                "risk_authority": RISK_AUTHORITY,
+                "market_price_observed_at": holding.get("priced_at"),
+            },
             "forecast": consensus,
             "forecast_versions": consensus.get("forecast_versions", []),
             "forecast_uncertainty": {
@@ -602,40 +802,150 @@ class PortfolioManagementAnalysisMixin:
             expected = _num(consensus.get("expected_return")) or 0.0
             agreement = _num(consensus.get("agreement")) or 0.0
             uncertainty = str(consensus.get("uncertainty") or "unknown")
-            score = 50.0 + max(-15.0, min(20.0, expected * 250.0)) + agreement * 10.0
+            score = 50.0
+            components: list[dict[str, Any]] = [
+                {
+                    "component": "base",
+                    "delta": 50.0,
+                    "reason": "Neutral prior; no evidence is assumed.",
+                    "status": "base",
+                    "source": "PI-21 scoring policy",
+                    "observed_at": "not applicable",
+                }
+            ]
             supporting = [
                 f"Stored {horizon} forecast consensus is upward "
                 f"with expected return {expected:.2%}."
             ]
             contradictory: list[str] = []
+            forecast_at = consensus.get("observed_at")
+
+            def adjust(
+                component: str,
+                delta: float,
+                reason: str,
+                *,
+                source: str,
+                observed_at: Any = None,
+                status: str = "supporting",
+                _components: list[dict[str, Any]] = components,
+            ) -> None:
+                nonlocal score
+                if abs(delta) < 1e-9:
+                    return
+                score += delta
+                _components.append(
+                    {
+                        "component": component,
+                        "delta": _round(delta, 2),
+                        "reason": reason,
+                        "status": status,
+                        "source": source,
+                        "observed_at": observed_at or "not recorded",
+                    }
+                )
+
+            adjust(
+                "forecast.expected_return",
+                max(-15.0, min(20.0, expected * 250.0)),
+                f"Expected {horizon} return is {expected:.2%}.",
+                source="PI-21 forecast store",
+                observed_at=forecast_at,
+            )
+            adjust(
+                "forecast.agreement",
+                agreement * 10.0,
+                f"Forecast agreement is {agreement:.0%}.",
+                source="PI-21 forecast store",
+                observed_at=forecast_at,
+            )
             if uncertainty == "high":
-                score -= 12.0
+                adjust(
+                    "forecast.uncertainty",
+                    -12.0,
+                    "Forecast uncertainty is high.",
+                    source="PI-21 forecast store",
+                    observed_at=forecast_at,
+                    status="contradictory",
+                )
                 contradictory.append("Forecast uncertainty is high.")
             elif uncertainty == "medium":
-                score -= 4.0
+                adjust(
+                    "forecast.uncertainty",
+                    -4.0,
+                    "Forecast uncertainty is medium.",
+                    source="PI-21 forecast store",
+                    observed_at=forecast_at,
+                    status="contradictory",
+                )
             if int(consensus.get("model_count") or 0) >= 2:
-                score += 4.0
+                adjust(
+                    "forecast.corroboration",
+                    4.0,
+                    f"{consensus.get('model_count')} independent model observations agree.",
+                    source="PI-21 forecast store",
+                    observed_at=forecast_at,
+                )
             stance = research.get("stance")
+            research_at = research.get("as_of")
             if stance in POSITIVE_STANCES:
-                score += 7.0
+                adjust(
+                    "research.stance",
+                    7.0,
+                    f"PI-19 research stance is {stance}.",
+                    source="PI-19 research",
+                    observed_at=research_at,
+                )
                 supporting.append(f"PI-19 research stance is {stance}.")
             elif stance in NEGATIVE_STANCES:
-                score -= 15.0
+                adjust(
+                    "research.stance",
+                    -15.0,
+                    f"PI-19 research stance is {stance}.",
+                    source="PI-19 research",
+                    observed_at=research_at,
+                    status="contradictory",
+                )
                 contradictory.append(f"PI-19 research stance is {stance}.")
             if research.get("negative_factors"):
                 contradictory.extend(research["negative_factors"][:2])
             agent_action = str(agent.get("action") or "").lower()
+            agent_at = agent.get("observed_at")
             if agent_action == "buy":
-                score += 7.0
+                adjust(
+                    "agent.action",
+                    7.0,
+                    "PI-17 multi-agent action is buy (advisory).",
+                    source="PI-17 multi-agent decisions",
+                    observed_at=agent_at,
+                )
                 supporting.append("PI-17 multi-agent action is buy (advisory).")
             elif agent_action == "sell":
-                score -= 18.0
+                adjust(
+                    "agent.action",
+                    -18.0,
+                    "PI-17 multi-agent action is sell.",
+                    source="PI-17 multi-agent decisions",
+                    observed_at=agent_at,
+                    status="contradictory",
+                )
                 contradictory.append("PI-17 multi-agent action is sell.")
             if current is None and sector_weight < float(config.max_sector_weight) * 0.5:
-                score += 5.0
+                adjust(
+                    "portfolio.sector_fit",
+                    5.0,
+                    "The opportunity adds a relatively underweight sector.",
+                    source="NM-07 portfolio snapshot",
+                )
                 supporting.append("The opportunity adds a relatively underweight sector.")
             if sector_weight >= float(config.max_sector_weight):
-                score -= 20.0
+                adjust(
+                    "portfolio.sector_limit",
+                    -20.0,
+                    f"Sector {sector} is already {sector_weight:.2%}, at or above the limit.",
+                    source="NM-07 portfolio snapshot",
+                    status="contradictory",
+                )
                 contradictory.append(
                     f"Sector {sector} is already {sector_weight:.2%}, "
                     "at or above the management threshold."
@@ -643,14 +953,26 @@ class PortfolioManagementAnalysisMixin:
             elif sector_weight + float(config.max_position_weight) > float(
                 config.max_sector_weight
             ):
-                score -= 6.0
+                adjust(
+                    "portfolio.sector_headroom",
+                    -6.0,
+                    "A full-size position would leave limited sector headroom.",
+                    source="NM-07 portfolio snapshot",
+                    status="contradictory",
+                )
                 contradictory.append(
                     "A full-size position would leave limited room under "
                     "the management sector threshold."
                 )
             if current is not None:
                 if current_weight >= float(config.max_position_weight):
-                    score -= 15.0
+                    adjust(
+                        "portfolio.position_limit",
+                        -15.0,
+                        "The existing position is already at the position threshold.",
+                        source="NM-07 portfolio snapshot",
+                        status="contradictory",
+                    )
                     contradictory.append(
                         "The existing position is already at the management position threshold."
                     )
@@ -661,12 +983,37 @@ class PortfolioManagementAnalysisMixin:
             chart_rows = _items(chart.get("rows"))
             liquidity = _num(chart_rows[-1].get("volume")) if chart_rows else None
             if liquidity is None:
+                adjust(
+                    "opportunity.liquidity",
+                    -4.0,
+                    "No current stored volume observation is available for liquidity.",
+                    source="stored chart data",
+                    status="missing",
+                )
                 contradictory.append(
                     "No current stored volume observation is available for liquidity."
                 )
             else:
                 supporting.append(f"Latest stored bar volume is {liquidity:,.0f}.")
+            quality_components, quality_delta, quality = self._evidence_quality(
+                instrument=instrument,
+                consensus=consensus,
+                research=research,
+                agent=agent,
+                evidence=evidence,
+                now=self._now(),
+                config=config,
+            )
+            components.extend(quality_components)
+            score += quality_delta
+            for component in quality_components:
+                if component["status"] == "supporting":
+                    supporting.append(str(component["reason"]))
+                else:
+                    contradictory.append(str(component["reason"]))
+            raw_score = score
             score = _clamp(score)
+            quality["score"] = _round(score, 2)
             target_weight = targets.get(instrument)
             if target_weight is None:
                 target_weight = min(
@@ -733,6 +1080,30 @@ class PortfolioManagementAnalysisMixin:
                     "policy_advisory": policy,
                     "evidence_score": _round(score, 2),
                     "score_kind": "evidence_score_not_probability",
+                    "evidence_score_breakdown": {
+                        "base": 50.0,
+                        "components": components,
+                        "component_delta_sum": _round(raw_score - 50.0, 2),
+                        "raw_score": _round(raw_score, 2),
+                        "final_score": _round(score, 2),
+                        "clamped": abs(raw_score - score) > 1e-9,
+                    },
+                    "evidence_quality": quality,
+                    "evidence_provenance": {
+                        "forecast_ids": [
+                            _text(row.get("forecast_id"), 120)
+                            for row in _items(consensus.get("forecast_versions"))
+                        ],
+                        "forecast_models": [
+                            _text(row.get("model_id"), 120)
+                            for row in _items(consensus.get("forecast_versions"))
+                        ],
+                        "forecast_observed_at": consensus.get("observed_at"),
+                        "research_run_id": research.get("run_id"),
+                        "research_as_of": research.get("as_of"),
+                        "agent_decision_id": agent.get("decision_id"),
+                        "agent_observed_at": agent.get("observed_at"),
+                    },
                     "eligible": eligible,
                     "reason": reason,
                     "existing_position": current is not None,
@@ -983,7 +1354,7 @@ class PortfolioManagementAnalysisMixin:
                 "available cash or reserved capital is unavailable; "
                 "missing data is not treated as zero"
             )
-        elif deployable is None or deployable <= 0 or proposed <= 0:
+        elif deployable is None or deployable <= 0:
             recommendation = (
                 DeploymentRecommendation.NO_DEPLOYMENT
                 if available <= 0
@@ -994,6 +1365,9 @@ class PortfolioManagementAnalysisMixin:
                 if available > 0
                 else "no available virtual cash"
             )
+        elif proposed <= 0:
+            recommendation = DeploymentRecommendation.RETAIN_CASH
+            reason = "no eligible opportunity meets the trade minimum and evidence rules"
         elif best_score < config.min_evidence_score:
             recommendation = DeploymentRecommendation.RETAIN_CASH
             reason = "no opportunity clears the evidence threshold"
@@ -1636,6 +2010,7 @@ class PortfolioManagementAnalysisMixin:
         snapshot: Mapping[str, Any],
         decisions: Sequence[Mapping[str, Any]],
         positions: Sequence[Mapping[str, Any]],
+        opportunities: Sequence[Mapping[str, Any]],
         rebalance: Mapping[str, Any],
         config: ManagementConfig,
     ) -> dict[str, Any]:
@@ -1647,6 +2022,89 @@ class PortfolioManagementAnalysisMixin:
             sector = _text(row.get("sector"), 80) or "unknown"
             sectors[sector] = sectors.get(sector, 0.0) + float(row.get("unrealized_pnl") or 0.0)
         cash_total = float(_dict(snapshot.get("cash")).get("total_nc") or 0.0)
+        score_rows = [
+            {
+                "instrument_id": row.get("instrument_id"),
+                "kind": "position",
+                "evidence_score": row.get("evidence_score"),
+                "assessment": row.get("assessment"),
+                "completeness": _dict(row.get("evidence_quality")).get("completeness"),
+                "missing_components": _dict(row.get("evidence_quality")).get(
+                    "missing_components", []
+                ),
+                "stale_components": _dict(row.get("evidence_quality")).get(
+                    "stale_components", []
+                ),
+                "conflicts": _dict(row.get("evidence_quality")).get("conflicts", []),
+            }
+            for row in positions
+        ] + [
+            {
+                "instrument_id": row.get("instrument_id"),
+                "kind": "opportunity",
+                "evidence_score": row.get("evidence_score"),
+                "assessment": "eligible" if row.get("eligible") else "not_eligible",
+                "completeness": _dict(row.get("evidence_quality")).get("completeness"),
+                "missing_components": _dict(row.get("evidence_quality")).get(
+                    "missing_components", []
+                ),
+                "stale_components": _dict(row.get("evidence_quality")).get(
+                    "stale_components", []
+                ),
+                "conflicts": _dict(row.get("evidence_quality")).get("conflicts", []),
+            }
+            for row in opportunities
+        ]
+        scores = [
+            float(row["evidence_score"])
+            for row in score_rows
+            if row.get("evidence_score") is not None
+        ]
+        component_totals: dict[str, float] = {}
+        for row in list(positions) + list(opportunities):
+            for component in _items(_dict(row.get("evidence_score_breakdown")).get("components")):
+                name = _text(component.get("component"), 80)
+                if name:
+                    component_totals[name] = component_totals.get(name, 0.0) + float(
+                        component.get("delta") or 0.0
+                    )
+        evidence_quality = {
+            "score_kind": "evidence_score_not_probability",
+            "average_score": _round(sum(scores) / len(scores), 2) if scores else None,
+            "minimum_score": _round(min(scores), 2) if scores else None,
+            "maximum_score": _round(max(scores), 2) if scores else None,
+            "scored_observation_count": len(scores),
+            "scores": score_rows,
+            "component_totals": {
+                name: _round(value, 2) for name, value in sorted(component_totals.items())
+            },
+            "missing_component_count": sum(
+                len(row.get("missing_components") or []) for row in score_rows
+            ),
+            "stale_component_count": sum(
+                len(row.get("stale_components") or []) for row in score_rows
+            ),
+            "conflict_count": sum(len(row.get("conflicts") or []) for row in score_rows),
+            "duplicate_forecast_rows_removed": sum(
+                int(
+                    _dict(row.get("evidence_quality")).get(
+                        "duplicate_forecast_rows_removed"
+                    )
+                    or 0
+                )
+                for row in list(positions) + list(opportunities)
+            ),
+            "non_live_forecast_rows_excluded": sum(
+                int(
+                    _dict(row.get("evidence_quality")).get(
+                        "non_live_forecast_rows_excluded"
+                    )
+                    or 0
+                )
+                for row in list(positions) + list(opportunities)
+            ),
+            "profitability_is_not_evidence_quality": True,
+        }
         return {
             "portfolio_return_pct": valuation.get("return_pct"),
             "realized_pnl_nc": valuation.get("realized_pnl"),
@@ -1701,6 +2159,7 @@ class PortfolioManagementAnalysisMixin:
                 "end": snapshot.get("at"),
             },
             "profitability_is_not_decision_quality": True,
+            "evidence_quality": evidence_quality,
         }
 
     def _data_status(
@@ -1717,11 +2176,21 @@ class PortfolioManagementAnalysisMixin:
             return DataStatus.STALE.value
         if any(row.get("stale") for row in positions):
             return DataStatus.STALE.value
+        if any(
+            _dict(row.get("evidence_quality")).get("stale_components")
+            for row in positions
+        ):
+            return DataStatus.STALE.value
         if positions and all(
             row.get("assessment") == PositionAssessment.INSUFFICIENT_EVIDENCE.value
             for row in positions
         ):
             return DataStatus.INSUFFICIENT_EVIDENCE.value
+        if any(
+            _dict(row.get("evidence_quality")).get("missing_components")
+            for row in positions
+        ):
+            return DataStatus.PARTIAL_DATA.value
         return DataStatus.AVAILABLE.value
 
     @staticmethod
@@ -1742,7 +2211,7 @@ class PortfolioManagementAnalysisMixin:
             return CycleStatus.WAITING_FOR_EVIDENCE.value
         if data_status == DataStatus.INSUFFICIENT_EVIDENCE.value:
             return CycleStatus.WAITING_FOR_EVIDENCE.value
-        if evidence.errors:
+        if evidence.errors or data_status == DataStatus.PARTIAL_DATA.value:
             return CycleStatus.COMPLETED_WITH_WARNINGS.value
         if _items(snapshot.get("anomalies")):
             return CycleStatus.COMPLETED_WITH_WARNINGS.value
@@ -1769,6 +2238,25 @@ class PortfolioManagementAnalysisMixin:
         if capital.get("recommendation") == DeploymentRecommendation.WAIT_FOR_CONFIRMATION.value:
             warnings.append("capital_waiting_for_confirmation")
         warnings.extend(evidence.errors.keys())
+        if any(
+            _dict(row.get("evidence_quality")).get("missing_components")
+            for row in positions
+        ):
+            warnings.append("evidence_quality_partial")
+        if any(
+            _dict(row.get("evidence_quality")).get("stale_components")
+            for row in positions
+        ):
+            warnings.append("evidence_quality_stale")
+        if any(
+            _dict(row.get("evidence_quality")).get("conflicts") for row in positions
+        ):
+            warnings.append("evidence_conflict")
+        if any(
+            _dict(row.get("evidence_quality")).get("non_live_forecast_rows_excluded")
+            for row in positions
+        ):
+            warnings.append("non_live_forecast_evidence_excluded")
         return _unique(warnings)[:50]
 
     # -- shared evidence views ---------------------------------------------
@@ -1776,16 +2264,66 @@ class PortfolioManagementAnalysisMixin:
     def _forecast_consensus(
         rows: Sequence[Mapping[str, Any]], *, now: datetime, config: ManagementConfig
     ) -> dict[str, Any]:
+        # One observation per model/version is corroboration.  Repeated rows
+        # from the same model are duplicate observations, not additional models.
+        deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
+        duplicate_rows = 0
+        for raw in rows:
+            row = dict(raw)
+            model = _text(
+                row.get("model_id") or row.get("engine") or row.get("forecast_id"), 120
+            )
+            key = (
+                model,
+                _text(row.get("model_version"), 80),
+                _text(row.get("horizon"), 20),
+            )
+            generated = _mtime(
+                row.get("generated_at") or row.get("forecast_generation_timestamp")
+            )
+            previous = deduped.get(key)
+            if previous is not None:
+                duplicate_rows += 1
+                previous_time = _mtime(
+                    previous.get("generated_at")
+                    or previous.get("forecast_generation_timestamp")
+                )
+                if generated is None or (
+                    previous_time is not None and generated <= previous_time
+                ):
+                    continue
+            deduped[key] = row
+
         actionable: list[dict[str, Any]] = []
         rejected: list[dict[str, Any]] = []
         awaiting_confirmation = False
-        for raw in rows:
-            row = dict(raw)
+        non_live_rows = 0
+        for row in deduped.values():
             validity = _text(row.get("validity") or row.get("status"), 40).lower()
-            generated = _mtime(row.get("generated_at") or row.get("forecast_generation_timestamp"))
+            provenance = _dict(row.get("provenance"))
+            freshness_state = _text(
+                _dict(row.get("data_freshness")).get("state"), 20
+            ).lower()
+            source_kind = _text(
+                row.get("source_kind")
+                or row.get("data_origin")
+                or provenance.get("source_kind")
+                or provenance.get("mode"),
+                30,
+            ).lower()
+            non_live = bool(row.get("fixture") or row.get("replay")) or (
+                source_kind in {"fixture", "replay", "synthetic", "backtest", "test"}
+                or freshness_state in {"fixture", "replay"}
+            )
+            generated = _mtime(
+                row.get("generated_at") or row.get("forecast_generation_timestamp")
+            )
             age_hours = (now - generated).total_seconds() / 3600.0 if generated else None
             reason = ""
-            if validity in {"unconfirmed", "pending", "awaiting_confirmation", "initial"}:
+            if non_live:
+                non_live_rows += 1
+                reason = "forecast is fixture/replay evidence, not live evidence"
+            elif validity in {"unconfirmed", "pending", "awaiting_confirmation", "initial"}:
                 awaiting_confirmation = True
                 reason = "forecast is not confirmed"
             elif validity in {"invalid", "expired", "failed", "unavailable", "stale"}:
@@ -1793,9 +2331,18 @@ class PortfolioManagementAnalysisMixin:
             elif age_hours is not None and age_hours > config.max_forecast_age_hours:
                 reason = f"forecast is {age_hours:.1f}h old"
             if reason:
-                rejected.append({"forecast_id": row.get("forecast_id"), "reason": reason})
+                rejected.append(
+                    {
+                        "forecast_id": row.get("forecast_id"),
+                        "reason": reason,
+                        "observed_at": row.get("generated_at"),
+                    }
+                )
                 continue
+            row["_observed_at"] = row.get("generated_at")
+            row["_age_hours"] = age_hours
             actionable.append(row)
+
         counts = {"up": 0, "down": 0, "neutral": 0, "uncertain": 0}
         for row in actionable:
             direction = _text(row.get("direction"), 20).lower()
@@ -1836,8 +2383,26 @@ class PortfolioManagementAnalysisMixin:
             default="unknown",
         )
         freshness = [
-            _text(_dict(row.get("data_freshness")).get("state"), 20).lower() for row in actionable
+            _text(_dict(row.get("data_freshness")).get("state"), 20).lower()
+            for row in actionable
         ]
+        if "stale" in freshness:
+            freshness_state = "stale"
+        elif "delayed" in freshness:
+            freshness_state = "delayed"
+        elif freshness and all(item == "fresh" for item in freshness):
+            freshness_state = "fresh"
+        elif actionable and all(
+            (row.get("_age_hours") is not None and float(row["_age_hours"]) <= 24.0)
+            for row in actionable
+        ):
+            freshness_state = "age_verified"
+        else:
+            freshness_state = "unknown"
+        observed_values = [row.get("_observed_at") for row in actionable]
+        observed_at = max(
+            (value for value in observed_values if value), default=None
+        )
         return {
             "available": bool(actionable),
             "direction": direction,
@@ -1847,11 +2412,10 @@ class PortfolioManagementAnalysisMixin:
             "model_count": len(model_ids),
             "valid_count": len(actionable),
             "counts": counts,
-            "freshness": "stale"
-            if "stale" in freshness
-            else "delayed"
-            if "delayed" in freshness
-            else "fresh",
+            "freshness": freshness_state,
+            "observed_at": observed_at,
+            "duplicate_rows_removed": duplicate_rows,
+            "non_live_rows_excluded": non_live_rows,
             "rejected": rejected,
             "horizon": _text(actionable[0].get("horizon"), 20) if actionable else "",
             "forecast_versions": [
@@ -1868,10 +2432,295 @@ class PortfolioManagementAnalysisMixin:
                 actionable
                 and direction in {"up", "down"}
                 and not (up and down)
-                and "stale" not in freshness
+                and freshness_state not in {"stale", "unknown"}
             ),
             "awaiting_confirmation": awaiting_confirmation,
         }
+
+    @staticmethod
+    def _evidence_quality(
+        *,
+        instrument: str,
+        consensus: Mapping[str, Any],
+        research: Mapping[str, Any],
+        agent: Mapping[str, Any],
+        evidence: EvidenceBook,
+        now: datetime,
+        config: ManagementConfig,
+    ) -> tuple[list[dict[str, Any]], float, dict[str, Any]]:
+        """Explicit penalties and provenance for the evidence behind a score.
+
+        The base score rewards directional evidence.  This layer records what is
+        missing, stale, failed or contradictory, so absent evidence can never
+        look like affirmative evidence.  It is not a probability.
+        """
+
+        components: list[dict[str, Any]] = []
+        missing: list[str] = []
+        stale: list[str] = []
+        conflicts: list[str] = []
+        provider_errors = sorted(str(key) for key in evidence.errors)
+        total = 0.0
+
+        def add(
+            component: str,
+            delta: float,
+            reason: str,
+            *,
+            status: str,
+            source: str,
+            observed_at: Any = None,
+        ) -> None:
+            nonlocal total
+            total += delta
+            components.append(
+                {
+                    "component": component,
+                    "delta": _round(delta, 2),
+                    "reason": reason,
+                    "status": status,
+                    "source": source,
+                    "observed_at": observed_at or "not recorded",
+                }
+            )
+
+        if not consensus.get("available"):
+            missing.append("forecast")
+            add(
+                "quality.forecast_missing",
+                -10.0,
+                "No valid, live forecast remains after freshness and provenance checks.",
+                status="missing",
+                source="PI-21 forecast store",
+            )
+            rejected = _items(consensus.get("rejected"))
+            rejected_reasons = " ".join(
+                str(row.get("reason") or "") for row in rejected
+            ).lower()
+            if "old" in rejected_reasons or "stale" in rejected_reasons:
+                stale.append("forecast")
+                add(
+                    "quality.forecast_rejected_stale",
+                    0.0,
+                    "A stale or expired forecast was rejected; it did not become evidence.",
+                    status="stale",
+                    source="PI-21 forecast store",
+                )
+            if int(consensus.get("non_live_rows_excluded") or 0):
+                add(
+                    "quality.forecast_non_live",
+                    0.0,
+                    "Fixture/replay forecast rows were excluded from live evidence.",
+                    status="missing",
+                    source="PI-21 forecast store",
+                )
+        else:
+            freshness = str(consensus.get("freshness") or "unknown")
+            if freshness in {"stale", "delayed"}:
+                stale.append("forecast")
+                add(
+                    "quality.forecast_stale",
+                    -4.0,
+                    f"Forecast evidence is {freshness}.",
+                    status="stale",
+                    source="PI-21 forecast store",
+                    observed_at=consensus.get("observed_at"),
+                )
+            elif freshness == "unknown":
+                missing.append("forecast_freshness")
+                add(
+                    "quality.forecast_freshness_unknown",
+                    -3.0,
+                    "Forecast freshness is not recorded; age or upstream state is missing.",
+                    status="missing",
+                    source="PI-21 forecast store",
+                    observed_at=consensus.get("observed_at"),
+                )
+            rejected = _items(consensus.get("rejected"))
+            if rejected:
+                add(
+                    "quality.forecast_partial",
+                    -3.0,
+                    f"{len(rejected)} forecast row(s) were rejected; only the remainder is used.",
+                    status="stale",
+                    source="PI-21 forecast store",
+                    observed_at=consensus.get("observed_at"),
+                )
+        counts = _dict(consensus.get("counts"))
+        if int(counts.get("up") or 0) and int(counts.get("down") or 0):
+            conflicts.append("forecast_models")
+            add(
+                "quality.forecast_conflict",
+                -4.0,
+                "Independent forecast models disagree on direction.",
+                status="conflict",
+                source="PI-21 forecast store",
+                observed_at=consensus.get("observed_at"),
+            )
+
+        if provider_errors:
+            penalty = min(12.0, 6.0 * len(provider_errors))
+            add(
+                "quality.provider_failure",
+                -penalty,
+                "Evidence provider failure(s): " + ", ".join(provider_errors[:4]),
+                status="provider_failure",
+                source="PI-21 evidence book",
+            )
+
+        research_status = str(research.get("status") or "").lower()
+        research_available = bool(research.get("run_id") or research.get("stance")) and (
+            research_status not in {"failed", "unavailable", "invalid"}
+        )
+        if not research_available:
+            missing.append("research")
+            add(
+                "quality.research_missing",
+                -5.0,
+                "No usable PI-19 research thesis is stored for this instrument.",
+                status="missing",
+                source="PI-19 research",
+            )
+        else:
+            research_at = _mtime(research.get("as_of"))
+            research_age = (
+                (now - research_at).total_seconds() / 3600.0
+                if research_at is not None
+                else None
+            )
+            if research_age is not None and research_age > config.max_forecast_age_hours:
+                stale.append("research")
+                add(
+                    "quality.research_stale",
+                    -4.0,
+                    f"PI-19 research is {research_age:.1f}h old.",
+                    status="stale",
+                    source="PI-19 research",
+                    observed_at=research.get("as_of"),
+                )
+            elif research_age is None:
+                missing.append("research_observed_at")
+                add(
+                    "quality.research_time_missing",
+                    -2.0,
+                    "PI-19 research has no observable as_of timestamp.",
+                    status="missing",
+                    source="PI-19 research",
+                )
+
+        agent_action = str(agent.get("action") or "").lower()
+        if not agent_action:
+            missing.append("agent")
+            add(
+                "quality.agent_missing",
+                -4.0,
+                "No usable PI-17 multi-agent decision is stored for this instrument.",
+                status="missing",
+                source="PI-17 multi-agent decisions",
+            )
+        else:
+            if agent.get("degraded"):
+                stale.append("agent")
+                add(
+                    "quality.agent_degraded",
+                    -5.0,
+                    "PI-17 reports a degraded decision path.",
+                    status="stale",
+                    source="PI-17 multi-agent decisions",
+                    observed_at=agent.get("observed_at"),
+                )
+            agent_at = _mtime(agent.get("observed_at"))
+            agent_age = (
+                (now - agent_at).total_seconds() / 3600.0 if agent_at is not None else None
+            )
+            if agent_age is not None and agent_age > 48.0:
+                stale.append("agent_freshness")
+                add(
+                    "quality.agent_stale",
+                    -4.0,
+                    f"PI-17 decision is {agent_age:.1f}h old.",
+                    status="stale",
+                    source="PI-17 multi-agent decisions",
+                    observed_at=agent.get("observed_at"),
+                )
+            elif agent_age is None:
+                missing.append("agent_observed_at")
+                add(
+                    "quality.agent_time_missing",
+                    -2.0,
+                    "PI-17 decision has no observable timestamp.",
+                    status="missing",
+                    source="PI-17 multi-agent decisions",
+                )
+
+        direction_map: dict[str, int] = {}
+        forecast_direction = str(consensus.get("direction") or "")
+        if forecast_direction in {"up", "down"}:
+            direction_map["forecast"] = 1 if forecast_direction == "up" else -1
+        stance = str(research.get("stance") or "").lower()
+        if stance in POSITIVE_STANCES:
+            direction_map["research"] = 1
+        elif stance in NEGATIVE_STANCES:
+            direction_map["research"] = -1
+        if agent_action == "buy":
+            direction_map["agent"] = 1
+        elif agent_action == "sell":
+            direction_map["agent"] = -1
+        if len(set(direction_map.values())) > 1:
+            conflict_names = sorted(direction_map)
+            conflicts.append("directional_evidence")
+            add(
+                "quality.directional_conflict",
+                -6.0,
+                "Directional evidence conflicts across " + ", ".join(conflict_names) + ".",
+                status="conflict",
+                source="forecast, research and agent evidence",
+                observed_at=consensus.get("observed_at"),
+            )
+
+        available_sources = [
+            bool(consensus.get("available")),
+            research_available,
+            bool(agent_action),
+        ]
+        quality = {
+            "score_kind": "evidence_score_not_probability",
+            "completeness": _round(sum(available_sources) / 3.0, 4),
+            "available_source_count": sum(available_sources),
+            "required_source_count": 3,
+            "missing_components": _unique(missing),
+            "stale_components": _unique(stale),
+            "provider_errors": provider_errors,
+            "conflicts": _unique(conflicts),
+            "duplicate_forecast_rows_removed": int(
+                consensus.get("duplicate_rows_removed") or 0
+            ),
+            "non_live_forecast_rows_excluded": int(
+                consensus.get("non_live_rows_excluded") or 0
+            ),
+            "source_availability": {
+                "forecast": {
+                    "available": bool(consensus.get("available")),
+                    "freshness": consensus.get("freshness"),
+                    "observed_at": consensus.get("observed_at"),
+                    "model_count": consensus.get("model_count"),
+                },
+                "research": {
+                    "available": research_available,
+                    "status": research_status,
+                    "observed_at": research.get("as_of"),
+                },
+                "agent": {
+                    "available": bool(agent_action),
+                    "degraded": bool(agent.get("degraded")),
+                    "observed_at": agent.get("observed_at"),
+                },
+            },
+            "component_deltas": {
+                row["component"]: row["delta"] for row in components
+            },
+        }
+        return components, total, quality
 
     @staticmethod
     def _research_view(instrument: Mapping[str, Any]) -> dict[str, Any]:
@@ -1948,6 +2797,10 @@ class PortfolioManagementAnalysisMixin:
             "uncertainty": _dict(agent.get("uncertainty")),
             "explanation": _text(agent.get("explanation"), 700),
             "degraded": bool(agent.get("degraded")),
+            "observed_at": agent.get("observed_at")
+            or agent.get("as_of")
+            or agent.get("created_at")
+            or agent.get("updated_at"),
             "advisory_only": True,
             "production_authority": False,
         }
@@ -1968,11 +2821,17 @@ class PortfolioManagementAnalysisMixin:
             if _text(row.get("sentiment") or row.get("impact"), 30).lower()
             in {"positive", "high_positive", "favourable", "favorable"}
         ]
+        timestamps = [
+            row.get("observed_at") or row.get("published_at") or row.get("created_at")
+            for row in events
+        ]
+        observed = [str(value) for value in timestamps if value]
         return {
             "count": len(events),
             "negative_count": len(negative),
             "positive_count": len(positive),
             "rows": events[:10],
+            "observed_at": max(observed) if observed else None,
             "recorded_only": True,
         }
 

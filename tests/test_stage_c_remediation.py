@@ -367,7 +367,10 @@ class ControlAuditTests(unittest.TestCase):
             version = migrated.connection.execute(
                 "SELECT value FROM autonomy_meta WHERE key = 'schema_version'"
             ).fetchone()[0]
-            self.assertEqual(version, "5")
+            # The additive v6 orchestrator tables migrate alongside the v5
+            # control audit; v7 adds the monitoring activation mode.  All are
+            # created with IF NOT EXISTS or additive column migrations.
+            self.assertEqual(version, "7")
             self.assertFalse(migrated.config().auto_start)
             self.assertEqual(migrated.config().auto_start_mode, "monitoring")
         finally:

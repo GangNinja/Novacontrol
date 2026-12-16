@@ -45,7 +45,9 @@ launcher-generated `NOVACONTROL_ADMIN_TOKEN`) or the explicit tokenless-loopback
 |---|---|---|---|
 | `NOVACONTROL_API_TOKEN` | Shared bearer token for protected API routes | unset | Required (32+ random characters) for production-like/non-loopback deployments; 16+ when `NOVACONTROL_REQUIRE_AUTH=1`; `/health` stays public. Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Send `Authorization: Bearer <token>` |
 | `NOVACONTROL_AUTONOMY_OPERATOR_TOKEN` | Dedicated token for autonomy mutations (`start`, `pause`, `resume`, `stop`, `recover`, decision/execution/exit runs) | unset | Must be a non-empty secret distinct from `NOVACONTROL_API_TOKEN`; a missing or equal value fails closed with 403. Send `X-Autonomy-Operator-Token: <token>` with ordinary authentication. Never put it in frontend source or `VITE_*`. |
-| `NOVACONTROL_ADMIN_TOKEN` | Local admin credential accepted only from loopback clients | unset in the backend; `start.ps1` generates a random 64-hex value once and stores it in `.runtime/admin-token` | The old `narasimha-novacontrol` literal is refused unless the owner opts in with `NOVACONTROL_ALLOW_LEGACY_ADMIN_TOKEN=1` (next row). Acts as both the ordinary API credential and the autonomy-operator credential for `127.0.0.1` requests, from either `Authorization: Bearer <key>` or `X-Autonomy-Operator-Token: <key>`. The Vite dev proxy sends it automatically; a key pasted into the API dialog also unlocks operator actions. Remote clients are always refused this credential; a deployed backend still requires the two configured tokens above. |
+| `NOVACONTROL_ADMIN_TOKEN` | Local admin credential accepted only from loopback clients | unset in the backend; `start.ps1` generates a random 64-hex value once and stores it in `.runtime/admin-token` | The old `narasimha-novacontrol` literal is refused unless the owner opts in with `NOVACONTROL_ALLOW_LEGACY_ADMIN_TOKEN=1` (next row). Acts as both the ordinary API credential and the autonomy-operator credential for `127.0.0.1` requests, from either `Authorization: Bearer <key>` or `X-Autonomy-Operator-Token: <key>`. The Vite dev proxy injects it **only** into `POST /market/local-session`; the resulting short-lived HttpOnly, SameSite=Strict cookie authorizes REST, autonomy, SSE and WebSocket requests. A key pasted into the API dialog is exchanged immediately and is not retained in browser storage. Remote clients are always refused this credential; a deployed backend still requires the two configured tokens above. |
+| `NOVACONTROL_ADMIN_TOKEN_FILE` | Explicit token-file contract for a manually launched backend or Vite proxy | unset | Path to a file containing the loopback admin key. It is read only when `NOVACONTROL_ADMIN_TOKEN` is empty; there is no implicit path search. `start.ps1` sets this to `.runtime/admin-token`. `/health` reports the source as `file` or `environment`, never the value or path. |
+| `NOVAMARKET_BUILD_ID` | Build identity reported by `/health` and checked by the UI | unset (`dev`) | `start.ps1` sets the short Git revision for both the API and Vite processes. A mismatched instance/build is surfaced as a stale-stack warning. |
 | `NOVACONTROL_ALLOW_LEGACY_ADMIN_TOKEN` | Development-only opt-in that accepts the retired launcher literal as an EXTRA loopback admin credential | `0` | `1` permits exactly `narasimha-novacontrol`, only for loopback clients and only outside a production-like environment; it is ignored (and the literal still refused) when `NOVACONTROL_ENV` is production-like. Every other weak secret remains refused. |
 | `NOVACONTROL_ALLOW_ANONYMOUS_LOCAL` | Explicit tokenless loopback development | `0` | Only `1` enables anonymous access, and only when no API/admin token is set, the environment is development/local/test, and every trusted host is loopback. Production-like or exposed configurations refuse to start. |
 | `NOVACONTROL_REQUIRE_AUTH` | Force authentication in a development environment | `0` | `1` requires `NOVACONTROL_API_TOKEN` (16+ characters) or `NOVACONTROL_ADMIN_TOKEN`; missing credentials fail startup. |
@@ -187,6 +189,10 @@ NovaMarket can record in-app notifications regardless of email. Email requires a
 
 `POST /market/notifications/test` performs one real test email. Do not use a production password in a shared shell. A failed send is reported; the app does not claim success.
 
+Durable notification history, unread state and per-channel consent use the shared JSON state store, not SQLite. Consent has four booleans: `in_app`, `email`, `browser` and `webhook` (defaults: in-app and email on; browser and webhook off). `GET|POST /market/notifications/preferences` reads and updates consent and webhook settings; the webhook secret is never returned.
+
+Webhook delivery requires an HTTPS endpoint. The API refuses embedded URL credentials and DNS-resolved private, loopback, link-local, reserved, multicast or unspecified addresses. It sends HMAC-SHA256 signed JSON with the notification id as the idempotency key, uses a 5 s timeout and does not follow redirects. Retries use the same 60/300/900 s delays and 4-attempt limit as email, with a dead-letter record after the final failure.
+
 ## 9. Provider credentials
 
 Provider credentials use references, not values:
@@ -246,12 +252,15 @@ Risk policy limits are **data**, not environment settings. They are versioned by
 | `data/novamarket_shadow.sqlite3` | Shadow sessions and decisions |
 | `data/novamarket_learning.sqlite3` | Learning evidence, experiments, candidates, versions |
 | `data/novamarket.json` | Resolved NovaMarket configuration |
+| `data/service/xnse/novamarket.sqlite3` | Per-exchange host store for XNSE campaign, scheduler and decisions |
+| `data/service/xbom/novamarket.sqlite3` | Per-exchange host store for XBOM campaign, scheduler and decisions |
+| `data/service/service.lock` | Single-host lock; do not clear while a host is running |
 | `data/settings.json` | Shared NovaControl settings store, when used |
 | `data/audit/audit.jsonl` | Shared audit trail |
 | `.ui_audit/nse_import.sqlite3` | Isolated acceptance evidence; do not use as runtime state |
 | `docs/API.md` | Generated reference, not runtime state |
 
-All are relative to the configured data directory; the accepted launcher uses `novamarket/data`. NovaMarket does not run an external database server. Back up while stopped and include all three SQLite files plus the config if a complete restore is needed.
+All are relative to the configured data directory; the accepted launcher uses `novamarket/data`. NovaMarket does not run an external database server. Back up while stopped and include the runtime stores, per-exchange host stores and config if a complete restore is needed.
 
 ## 12. Frontend configuration
 

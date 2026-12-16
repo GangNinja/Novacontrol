@@ -34,7 +34,7 @@ class WorkbenchFrontendContractTests(unittest.TestCase):
         self.assertIn('case "orderblock": return <OrderBlockPage />;', app)
         self.assertIn('case "tradingwatch": return <TradingWatchPage />;', app)
         nav = _read("nav.ts")
-        self.assertIn('label: "Trading desks"', nav)
+        self.assertIn('label: "Markets"', nav)
         self.assertIn('{ id: "orderblock", label: "OrderBlock"', nav)
         self.assertIn('{ id: "tradingwatch", label: "TradingWatch"', nav)
         self.assertIn('orderblock: "OrderBlock"', nav)
@@ -180,3 +180,78 @@ class AutonomyFrontendContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CombinedRankingsFrontendContractTests(unittest.TestCase):
+    """The Top/Bottom screen must be one combined NSE+BSE surface."""
+
+    def test_page_reads_the_combined_payload_only(self) -> None:
+        source = _read("pages/Rankings.tsx")
+        self.assertIn('rankings.data?.combined', source)
+        self.assertNotIn('rankings.data?.rankings?.[exchange]', source)
+
+    def test_page_has_no_exchange_tabs_or_exchange_specific_titles(self) -> None:
+        source = _read("pages/Rankings.tsx")
+        self.assertNotIn('role="tablist"', source)
+        self.assertNotIn("${exchange} Top 20", source)
+        self.assertNotIn("${exchange} Bottom 20", source)
+        self.assertIn("Combined Top 20", source)
+        self.assertIn("Combined Bottom 20", source)
+
+    def test_each_row_carries_both_listings_and_the_selected_source(self) -> None:
+        source = _read("pages/Rankings.tsx")
+        self.assertIn("function ListingBadges", source)
+        self.assertIn("row.nse", source)
+        self.assertIn("row.bse", source)
+        self.assertIn("listing.selected", source)
+        self.assertIn('? " source"', source)
+
+    def test_partial_mixed_and_overlap_states_are_disclosed(self) -> None:
+        source = _read("pages/Rankings.tsx")
+        self.assertIn("Partial universe coverage", source)
+        self.assertIn("Mixed bar timestamps", source)
+        self.assertIn("Top and Bottom overlap", source)
+        self.assertIn("top_bottom_overlap", source)
+        self.assertIn("snapshot_mixed", source)
+
+    def test_metric_period_and_snapshot_policy_are_visible(self) -> None:
+        source = _read("pages/Rankings.tsx")
+        self.assertIn("ranking.ranking_metric", source)
+        self.assertIn("ranking.ranking_period", source)
+        self.assertIn("ranking.snapshot_policy", source)
+
+    def test_search_covers_both_exchanges(self) -> None:
+        source = _read("pages/Rankings.tsx")
+        self.assertIn("Search loaded NSE and BSE instruments", source)
+        self.assertNotIn("&exchange=${exchange}", source)
+
+    def test_exclusions_are_company_level_and_never_silently_truncated(self) -> None:
+        source = _read("pages/Rankings.tsx")
+        self.assertIn("ranking.excluded_companies", source)
+        self.assertIn("aggregateListingExclusions", source)
+        self.assertIn("One row per company, not per listing", source)
+        self.assertNotIn("excluded.slice(0, 50)", source)
+
+    def test_exclusion_register_is_collapsible_searchable_filterable_and_paginated(self) -> None:
+        source = _read("pages/Rankings.tsx")
+        for phrase in (
+            "exclusion-disclosure",
+            "Search excluded company, symbol or instrument",
+            "Filter excluded companies by exchange",
+            "Filter excluded companies by reason",
+            "exclusionPageRows",
+            "Previous",
+            "Next",
+        ):
+            self.assertIn(phrase, source)
+        css = _read("pages.css")
+        self.assertIn(".metric-row {", css)
+        self.assertIn("grid-template-columns: repeat(6", css)
+        self.assertIn(".exclusion-controls {", css)
+
+    def test_companion_remeasures_after_page_scroll(self) -> None:
+        source = _read("companion/avatar/NovaPresence.tsx")
+        self.assertIn('window.addEventListener("scroll", schedule', source)
+        self.assertIn('window.removeEventListener("scroll", schedule)', source)
+        placement = _read("companion/avatar/placement.ts")
+        self.assertIn("targetCandidate.overlap === 0", placement)

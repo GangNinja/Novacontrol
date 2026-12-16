@@ -35,6 +35,7 @@ from novacontrol.novamarket.contracts import (
     WalletValidationError,
 )
 from novacontrol.novamarket.wallet.models import (
+    PRIMARY_OPERATOR_OWNER,
     EntryDirection,
     EntryType,
     LedgerLeg,
@@ -137,6 +138,14 @@ class WalletEngine:
         label: str = "",
         wallet_id: str | None = None,
     ) -> dict[str, Any]:
+        if (
+            str(owner or "").strip() == PRIMARY_OPERATOR_OWNER
+            and self._store.wallets(owner=PRIMARY_OPERATOR_OWNER, limit=1)
+        ):
+            raise WalletConflictError(
+                "the primary operator wallet already exists; deposit into it "
+                "instead of creating another operator wallet"
+            )
         wallet = self._store.create_wallet(owner, label=label, wallet_id=wallet_id)
         await self._publish(
             EventType.NOVAMARKET_WALLET_CREATED,
@@ -159,14 +168,17 @@ class WalletEngine:
         self,
         *,
         owner: str | None = None,
+        purpose: str = "",
         limit: int = DEFAULT_PAGE_LIMIT,
         offset: int = 0,
     ) -> dict[str, Any]:
-        rows = self._store.wallets(owner=owner, limit=limit, offset=offset)
+        rows = self._store.wallets(
+            owner=owner, purpose=purpose, limit=limit, offset=offset
+        )
         return {
             "ok": True,
             "wallets": [wallet.to_dict() for wallet in rows],
-            "total": self._store.count_wallets(),
+            "total": self._store.count_wallets(purpose=purpose),
             "limit": self._store.applied_limit(limit),
             "offset": offset,
             "currency": "INR",

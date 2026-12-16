@@ -167,6 +167,7 @@ class AutonomyDecisionPipeline:
             [DecisionSignal], Mapping[str, Any] | None
         ]
         | None = None,
+        max_cycle_age_seconds: float = 3600.0,
     ) -> None:
         self._runtime = runtime
         self._strategies = strategies
@@ -188,6 +189,10 @@ class AutonomyDecisionPipeline:
         self._forecast_optimization_error = ""
         self._clock = clock or utcnow
         self._risk_timeout_seconds = max(0.1, min(float(risk_timeout_seconds), 300.0))
+        # A completed monitoring cycle is evidence only while it is current.
+        # One hour is deliberately shorter than a session and longer than the
+        # normal AT-02 cadence; a stale cycle is blocked, never silently reused.
+        self._max_cycle_age_seconds = max(1.0, float(max_cycle_age_seconds))
         self._store = DecisionStore(runtime.store, clock=self._clock)
         self._lock = asyncio.Lock()
         self._closed = False
@@ -307,6 +312,21 @@ class AutonomyDecisionPipeline:
             health_reasons.append(
                 f"the latest AT-02 monitoring cycle is {last_cycle.get('status')}"
             )
+        decision_status, decision_reason = self._decision_state(last_run, cycle)
+        source_cycle_id = str((last_run or {}).get("monitoring_cycle_id") or "")
+        source_cycle = (
+            self._store.autonomy.monitoring_cycle(source_cycle_id)
+            if source_cycle_id
+            else cycle
+        )
+        data_as_of = _as_datetime((source_cycle or {}).get("finished_at"))
+        if data_as_of is None:
+            data_as_of = _as_datetime((source_cycle or {}).get("started_at"))
+        last_decision_at = _as_datetime((last_run or {}).get("completed_at"))
+        if last_decision_at is None:
+            last_decision_at = _as_datetime((last_run or {}).get("started_at"))
+        if decision_reason:
+            health_reasons.append(decision_reason)
         return {
             "ok": True,
             "initialised": True,
@@ -329,6 +349,15 @@ class AutonomyDecisionPipeline:
             ),
             "monitoring_cycle_id": latest_cycle_id,
             "monitoring_cycle": cycle,
+            "last_decision_at": (
+                last_decision_at.isoformat() if last_decision_at is not None else None
+            ),
+            "data_as_of": data_as_of.isoformat() if data_as_of is not None else None,
+            "source_cycle_id": source_cycle_id,
+            "decision_status": decision_status,
+            "decision_reason": decision_reason,
+            "decision_current": decision_status == "completed",
+            "max_cycle_age_seconds": self._max_cycle_age_seconds,
             "metrics": metrics,
             "last_run": last_run,
             "recent_runs": runs,
@@ -600,6 +629,60 @@ class AutonomyDecisionPipeline:
                 return dict(row)
         return None
 
+    def _cycle_stale(self, cycle: Mapping[str, Any] | None) -> tuple[bool, str]:
+        if not cycle:
+            return True, "no completed AT-02 monitoring cycle is available"
+        finished = _as_datetime(cycle.get("finished_at"))
+        if finished is None:
+            finished = _as_datetime(cycle.get("started_at"))
+        if finished is None:
+            return True, "the monitoring cycle has no verifiable data timestamp"
+        age = (self._now() - finished).total_seconds()
+        if age > self._max_cycle_age_seconds:
+            return (
+                True,
+                f"the latest monitoring cycle is stale ({int(age)}s old; "
+                f"limit {int(self._max_cycle_age_seconds)}s)",
+            )
+        return False, ""
+
+    def _decision_state(
+        self,
+        last_run: Mapping[str, Any] | None,
+        cycle: Mapping[str, Any] | None,
+    ) -> tuple[str, str]:
+        stale, stale_reason = self._cycle_stale(cycle)
+        if last_run is None:
+            return ("blocked", stale_reason) if stale else (
+                "never_run",
+                "the current monitoring cycle has no decision run",
+            )
+        status = str(last_run.get("status") or "")
+        if status == "running":
+            return "running", "a decision run is active"
+        if status == "failed":
+            return "failed", str(
+                last_run.get("error_message")
+                or last_run.get("error_code")
+                or "the last decision run failed"
+            )
+        if status == "skipped":
+            return "skipped", str(last_run.get("reason") or "the decision run was skipped")
+        if status != "completed":
+            return "blocked", f"the last decision run is {status or 'unknown'}"
+        if stale:
+            return "blocked", stale_reason
+        if not cycle:
+            return "blocked", "no completed monitoring cycle is available"
+        if str(last_run.get("monitoring_cycle_id") or "") != str(
+            cycle.get("cycle_id") or ""
+        ):
+            return (
+                "blocked",
+                "the last completed decision belongs to a different monitoring cycle",
+            )
+        return "completed", ""
+
     def _assert_runtime_ready(self) -> dict[str, Any]:
         if self._closed:
             raise DecisionStateError(
@@ -649,6 +732,12 @@ class AutonomyDecisionPipeline:
                     "no completed AT-02 monitoring cycle is available",
                 )
         cycle = dict(cycle)
+        fresh, stale_reason = self._cycle_stale(cycle)
+        if fresh:
+            raise DecisionStateError(
+                DecisionErrorCode.MONITORING_CYCLE_STALE.value,
+                stale_reason,
+            )
         if str(cycle.get("status")) != "completed":
             raise DecisionStateError(
                 DecisionErrorCode.MONITORING_CYCLE_INCOMPLETE.value,
@@ -914,6 +1003,14 @@ class AutonomyDecisionPipeline:
         cycle = self._latest_completed_cycle()
         if cycle is None:
             return {"status": "skipped", "reason": "no_completed_cycle"}
+        stale, stale_reason = self._cycle_stale(cycle)
+        if stale:
+            return {
+                "status": "refused",
+                "reason": DecisionErrorCode.MONITORING_CYCLE_STALE.value,
+                "message": stale_reason,
+                "monitoring_cycle_id": str(cycle.get("cycle_id") or ""),
+            }
         cycle_id = str(cycle.get("cycle_id") or "")
         existing = self._store.runs_for_cycle(cycle_id)
         if existing:

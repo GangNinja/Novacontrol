@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { money } from "../lib";
 
 export type Point = { label: string; value: number };
@@ -43,7 +43,27 @@ export function LineChart({
   className?: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const [width, setWidth] = useState(760);
+  const observerRef = useRef<ResizeObserver | null>(null);
   const gradientId = useId().replace(/:/g, "");
+
+  const measureNode = useCallback((node: HTMLDivElement | null) => {
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    if (!node) return;
+    const measure = () => {
+      const measured = Math.round(node.getBoundingClientRect().width);
+      const next = Math.max(320, measured);
+      setWidth((value) => (value === next ? value : next));
+    };
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(measure);
+      observer.observe(node);
+      observerRef.current = observer;
+    }
+  }, []);
+
   if (data.length === 0) {
     return (
       <div className={`chart-empty ${className || ""}`} style={{ height }}>
@@ -52,9 +72,13 @@ export function LineChart({
       </div>
     );
   }
-  const width = 760;
   const heightValue = 240;
-  const pad = { left: 68, right: 16, top: 14, bottom: 30 };
+  const pad = {
+    left: width < 480 ? 72 : 68,
+    right: width < 480 ? 12 : 16,
+    top: 14,
+    bottom: 30,
+  };
   const { min, max } = bounds(data);
   const span = max - min || 1;
   const plotW = width - pad.left - pad.right;
@@ -65,11 +89,14 @@ export function LineChart({
     pad.left + (data.length > 1 ? index / (data.length - 1) : 0.5) * plotW;
   const y = (value: number) => pad.top + (1 - (value - min) / span) * plotH;
   const line = data.map((point, index) => `${index === 0 ? "M" : "L"}${x(index)},${y(point.value)}`).join(" ");
-  const area = `${line} L${x(data.length - 1)},${pad.top + plotH} L${pad.left},${pad.top + plotH} Z`;
+  const area =
+    data.length > 1
+      ? `${line} L${x(data.length - 1)},${pad.top + plotH} L${pad.left},${pad.top + plotH} Z`
+      : "";
   const grid = [0, 0.25, 0.5, 0.75, 1];
   const active = hover !== null ? data[hover] : null;
   return (
-    <div className={`line-chart ${className || ""}`} style={{ height }}>
+    <div ref={measureNode} className={`line-chart ${className || ""}`} style={{ height }}>
       <svg viewBox={`0 0 ${width} ${heightValue}`} preserveAspectRatio="none" onMouseLeave={() => setHover(null)} role="img" aria-label="Line chart">
         <defs>
           <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -88,7 +115,7 @@ export function LineChart({
             </g>
           );
         })}
-        <path d={area} fill={`url(#${gradientId})`} />
+        {area && <path d={area} fill={`url(#${gradientId})`} />}
         <path d={line} fill="none" stroke={color} strokeWidth="2.3" strokeLinejoin="round" strokeLinecap="round" />
         {data.map((point, index) => (
           <g key={`${point.label}-${index}`}>

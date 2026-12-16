@@ -18,6 +18,7 @@ from unittest import mock
 
 from novacontrol.api.models import ApiSurface
 from novacontrol.api.route_consumers import ROUTE_CONSUMERS
+from novacontrol.novamarket.contracts import LifecycleState
 from novacontrol.novamarket.portfolio_management import (
     CycleStatus,
     ManagementSources,
@@ -28,7 +29,9 @@ from novacontrol.novamarket.portfolio_management import (
     PortfolioManagementValidationError,
     authority_contract,
 )
-from novacontrol.novamarket.contracts import LifecycleState
+from novacontrol.novamarket.portfolio_management.scheduler import (
+    PortfolioManagementScheduler,
+)
 from novacontrol.novamarket.portfolio_management.store import PortfolioManagementStore
 from novacontrol.novamarket.service import NovaMarketService
 
@@ -168,7 +171,12 @@ class FakeSources:
                 "experiment": True,
             }
         ]
-        self.agent = {"decision_id": "agent-1", "action": "buy", "cycle_id": "cycle-a"}
+        self.agent = {
+            "decision_id": "agent-1",
+            "action": "buy",
+            "cycle_id": "cycle-a",
+            "observed_at": NOW.isoformat(),
+        }
         self.regime = {"primary": "bull", "confidence": 0.65}
         self.execution_status = "filled"
         self.reconcile_status = "filled"
@@ -460,6 +468,101 @@ class SnapshotAndPositionTests(unittest.TestCase):
         infy = next(row for row in cycle["positions"] if row["instrument_id"] == INFY)
         self.assertFalse(infy["forecast"]["available"])
         self.assertEqual(infy["forecast"]["rejected"][0]["forecast_id"], "old")
+        self.assertIn("forecast", infy["evidence_quality"]["stale_components"])
+        self.assertIn(
+            "quality.forecast_rejected_stale",
+            infy["evidence_quality"]["component_deltas"],
+        )
+
+    def test_evidence_score_components_are_reproducible_and_traceable(self) -> None:
+        cycle = _run(self.service)
+        infy = next(row for row in cycle["positions"] if row["instrument_id"] == INFY)
+        breakdown = infy["evidence_score_breakdown"]
+        components = breakdown["components"]
+        self.assertAlmostEqual(
+            sum(float(component["delta"]) for component in components),
+            float(breakdown["raw_score"]),
+            places=2,
+        )
+        self.assertEqual(breakdown["final_score"], infy["evidence_score"])
+        self.assertEqual(infy["evidence_quality"]["completeness"], 1.0)
+        provenance = infy["evidence_provenance"]
+        self.assertEqual(provenance["forecast_ids"], ["f1"])
+        self.assertEqual(provenance["research_run_id"], f"research-{INFY}")
+        self.assertEqual(provenance["agent_decision_id"], "agent-1")
+        self.assertTrue(provenance["agent_observed_at"])
+        self.assertTrue(provenance["forecast_observed_at"])
+
+    def test_duplicate_forecast_observations_do_not_inflate_evidence(self) -> None:
+        baseline = _run(self.service)
+        baseline_infy = next(
+            row for row in baseline["positions"] if row["instrument_id"] == INFY
+        )
+        self.sources.forecasts[INFY] = [
+            _forecast(INFY),
+            _forecast(INFY, forecast_id="f1-repeated"),
+        ]
+        cycle = _run(self.service, request_id="request-duplicate")
+        infy = next(row for row in cycle["positions"] if row["instrument_id"] == INFY)
+        self.assertEqual(infy["forecast"]["duplicate_rows_removed"], 1)
+        self.assertEqual(infy["forecast"]["model_count"], 1)
+        self.assertEqual(len(infy["forecast_versions"]), 1)
+        self.assertEqual(infy["evidence_score"], baseline_infy["evidence_score"])
+
+    def test_missing_forecast_is_an_explicit_penalty_not_neutral(self) -> None:
+        self.sources.forecasts[INFY] = []
+        cycle = _run(self.service, request_id="request-missing")
+        infy = next(row for row in cycle["positions"] if row["instrument_id"] == INFY)
+        self.assertIn("forecast", infy["evidence_quality"]["missing_components"])
+        self.assertIn(
+            "quality.forecast_missing",
+            infy["evidence_quality"]["component_deltas"],
+        )
+        self.assertLess(infy["evidence_score"], 92.0)
+
+    def test_provider_failure_cannot_confirm_a_position(self) -> None:
+        def fail(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("forecast provider unavailable")
+
+        self.sources._forecasts = fail  # type: ignore[method-assign]
+        failing_service = _service(self.sources, self.tmp.name)
+        try:
+            cycle = _run(failing_service, request_id="request-provider-failure")
+        finally:
+            failing_service.close()
+        infy = next(row for row in cycle["positions"] if row["instrument_id"] == INFY)
+        self.assertTrue(infy["evidence_quality"]["provider_errors"])
+        self.assertIn(
+            "quality.provider_failure",
+            infy["evidence_quality"]["component_deltas"],
+        )
+        self.assertNotEqual(infy["assessment"], "strong_position")
+
+    def test_directional_conflict_is_visible_and_penalized(self) -> None:
+        cycle = _run(self.service)
+        tcs = next(row for row in cycle["positions"] if row["instrument_id"] == TCS)
+        self.assertIn("directional_evidence", tcs["evidence_quality"]["conflicts"])
+        self.assertIn(
+            "quality.directional_conflict",
+            tcs["evidence_quality"]["component_deltas"],
+        )
+        self.assertTrue(
+            any("conflict" in item.lower() for item in tcs["contradictory_evidence"])
+        )
+
+    def test_fixture_forecast_is_excluded_from_live_evidence(self) -> None:
+        forecast = _forecast(INFY)
+        forecast["fixture"] = True
+        self.sources.forecasts[INFY] = [forecast]
+        cycle = _run(self.service, request_id="request-fixture")
+        infy = next(row for row in cycle["positions"] if row["instrument_id"] == INFY)
+        self.assertFalse(infy["forecast"]["available"])
+        self.assertGreaterEqual(infy["evidence_quality"]["non_live_forecast_rows_excluded"], 1)
+        self.assertIn("forecast", infy["evidence_quality"]["missing_components"])
+        self.assertIn(
+            "quality.forecast_non_live",
+            infy["evidence_quality"]["component_deltas"],
+        )
 
     def test_at05_protective_configuration_downgrades_exit_recommendation(self) -> None:
         self.sources.exits = [
@@ -539,6 +642,19 @@ class OpportunityCapitalCashTests(unittest.TestCase):
         self.sources.forecasts[INFY] = [_forecast(INFY, validity="expired", forecast_id="expired")]
         cycle = _run(self.service)
         self.assertEqual(cycle["opportunities"], [])
+
+    def test_retain_cash_reason_distinguishes_no_capital_from_no_opportunity(self) -> None:
+        self.sources.forecasts = {}
+        cycle = _run(self.service)
+        capital = cycle["capital"]
+        self.assertGreater(capital["deployable_nc"], 0)
+        self.assertEqual(capital["proposed_deployment_nc"], 0)
+        self.assertEqual(capital["recommendation"], "retain_cash")
+        self.assertEqual(
+            capital["reason"],
+            "no eligible opportunity meets the trade minimum and evidence rules",
+        )
+        self.assertNotIn("no deployable capital", capital["reason"])
 
     def test_capital_deployment_never_exceeds_available(self) -> None:
         cycle = _run(self.service)
@@ -1144,6 +1260,91 @@ class ApiSurfaceTests(unittest.TestCase):
             self.assertNotIn("fill", row.path)
 
 
+class SchedulerRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.tmp = TemporaryDirectory()
+        self.sources = FakeSources()
+        self.now = NOW
+        self.service = PortfolioManagementService(
+            self.sources.sources(),
+            store_path=Path(self.tmp.name) / "portfolio_management.sqlite3",
+            clock=lambda: self.now,
+            scheduled_interval_seconds=60,
+        )
+
+    async def asyncTearDown(self) -> None:
+        self.service.close()
+        self.tmp.cleanup()
+
+    async def test_a_task_waits_for_an_expired_foreign_lease_instead_of_exiting(self) -> None:
+        self.assertTrue(
+            self.service.acquire_scheduler_lease("old-owner", lease_seconds=5)
+        )
+        scheduler = PortfolioManagementScheduler(
+            self.service,
+            clock=lambda: self.now,
+            check_interval_seconds=5,
+            lease_seconds=120,
+        )
+        task = asyncio.create_task(scheduler.run())
+        await asyncio.sleep(0.1)
+        self.assertFalse(scheduler.status()["running"])
+        self.assertTrue(scheduler.status()["waiting_for_lease"])
+        self.now = NOW + timedelta(seconds=6)
+        await asyncio.sleep(5.2)
+        self.assertTrue(scheduler.status()["running"])
+        self.assertEqual(
+            self.service.scheduler_lease_state()["owner_id"], scheduler.owner_id
+        )
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    async def test_the_task_catches_up_then_a_restart_takes_the_same_lease(self) -> None:
+        first = await self.service.maybe_run(scheduler_lease_valid=True)
+        self.assertEqual(first["status"], "completed")
+        self.now = NOW + timedelta(hours=3, seconds=1)
+        scheduler = PortfolioManagementScheduler(
+            self.service,
+            clock=lambda: self.now,
+            check_interval_seconds=30,
+            lease_seconds=120,
+        )
+        task = asyncio.create_task(scheduler.run())
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if self.service.cycles()["total"] >= 4:
+                break
+        self.assertEqual(self.service.cycles()["total"], 4)
+        self.assertTrue(scheduler.status()["running"])
+        self.assertTrue(self.service.scheduler_lease_state()["valid"])
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self.assertFalse(self.service.scheduler_lease_state()["valid"])
+        # A new task is the restart seam: it reacquires the durable lease and
+        # sees no missed slot, so it creates no duplicate cycle.
+        restarted = PortfolioManagementScheduler(
+            self.service,
+            clock=lambda: self.now,
+            check_interval_seconds=30,
+            lease_seconds=120,
+        )
+        task2 = asyncio.create_task(restarted.run())
+        await asyncio.sleep(0.1)
+        self.assertTrue(restarted.status()["running"])
+        self.assertEqual(self.service.cycles()["total"], 4)
+        task2.cancel()
+        try:
+            await task2
+        except asyncio.CancelledError:
+            pass
+
+
 class ApplicationAndApiIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -1183,6 +1384,9 @@ class ApplicationAndApiIntegrationTests(unittest.TestCase):
         self.assertTrue(body["operator_authorized"])
         self.assertFalse(body["safety"]["direct_financial_mutation"])
         self.assertFalse(body["safety"]["direct_order_submission"])
+        self.assertEqual(body["scheduler"]["hosted_by"], "novamarket_pm_scheduler")
+        self.assertIn("pm_scheduler", body)
+        self.assertIn("running", body["pm_scheduler"])
 
     def test_pi21_routes_require_api_authentication(self) -> None:
         response = self._client.get("/market/portfolio-management/status")
@@ -1408,6 +1612,7 @@ class ScheduledReviewTests(unittest.TestCase):
         self.assertEqual(first["trigger"], "scheduled")
         self.assertEqual(first["portfolio_id"], PORTFOLIO)
         self.assertFalse(first["financial_mutation"])
+        self.assertFalse(first["orders_possible"])
         cycles = self.service.cycles()["items"]
         self.assertEqual(len(cycles), 1)
         self.assertEqual(cycles[0]["trigger"], "scheduled")
@@ -1422,6 +1627,82 @@ class ScheduledReviewTests(unittest.TestCase):
         self.assertEqual(second["status"], "completed")
         self.assertNotEqual(second["cycle_id"], first["cycle_id"])
         self.assertEqual(self.service.cycles()["total"], 2)
+
+    def test_pm_review_runs_when_the_autonomy_lease_is_invalid(self) -> None:
+        # Monitoring mode deliberately reports no autonomy lease in FakeSources.
+        # The durable PM scheduler lease is the only lease this path needs.
+        self.sources.mode = "monitoring"
+        token = self.service.acquire_scheduler_lease("independent-pm", lease_seconds=180)
+        self.assertTrue(token)
+        outcome = asyncio.run(self.service.maybe_run(scheduler_lease_valid=True))
+        self.assertEqual(outcome["status"], "completed")
+        scheduler = self.service.status()["scheduler"]
+        self.assertFalse(scheduler["autonomy_lease_valid"])
+        self.assertTrue(scheduler["lease_valid"])
+        self.assertTrue(scheduler["running"])
+        self.assertFalse(outcome["financial_mutation"])
+        self.assertFalse(outcome["orders_possible"])
+
+    def test_catch_up_is_bounded_and_does_not_duplicate_slots(self) -> None:
+        self.service.acquire_scheduler_lease("catch-up-pm", lease_seconds=600)
+        first = asyncio.run(
+            self.service.maybe_run(scheduler_lease_valid=True, slot="slot-0")
+        )
+        self.assertEqual(first["status"], "completed")
+        self.now = NOW + timedelta(minutes=3, seconds=1)
+        results = asyncio.run(self.service.catch_up(max_cycles=3))
+        self.assertEqual(len(results), 3)
+        self.assertTrue(all(row["status"] == "completed" for row in results))
+        self.assertEqual(self.service.cycles()["total"], 4)
+        # The same durable cursor is not replayed: a second pass at the same
+        # clock sees no missed slot and creates no duplicate cycle.
+        again = asyncio.run(self.service.catch_up(max_cycles=3))
+        self.assertEqual(again, [])
+        self.assertEqual(self.service.cycles()["total"], 4)
+
+    def test_scheduler_lease_refuses_a_live_foreign_owner(self) -> None:
+        self.assertTrue(
+            self.service.acquire_scheduler_lease("owner-a", lease_seconds=180)
+        )
+        self.assertEqual(
+            self.service.acquire_scheduler_lease("owner-b", lease_seconds=180), ""
+        )
+        durable = self.service.scheduler_lease_state()
+        self.assertEqual(durable["owner_id"], "owner-a")
+        self.assertTrue(durable["valid"])
+
+    def test_an_expired_foreign_scheduler_lease_can_be_taken_over(self) -> None:
+        self.assertTrue(
+            self.service.acquire_scheduler_lease("owner-a", lease_seconds=5)
+        )
+        self.now = NOW + timedelta(seconds=6)
+        token = self.service.acquire_scheduler_lease("owner-b", lease_seconds=180)
+        self.assertTrue(token)
+        durable = self.service.scheduler_lease_state()
+        self.assertEqual(durable["owner_id"], "owner-b")
+        self.assertTrue(durable["valid"])
+
+    def test_a_repeated_scheduled_event_with_the_same_request_is_idempotent(self) -> None:
+        first = asyncio.run(
+            self.service.run_cycle(
+                portfolio_id=PORTFOLIO,
+                trigger="scheduled",
+                request_id="tick-1",
+            )
+        )
+        self.assertFalse(first["replayed"])
+        self.assertFalse(first["financial_mutation"])
+        replay = asyncio.run(
+            self.service.run_cycle(
+                portfolio_id=PORTFOLIO,
+                trigger="scheduled",
+                request_id="tick-1",
+            )
+        )
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["cycle_id"], first["cycle_id"])
+        self.assertFalse(replay["financial_mutation"])
+        self.assertEqual(self.service.cycles()["total"], 1)
 
     def test_scheduled_review_uses_the_portfolios_own_horizon(self) -> None:
         """A scheduled review analyses the portfolio's declared horizon, not 5d."""
@@ -1596,16 +1877,21 @@ class ScheduledReviewTests(unittest.TestCase):
         self.assertEqual(outcome["reason_code"], "NO_PORTFOLIO")
         self.assertEqual(self.service.cycles()["total"], 0)
 
-    def test_scheduler_state_names_the_hosting_runtime(self) -> None:
+    def test_scheduler_state_names_the_durable_pm_scheduler(self) -> None:
         self.assertEqual(self._maybe()["status"], "completed")
+        self.service.acquire_scheduler_lease("test-pm-scheduler", lease_seconds=180)
         scheduler = self.service.status()["scheduler"]
-        self.assertEqual(scheduler["hosted_by"], "novamarket_runtime")
+        self.assertEqual(scheduler["hosted_by"], "novamarket_pm_scheduler")
         self.assertFalse(scheduler["second_scheduler"])
         self.assertTrue(scheduler["running"])
+        self.assertTrue(scheduler["survives_api_restart"])
         self.assertEqual(scheduler["interval_seconds"], 60)
         self.assertEqual(scheduler["last_cycle_id"], self.service.cycles()["items"][0]["cycle_id"])
         self.assertIsNotNone(scheduler["next_due_at"])
-        self.assertEqual(self.service.contract()["scheduler"]["hosted_by"], "novamarket_runtime")
+        self.assertEqual(
+            self.service.contract()["scheduler"]["hosted_by"],
+            "novamarket_pm_scheduler",
+        )
 
 
 class RuntimeTickHostingTests(unittest.TestCase):
@@ -1646,9 +1932,12 @@ class RuntimeTickHostingTests(unittest.TestCase):
         asyncio.run(self.service._runtime_tick())
         return calls, self.service.portfolio_management_status()
 
-    def test_the_tick_runs_the_scheduled_review_once(self) -> None:
+    def test_the_tick_does_not_host_the_scheduled_review(self) -> None:
+        # PI-21 owns an independent scheduler task and durable lease.  The
+        # autonomy tick must not invoke it, so a monitoring failure cannot
+        # disable PM and PM work cannot lengthen the monitoring loop.
         calls, status = self._tick_with("monitoring", True)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 0)
         self.assertEqual(status["scheduler_error"], "")
 
     def test_the_tick_does_not_open_the_coordinator_while_disabled(self) -> None:

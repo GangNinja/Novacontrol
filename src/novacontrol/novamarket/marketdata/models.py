@@ -435,6 +435,31 @@ class Instrument:
         }
 
 
+#: Provider mappings that identify seeded or synthetic data, never a live feed.
+FIXTURE_PROVIDERS = frozenset({"fixture", "synthetic", "seed", "seeded"})
+
+
+def is_fixture_instrument(instrument: Instrument) -> bool:
+    """Whether an instrument is a synthetic fixture rather than a market issue.
+
+    The acceptance store records this durably as a fixture-only provider
+    mapping (for example ``{"fixture": "ACCEPT"}``).  A normal provider mapped
+    alongside it is explicit support, so the instrument remains ingestible.
+    """
+
+    symbols = {
+        str(name).strip().lower() for name in instrument.provider_symbols
+    }
+    if symbols and symbols <= FIXTURE_PROVIDERS:
+        return True
+    if instrument.metadata.get("fixture") is True:
+        return True
+    if instrument.metadata.get("synthetic") is True:
+        return True
+    origin = str(instrument.metadata.get("origin") or "").strip().lower()
+    return origin in FIXTURE_PROVIDERS
+
+
 def _identity(*parts: object) -> str:
     text = "|".join(str(part) for part in parts)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:24]
@@ -1018,6 +1043,13 @@ class InstrumentIngestResult:
     bars_inserted: int = 0
     bars_duplicate: int = 0
     bars_rejected: int = 0
+    #: True only when NO configured provider supports the instrument.  This
+    #: is instrument-level coverage, not a provider outage.
+    unsupported: bool = False
+    #: True when this is a synthetic fixture deliberately skipped before any
+    #: ordinary provider routing.  It is recorded, but it is not a provider
+    #: failure and must not be retried as an unavailable market instrument.
+    fixture: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1029,6 +1061,8 @@ class InstrumentIngestResult:
             "quote_inserted": self.quote_inserted,
             "quote_duplicate": self.quote_duplicate,
             "quote_rejected": self.quote_rejected,
+            "unsupported": self.unsupported,
+            "fixture": self.fixture,
             "bars_inserted": self.bars_inserted,
             "bars_duplicate": self.bars_duplicate,
             "bars_rejected": self.bars_rejected,
@@ -1042,6 +1076,16 @@ class IngestionReport:
     started_at: datetime
     finished_at: datetime
     trigger: str
+    #: Stable identity for this one operation.  A duplicate delivery of the
+    #: same report keeps the same id, so persistence can deduplicate it.
+    operation_id: str = ""
+    #: ``full_universe``, ``session_ui``, ``runtime``, ``fixture_only`` or
+    #: ``partial``.  The type is decided by the caller that knows the scope.
+    operation_type: str = "partial"
+    #: The effective universe size for this operation, when known.
+    universe_size: int = 0
+    #: True when cancellation or an unexpected crash stopped the operation.
+    interrupted: bool = False
     instruments_requested: int = 0
     instruments_succeeded: int = 0
     instruments_unavailable: int = 0
@@ -1065,8 +1109,78 @@ class IngestionReport:
         )
 
     @property
+    def known_unsupported(self) -> tuple[str, ...]:
+        """Instruments no configured provider can serve at all.
+
+        This is a property of the configured provider set and the instrument's
+        provider symbols, not a provider outage.  The engine's terminal detail
+        for that case is the literal ``no provider supported it``; a provider
+        that was attempted and failed always contributes a real error instead.
+        """
+        return tuple(
+            item.instrument_id
+            for item in self.results
+            if item.status == "unavailable"
+            and (item.unsupported or "no provider supported it" in item.detail.lower())
+        )
+
+    @property
+    def known_fixtures(self) -> tuple[str, ...]:
+        """Synthetic fixtures deliberately skipped before provider routing."""
+        return tuple(
+            item.instrument_id for item in self.results if item.fixture
+        )
+
+    @property
+    def instruments_failed(self) -> int:
+        """Requested instruments not represented by any other outcome.
+
+        The engine currently produces ok/skipped/unavailable results.  A future
+        outcome must still reconcile with the requested total, so the remainder
+        is reported explicitly rather than disappearing from the coverage.
+        """
+        return max(
+            0,
+            self.instruments_requested
+            - self.instruments_succeeded
+            - self.instruments_skipped
+            - self.instruments_unavailable,
+        )
+
+    @property
+    def instruments_accounted(self) -> int:
+        return (
+            self.instruments_succeeded
+            + self.instruments_skipped
+            + self.instruments_unavailable
+            + self.instruments_failed
+        )
+
+    @property
     def ok(self) -> bool:
         return not self.errors and self.instruments_unavailable == 0
+
+    @property
+    def full_universe(self) -> bool:
+        return self.operation_type == "full_universe"
+
+    @property
+    def operation_status(self) -> str:
+        """A status that never calls a fixture-only skip a completed cycle."""
+
+        if self.interrupted:
+            return "interrupted"
+        if self.errors or self.instruments_unavailable or self.provider_failures:
+            return "failed"
+        if (
+            self.instruments_requested
+            and self.instruments_succeeded == 0
+            and self.instruments_skipped == self.instruments_requested
+        ):
+            return "skipped"
+        if self.instruments_succeeded:
+            return "completed"
+        return "empty"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1074,11 +1188,23 @@ class IngestionReport:
             "finished_at": self.finished_at.isoformat(),
             "duration_ms": round(self.duration_ms, 3),
             "trigger": self.trigger,
+            "operation_id": self.operation_id,
+            "operation_type": self.operation_type,
+            "full_universe": self.full_universe,
+            "operation_status": self.operation_status,
+            "universe_size": self.universe_size,
+            "interrupted": self.interrupted,
             "ok": self.ok,
             "instruments_requested": self.instruments_requested,
             "instruments_succeeded": self.instruments_succeeded,
             "instruments_unavailable": self.instruments_unavailable,
             "instruments_skipped": self.instruments_skipped,
+            "instruments_failed": self.instruments_failed,
+            "instruments_accounted": self.instruments_accounted,
+            "known_unsupported": list(self.known_unsupported),
+            "known_unsupported_count": len(self.known_unsupported),
+            "known_fixtures": list(self.known_fixtures),
+            "known_fixtures_count": len(self.known_fixtures),
             "quotes_inserted": self.quotes_inserted,
             "quotes_duplicate": self.quotes_duplicate,
             "quotes_rejected": self.quotes_rejected,

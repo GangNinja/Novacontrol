@@ -11,6 +11,7 @@ the real quality/freshness code. Nothing here stubs the component under test.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import unittest
 from datetime import UTC, date, datetime, timedelta
@@ -38,10 +39,12 @@ from novacontrol.novamarket.marketdata.models import (
     DataInterval,
     DataQuality,
     Freshness,
+    IngestionReport,
     Instrument,
     OhlcvBar,
     PriceObservation,
     ReconciliationStatus,
+    is_fixture_instrument,
 )
 from novacontrol.novamarket.marketdata.providers.alpha_vantage import (
     AlphaVantageAdapter,
@@ -652,6 +655,35 @@ class StoreIntegrityTests(unittest.TestCase):
         self.assertEqual(len(self.store.retrieval_log()), 2)
 
 
+class FixtureInstrumentTests(unittest.TestCase):
+    """Fixture-only instruments are distinguishable from real market issues."""
+
+    @staticmethod
+    def _instrument(provider_symbols: dict[str, str]) -> Instrument:
+        return Instrument.create(
+            symbol="ACCEPT",
+            name="Acceptance Chain",
+            exchange="NSE",
+            mic="XNSE",
+            asset_class="equity",
+            currency="INR",
+            timezone="Asia/Kolkata",
+            provider_symbols=provider_symbols,
+        )
+
+    def test_fixture_only_mapping_is_synthetic(self) -> None:
+        self.assertTrue(
+            is_fixture_instrument(self._instrument({"fixture": "ACCEPT"}))
+        )
+
+    def test_a_real_provider_mapping_keeps_the_instrument_ingestible(self) -> None:
+        self.assertFalse(
+            is_fixture_instrument(
+                self._instrument({"fixture": "ACCEPT", "yahoo": "ACCEPT.NS"})
+            )
+        )
+
+
 class QualityAndFreshnessTests(unittest.TestCase):
     """Anomalies are flagged, genuine moves survive, and staleness is not INVALID."""
 
@@ -1241,6 +1273,26 @@ class CircuitBreakerUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(breaker.state.value, "closed")
 
 
+class IngestionReportStatusTests(unittest.TestCase):
+    def test_interrupted_is_distinct_from_failed_and_completed(self) -> None:
+        report = IngestionReport(
+            started_at=NOW,
+            finished_at=NOW,
+            trigger="manual",
+            operation_id="op-interrupted",
+            operation_type="full_universe",
+            universe_size=2,
+            interrupted=True,
+            instruments_requested=2,
+            instruments_unavailable=2,
+            errors=("CancelledError",),
+        )
+        self.assertTrue(report.full_universe)
+        self.assertEqual(report.operation_status, "interrupted")
+        self.assertEqual(report.to_dict()["operation_status"], "interrupted")
+        self.assertTrue(report.to_dict()["interrupted"])
+
+
 class ServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
     """NovaControl's service owns the engine, worker and persistent repository."""
 
@@ -1255,8 +1307,9 @@ class ServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         await self.service.shutdown(reason="test teardown")
         self._tmp.cleanup()
 
-    def _service(self, **config: Any) -> NovaMarketService:
+    def _service(self, *, store: Any | None = None, **config: Any) -> NovaMarketService:
         self.service = NovaMarketService(
+            store=store,
             event_bus=self.bus,
             clock=lambda: NOW,
             data_dir=self._tmp.name,
@@ -1339,6 +1392,93 @@ class ServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "XNSE:RELIANCE",
         )
 
+    async def test_fixture_instrument_is_skipped_before_provider_routing(self) -> None:
+        service = self._service(
+            universe=["XNSE:RELIANCE", "XNSE:ACCEPT"],
+            ingestion={"enabled": True, "poll_seconds": 3600, "include_bars": False},
+        )
+        await service.initialize()
+        service.register_market_instrument(
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"yahoo": "RELIANCE.NS"},
+            }
+        )
+        service.register_market_instrument(
+            {
+                "symbol": "ACCEPT",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"fixture": "ACCEPT"},
+            }
+        )
+
+        report = await service.ingest_market_data(
+            instrument_ids=["XNSE:RELIANCE", "XNSE:ACCEPT"], include_quotes=True
+        )
+
+        self.assertEqual(report["instruments_succeeded"], 1, report)
+        self.assertEqual(report["instruments_skipped"], 1, report)
+        self.assertEqual(report["instruments_unavailable"], 0, report)
+        self.assertEqual(report["known_unsupported"], [])
+        self.assertEqual(report["known_fixtures"], ["XNSE:ACCEPT"])
+        self.assertEqual(report["provider_attempts"], 1)
+        fixture = next(
+            item
+            for item in report["results"]
+            if item["instrument_id"] == "XNSE:ACCEPT"
+        )
+        self.assertEqual(fixture["status"], "skipped")
+        self.assertTrue(fixture["fixture"])
+        self.assertIn("synthetic fixture", fixture["detail"])
+        self.assertIn("ordinary market-data providers are not used", fixture["detail"])
+
+    async def test_startup_cycle_skips_fixture_without_a_provider_attempt(self) -> None:
+        service = self._service(
+            universe=["XNSE:ACCEPT"],
+            ingestion={"enabled": True, "poll_seconds": 3600, "include_bars": False},
+        )
+        await service.initialize()
+        service.register_market_instrument(
+            {
+                "symbol": "ACCEPT",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"fixture": "ACCEPT"},
+            }
+        )
+        await service.enable()
+
+        status: dict[str, Any] = {}
+        for _ in range(100):
+            status = service.market_data.ingestion_status()
+            if status.get("last_report") is not None:
+                break
+            await asyncio.sleep(0.01)
+        self.assertIsNotNone(status.get("last_report"), "startup cycle never ran")
+        report = status["last_report"]
+        self.assertEqual(report["instruments_skipped"], 1, report)
+        self.assertEqual(report["instruments_unavailable"], 0, report)
+        self.assertEqual(report["provider_attempts"], 0, report)
+        self.assertEqual(report["known_fixtures"], ["XNSE:ACCEPT"])
+        self.assertEqual(report["results"][0]["status"], "skipped")
+        self.assertIn("synthetic fixture", report["results"][0]["detail"])
+
+        health = service.market_data_status()["ingestion_health"]
+        self.assertEqual(health["known_fixtures_count"], 1)
+        self.assertEqual(health["known_fixtures"][0]["instrument_id"], "XNSE:ACCEPT")
+
     async def test_background_ingestion_starts_stops_and_never_duplicates(self) -> None:
         service = self._service(
             ingestion={
@@ -1384,7 +1524,43 @@ class ServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         status = service.market_data_status()
         self.assertFalse(status["ingestion"]["running"])
         self.assertIn("XNSE:UNREGISTERED", status["ingestion_error"])
+        self.assertEqual(status["ingestion_health"]["state"], "failing")
+        self.assertTrue(status["ingestion_health"]["errors"])
         self.assertEqual(service.health().state.value, "degraded")
+
+    async def test_empty_configured_universe_uses_the_stored_daily_series(self) -> None:
+        service = self._service(
+            universe=[],
+            ingestion={
+                "enabled": True,
+                "poll_seconds": 3600,
+                "allow_partial_bars": True,
+            },
+        )
+        await service.initialize()
+        service.register_market_instrument(
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"yahoo": "RELIANCE.NS"},
+            }
+        )
+        report = await service.ingest_market_data(
+            instrument_ids=["XNSE:RELIANCE"], intervals=["1d"], include_quotes=False
+        )
+        self.assertEqual(report["bars_inserted"], 1, report)
+
+        await service.enable()
+        status = service.market_data_status()
+        self.assertEqual(status["ingestion_error"], "")
+        self.assertTrue(status["ingestion"]["running"])
+        self.assertEqual(status["ingestion"]["universe_size"], 1)
+        self.assertEqual(status["ingestion_health"]["universe_source"], "tracked_daily_bars")
+        self.assertNotEqual(status["ingestion_health"]["state"], "disabled")
 
     async def test_an_unknown_provider_is_reported_not_silently_enabled(self) -> None:
         service = self._service(data_providers=["nse-bhavcopy"])
@@ -1392,6 +1568,422 @@ class ServiceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         status = service.market_data_status()
         self.assertEqual(status["unknown_providers"], ["nse-bhavcopy"])
         self.assertEqual(status["enabled_providers"], [])
+
+    async def test_disabled_is_explicit_and_preserves_universe_and_last_cycle(self) -> None:
+        service = self._service(
+            ingestion={"enabled": True, "poll_seconds": 3600, "include_bars": False}
+        )
+        await service.initialize()
+        service.register_market_instrument(
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"yahoo": "RELIANCE.NS"},
+            }
+        )
+        await service.disable()
+        disabled = service.market_data_status()
+        health = disabled["ingestion_health"]
+        self.assertEqual(disabled["lifecycle"], "disabled")
+        self.assertEqual(health["state"], "disabled")
+        self.assertEqual(health["lifecycle"], "disabled")
+        self.assertEqual(health["universe_size"], 1)
+        self.assertEqual(health["universe_source"], "configured")
+        self.assertEqual(disabled["last_error"], "")
+        self.assertEqual(disabled["infrastructure"]["state"], "disabled")
+
+        await service.enable()
+        revived = service.market_data_status()
+        self.assertNotEqual(revived["ingestion_health"]["state"], "disabled")
+        self.assertTrue(revived["ingestion_health"]["enabled"])
+        self.assertTrue(revived["ingestion"]["running"])
+        await service.market_data.stop_ingestion()
+
+        report = await service.ingest_market_data(
+            instrument_ids=["XNSE:RELIANCE"], include_quotes=True
+        )
+        self.assertTrue(report["ok"], report["errors"])
+        await service.disable()
+        preserved = service.market_data_status()
+        preserved_health = preserved["ingestion_health"]
+        self.assertEqual(preserved_health["state"], "disabled")
+        self.assertEqual(preserved_health["universe_size"], 1)
+        self.assertEqual(preserved_health["last_success_at"], report["finished_at"])
+        self.assertEqual(preserved_health["instruments_requested"], 1)
+        self.assertEqual(preserved_health["instruments_succeeded"], 1)
+
+        await service.enable()
+        recovered = service.market_data_status()
+        recovered_health = recovered["ingestion_health"]
+        self.assertNotEqual(recovered_health["state"], "disabled")
+        self.assertEqual(recovered_health["universe_size"], 1)
+        self.assertEqual(recovered_health["last_success_at"], report["finished_at"])
+
+    async def test_disabled_before_the_first_cycle_is_not_an_infrastructure_failure(self) -> None:
+        service = self._service(ingestion={"enabled": True})
+        await service.disable()
+        status = service.market_data_status()
+        health = status["ingestion_health"]
+        self.assertEqual(health["state"], "disabled")
+        self.assertEqual(health["universe_size"], 1)
+        self.assertEqual(health["universe_source"], "configured")
+        self.assertEqual(health["last_success_at"], "")
+        self.assertEqual(health["instruments_requested"], 0)
+
+    async def test_a_configured_off_worker_is_stopped_not_disabled(self) -> None:
+        service = self._service(ingestion={"enabled": False})
+        await service.initialize()
+        status = service.market_data_status()
+        health = status["ingestion_health"]
+        self.assertEqual(health["state"], "stopped")
+        self.assertEqual(health["lifecycle"], "ready")
+        self.assertFalse(health["enabled"])
+        self.assertFalse(health["running"])
+        self.assertEqual(health["universe_size"], 1)
+        self.assertEqual(health["universe_source"], "configured")
+
+    async def test_provider_probes_are_not_ingestion_attempt_or_success_timestamps(self) -> None:
+        service = self._service(ingestion={"enabled": True})
+        health = service._ingestion_health(
+            {
+                "initialised": True,
+                "lifecycle": "running",
+                "store": {"ok": True},
+                "enabled_providers": ["yahoo"],
+                "ingestion": {
+                    "enabled": True,
+                    "running": True,
+                    "universe_size": 1,
+                    "cycle_in_progress": True,
+                    "cycle_started_at": "2026-11-02T05:00:00+00:00",
+                },
+                "providers": [
+                    {
+                        "provider": "yahoo",
+                        "health": {
+                            "checked_at": "2026-11-02T04:59:00+00:00",
+                            "last_success_at": "2026-11-02T04:58:00+00:00",
+                            "last_failure_at": "2026-11-02T04:57:00+00:00",
+                        },
+                    }
+                ],
+            }
+        )
+        self.assertEqual(health["state"], "starting")
+        self.assertEqual(health["last_attempt_at"], "2026-11-02T05:00:00+00:00")
+        self.assertEqual(health["last_success_at"], "")
+        self.assertNotEqual(health["provider_probe_at"], health["last_attempt_at"])
+        self.assertNotEqual(health["provider_last_success_at"], health["last_success_at"])
+        self.assertTrue(health["attempt_in_progress"])
+
+    async def test_failed_cycle_preserves_the_previous_genuine_success(self) -> None:
+        service = self._service(ingestion={"enabled": True})
+        previous = "2026-11-01T09:00:00+00:00"
+        service._market_health_history = {
+            "last_success_at": previous,
+            "last_attempt_at": previous,
+            "last_report": {"finished_at": previous, "cycle_ok": True},
+        }
+        health = service._ingestion_health(
+            {
+                "initialised": True,
+                "lifecycle": "running",
+                "store": {"ok": True},
+                "enabled_providers": ["yahoo"],
+                "ingestion": {"enabled": True, "running": True, "universe_size": 1},
+                "last_report": {
+                    "started_at": "2026-11-02T05:00:00+00:00",
+                    "finished_at": "2026-11-02T05:01:00+00:00",
+                    "instruments_requested": 1,
+                    "instruments_succeeded": 0,
+                    "instruments_unavailable": 1,
+                    "instruments_skipped": 0,
+                    "provider_failures": 1,
+                    "results": [
+                        {"instrument_id": "XNSE:RELIANCE", "status": "unavailable", "detail": "provider timeout"}
+                    ],
+                },
+            }
+        )
+        self.assertEqual(health["state"], "failing")
+        self.assertEqual(health["last_success_at"], previous)
+        self.assertEqual(health["last_attempt_at"], "2026-11-02T05:00:00+00:00")
+        self.assertEqual(health["provider_failures"], 1)
+
+    async def test_known_unsupported_instrument_is_visible_but_not_a_provider_failure(self) -> None:
+        service = self._service(
+            universe=["XNSE:RELIANCE", "XNSE:ACCEPT"],
+            ingestion={"enabled": True, "poll_seconds": 3600, "include_bars": False},
+        )
+        await service.initialize()
+        service.register_market_instrument(
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"yahoo": "RELIANCE.NS"},
+            }
+        )
+        service.register_market_instrument(
+            {
+                "symbol": "ACCEPT",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"unsupported": "ACCEPT"},
+            }
+        )
+        report = await service.ingest_market_data(
+            instrument_ids=["XNSE:RELIANCE", "XNSE:ACCEPT"], include_quotes=True
+        )
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["instruments_requested"], 2)
+        self.assertEqual(report["instruments_succeeded"], 1)
+        self.assertEqual(report["instruments_unavailable"], 1)
+        self.assertEqual(report["instruments_failed"], 0)
+        self.assertEqual(report["instruments_accounted"], 2)
+        self.assertIn("XNSE:ACCEPT", report["known_unsupported"])
+
+        await service.enable()
+        health = service.market_data_status()["ingestion_health"]
+        self.assertEqual(health["state"], "healthy")
+        self.assertEqual(health["known_unsupported_count"], 1)
+        self.assertEqual(health["known_unsupported"][0]["instrument_id"], "XNSE:ACCEPT")
+        self.assertEqual(health["instruments_unavailable"], 1)
+        self.assertEqual(health["provider_failures"], 0)
+        self.assertEqual(health["instruments_accounted"], 2)
+        self.assertTrue(health["coverage"]["reconciles"])
+        self.assertFalse(any("no provider supported" in item for item in health["errors"]))
+
+    async def test_health_history_survives_a_service_restart(self) -> None:
+        from novacontrol.persistence import JsonStateStore
+
+        first = self._service(store=JsonStateStore(Path(self._tmp.name)), ingestion={"enabled": True})
+        await first.initialize()
+        first.register_market_instrument(
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"yahoo": "RELIANCE.NS"},
+            }
+        )
+        report = await first.ingest_market_data(
+            instrument_ids=["XNSE:RELIANCE"], include_quotes=True
+        )
+        self.assertTrue(report["ok"], report["errors"])
+        await first.shutdown(reason="restart boundary")
+
+        second = self._service(store=JsonStateStore(Path(self._tmp.name)), ingestion={"enabled": True})
+        await second.initialize()
+        health = second.market_data_status()["ingestion_health"]
+        self.assertEqual(health["state"], "stopped")
+        self.assertEqual(health["last_success_at"], report["finished_at"])
+        self.assertEqual(health["instruments_requested"], 1)
+        self.assertEqual(health["instruments_succeeded"], 1)
+        self.assertEqual(health["universe_size"], 1)
+        self.assertTrue(health["last_report_from_history"])
+
+
+    async def test_full_cycle_is_preserved_after_a_session_ui_refresh(self) -> None:
+        service = self._service(
+            universe=["XNSE:RELIANCE", "XNSE:TCS"],
+            ingestion={"enabled": False, "include_bars": False},
+        )
+        await service.initialize()
+        for symbol in ("RELIANCE", "TCS"):
+            service.register_market_instrument(
+                {
+                    "symbol": symbol,
+                    "exchange": "NSE",
+                    "mic": "XNSE",
+                    "asset_class": "equity",
+                    "currency": "INR",
+                    "timezone": "Asia/Kolkata",
+                    "provider_symbols": {"yahoo": f"{symbol}.NS"},
+                }
+            )
+
+        full = await service.ingest_market_data()
+        self.assertEqual(full["operation_type"], "full_universe")
+        self.assertEqual(full["operation_status"], "completed")
+        self.assertEqual(full["instruments_requested"], 2)
+        health = service.market_data_status()["ingestion_health"]
+        full_finished = health["last_full_cycle"]["finished_at"]
+        self.assertEqual(health["last_full_cycle"]["instruments_requested"], 2)
+
+        partial = await service.ingest_market_data(
+            instrument_ids=["XNSE:RELIANCE"], trigger="session-ui"
+        )
+        self.assertEqual(partial["operation_type"], "session_ui")
+        health = service.market_data_status()["ingestion_health"]
+        self.assertEqual(health["last_full_cycle"]["finished_at"], full_finished)
+        self.assertEqual(health["last_full_cycle"]["instruments_requested"], 2)
+        self.assertEqual(health["last_operation"]["operation_type"], "session_ui")
+        self.assertEqual(health["last_operation"]["instruments_requested"], 1)
+
+    async def test_full_cycle_is_preserved_after_a_fixture_only_skip(self) -> None:
+        service = self._service(
+            universe=["XNSE:RELIANCE", "XNSE:ACCEPT"],
+            ingestion={"enabled": False, "include_bars": False},
+        )
+        await service.initialize()
+        service.register_market_instrument(
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"yahoo": "RELIANCE.NS"},
+            }
+        )
+        service.register_market_instrument(
+            {
+                "symbol": "ACCEPT",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"fixture": "ACCEPT"},
+            }
+        )
+
+        full = await service.ingest_market_data()
+        self.assertEqual(full["operation_type"], "full_universe")
+        self.assertEqual(full["instruments_skipped"], 1)
+        health = service.market_data_status()["ingestion_health"]
+        full_finished = health["last_full_cycle"]["finished_at"]
+
+        fixture = await service.ingest_market_data(
+            instrument_ids=["XNSE:ACCEPT"], trigger="runtime"
+        )
+        self.assertEqual(fixture["operation_type"], "fixture_only")
+        self.assertEqual(fixture["operation_status"], "skipped")
+        self.assertEqual(fixture["provider_attempts"], 0)
+        health = service.market_data_status()["ingestion_health"]
+        self.assertEqual(health["last_full_cycle"]["finished_at"], full_finished)
+        self.assertEqual(health["last_full_cycle"]["instruments_requested"], 2)
+        self.assertEqual(health["last_operation"]["operation_type"], "fixture_only")
+        self.assertEqual(health["last_operation"]["operation_status"], "skipped")
+
+    async def test_multiple_full_cycles_and_duplicate_delivery_are_idempotent(self) -> None:
+        service = self._service(
+            universe=["XNSE:RELIANCE", "XNSE:TCS"],
+            ingestion={"enabled": False, "include_bars": False},
+        )
+        await service.initialize()
+        for symbol in ("RELIANCE", "TCS"):
+            service.register_market_instrument(
+                {
+                    "symbol": symbol,
+                    "exchange": "NSE",
+                    "mic": "XNSE",
+                    "asset_class": "equity",
+                    "currency": "INR",
+                    "timezone": "Asia/Kolkata",
+                    "provider_symbols": {"yahoo": f"{symbol}.NS"},
+                }
+            )
+
+        first = await service.ingest_market_data()
+        second = await service.ingest_market_data()
+        self.assertNotEqual(first["operation_id"], second["operation_id"])
+        health = service.market_data_status()["ingestion_health"]
+        self.assertEqual(health["full_cycles"], 2)
+        self.assertEqual(health["last_full_cycle"]["operation_id"], second["operation_id"])
+        snapshot = dict(health["last_full_cycle"])
+        service._remember_ingestion_snapshot(snapshot)
+        health = service.market_data_status()["ingestion_health"]
+        self.assertEqual(health["full_cycles"], 2)
+        self.assertEqual(len(service._market_health_history["recent_operations"]), 2)
+
+    async def test_interrupted_full_cycle_is_recorded_and_keeps_the_last_success(self) -> None:
+        service = self._service(
+            universe=["XNSE:RELIANCE"],
+            ingestion={"enabled": False, "include_bars": False},
+        )
+        await service.initialize()
+        service.register_market_instrument(
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"yahoo": "RELIANCE.NS"},
+            }
+        )
+        success = await service.ingest_market_data()
+        engine = service._market_data_engine()
+
+        async def interrupted(*args: Any, **kwargs: Any) -> Any:
+            raise asyncio.CancelledError()
+
+        with mock.patch.object(engine, "_ingest_one", interrupted):
+            with self.assertRaises(asyncio.CancelledError):
+                await service.ingest_market_data()
+
+        health = service.market_data_status()["ingestion_health"]
+        self.assertEqual(health["last_full_cycle"]["operation_status"], "interrupted")
+        self.assertTrue(health["last_full_cycle"]["interrupted"])
+        self.assertEqual(health["last_full_success"]["operation_id"], success["operation_id"])
+
+    async def test_failed_full_cycle_does_not_replace_the_last_successful_full_cycle(self) -> None:
+        service = self._service(
+            universe=["XNSE:RELIANCE"],
+            ingestion={"enabled": False, "include_bars": False},
+        )
+        await service.initialize()
+        service.register_market_instrument(
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "mic": "XNSE",
+                "asset_class": "equity",
+                "currency": "INR",
+                "timezone": "Asia/Kolkata",
+                "provider_symbols": {"yahoo": "RELIANCE.NS"},
+            }
+        )
+        success = await service.ingest_market_data()
+        health = service.market_data_status()["ingestion_health"]
+        success_id = health["last_full_success"]["operation_id"]
+
+        failed = dict(health["last_full_cycle"])
+        failed.update(
+            {
+                "operation_id": "failed-full-cycle",
+                "started_at": "2026-11-02T06:00:00+00:00",
+                "finished_at": "2026-11-02T06:01:00+00:00",
+                "operation_status": "failed",
+                "cycle_ok": False,
+                "instruments_succeeded": 0,
+                "instruments_unavailable": 1,
+                "provider_failures": 1,
+                "errors": ["provider timeout"],
+            }
+        )
+        service._remember_ingestion_snapshot(failed)
+        health = service.market_data_status()["ingestion_health"]
+        self.assertEqual(health["last_full_cycle"]["operation_id"], "failed-full-cycle")
+        self.assertEqual(health["last_full_success"]["operation_id"], success_id)
+        self.assertEqual(health["last_full_success"]["operation_id"], success["operation_id"])
 
 
 @unittest.skipIf(TestClient is None, "fastapi.testclient requires httpx")
@@ -1455,6 +2047,27 @@ class MarketDataApiTests(unittest.TestCase):
                 "provider_symbols": {"yahoo": "RELIANCE.NS"},
             },
         )
+
+    def test_the_instrument_catalogue_can_be_searched_before_selection(self) -> None:
+        self._use_fake_provider()
+        registered = self._register_equity()
+        self.assertEqual(registered.status_code, 200, registered.text)
+
+        matched = self._client.get(
+            "/market/instruments",
+            params={"exchange": "NSE", "q": "relia", "limit": 25},
+        )
+        self.assertEqual(matched.status_code, 200, matched.text)
+        body = matched.json()
+        self.assertEqual(body["total"], 1, body)
+        self.assertEqual(body["items"][0]["instrument_id"], "XNSE:RELIANCE")
+
+        missing = self._client.get(
+            "/market/instruments",
+            params={"exchange": "XNSE", "q": "not-a-real-symbol"},
+        )
+        self.assertEqual(missing.status_code, 200, missing.text)
+        self.assertEqual(missing.json()["total"], 0)
 
     def test_the_full_http_pipeline_registers_ingests_reads_and_reports(self) -> None:
         self._use_fake_provider()
@@ -1593,6 +2206,69 @@ class MarketDataApiTests(unittest.TestCase):
         response = self._client.get("/market/data/quote/XNSE:RELIANCE")
         self.assertEqual(response.status_code, 409)
         self.assertIn("not initialised", response.text)
+
+    def test_status_reports_disabled_explicitly_and_preserves_history(self) -> None:
+        self._use_fake_provider()
+        assert self._nova is not None
+        service = self._nova.novamarket
+        service._config = service._config.with_changes(universe=("XNSE:RELIANCE",))
+        engine = service._market_engine
+        assert engine is not None
+        engine._ingestion = IngestionSettings(
+            include_quotes=True,
+            include_bars=False,
+            run_when_closed=True,
+        )
+        engine._clock = lambda: NOW
+        self._register_equity()
+        report = self._client.post(
+            "/market/data/ingest", json={"instrument_ids": ["XNSE:RELIANCE"]}
+        )
+        self.assertEqual(report.status_code, 200, report.text)
+        finished = report.json()["finished_at"]
+
+        disabled = self._client.post("/market/disable", json={})
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        body = self._client.get("/market/data/status").json()
+        health = body["ingestion_health"]
+        self.assertEqual(body["lifecycle"], "disabled")
+        self.assertEqual(body["infrastructure"]["state"], "disabled")
+        self.assertEqual(body["last_error"], "")
+        self.assertEqual(health["state"], "disabled")
+        self.assertEqual(health["universe_size"], 1)
+        self.assertEqual(health["universe_source"], "configured")
+        self.assertEqual(health["last_success_at"], finished)
+
+    def test_http_coverage_counts_reconcile_with_the_report(self) -> None:
+        self._use_fake_provider()
+        assert self._nova is not None
+        engine = self._nova.novamarket._market_engine
+        assert engine is not None
+        engine._ingestion = IngestionSettings(
+            include_quotes=True, include_bars=False, run_when_closed=True
+        )
+        engine._clock = lambda: NOW
+        self._register_equity()
+        report = self._client.post(
+            "/market/data/ingest", json={"instrument_ids": ["XNSE:RELIANCE"]}
+        )
+        self.assertEqual(report.status_code, 200, report.text)
+        ingested = report.json()
+        health = self._client.get("/market/data/status").json()["ingestion_health"]
+        accounted = (
+            health["instruments_succeeded"]
+            + health["instruments_skipped"]
+            + health["instruments_unavailable"]
+            + health["instruments_failed"]
+        )
+        self.assertEqual(accounted, health["instruments_requested"])
+        self.assertEqual(health["instruments_requested"], ingested["instruments_requested"])
+        self.assertEqual(health["bars_duplicate"], ingested["bars_duplicate"])
+        self.assertEqual(health["provider_failures"], ingested["provider_failures"])
+        self.assertIn("known_unsupported", health)
+        self.assertEqual(health["last_success_at"], ingested["finished_at"])
+        self.assertIn("provider_probe_at", health)
+        self.assertIn("provider_last_success_at", health)
 
 
 class LiveProviderTests(unittest.IsolatedAsyncioTestCase):

@@ -11,11 +11,29 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { setToken, getToken, hasApiAccess } from "./api";
+import {
+  setToken,
+  getToken,
+  hasApiAccess,
+  LOCAL_LOOPBACK,
+  getBackendMismatch,
+  signInWithAdminKey,
+  signOutLocalSession,
+  verifyBackendIdentity,
+  type BackendMismatch,
+} from "./api";
 import { useApi, useLocalState, useRoute, navigate } from "./hooks";
-import { ALL_NAV_ITEMS, NAV_GROUPS, titleForRoute } from "./nav";
+import { MarketOverviewProvider } from "./marketOverview";
+import {
+  ALL_NAV_ITEMS,
+  WORKSPACES,
+  activePageId,
+  titleForRoute,
+  workspaceForPage,
+} from "./nav";
 import { arrayFrom, dateTime, num, timeAgo } from "./lib";
 import {
+  Banner,
   Button,
   IconButton,
   Modal,
@@ -24,9 +42,15 @@ import {
   useToast,
 } from "./components/ui";
 import { DashboardPage } from "./pages/Dashboard";
+import { AtriumPage } from "./atrium/Atrium";
+import { CompanionDock } from "./companion/Companion";
+import { NovaPresence } from "./companion/avatar/NovaPresence";
 import { MarketPage } from "./pages/MarketOverview";
 import { OrderBlockPage } from "./pages/OrderBlock";
 import { TradingWatchPage } from "./pages/TradingWatch";
+import { RankingsPage } from "./pages/Rankings";
+import { ManualTradingPage } from "./pages/ManualTrading";
+import { PredictionWorkspacePage } from "./pages/PredictionWorkspace";
 import { EventsPage } from "./pages/Market";
 import { DiscoveryPage, WatchlistsPage, ForecastsPage } from "./pages/Intelligence";
 import { PortfoliosPage, PortfolioAnalyticsPage } from "./pages/Portfolios";
@@ -35,6 +59,7 @@ import { ShadowPage, LearningPage } from "./pages/ShadowLearning";
 import { WalletPage, TransactionsPage, LedgerPage } from "./pages/Records";
 import { NotificationsPage, ActivityPage, HealthPage, SettingsPage } from "./pages/System";
 import { AutonomyPage } from "./pages/Autonomy";
+import { ServicePage } from "./pages/Service";
 import { PredictionEvaluationPage } from "./pages/PredictionEvaluation";
 import { RLResearchPage } from "./pages/RLResearch";
 import { RewardEvaluationPage } from "./pages/RewardEvaluation";
@@ -77,7 +102,7 @@ function Sidebar({
   onCloseMobile: () => void;
   onToggleCollapse: () => void;
 }) {
-  const activeId = route.page === "portfolios" ? `portfolios/${route.section || "short"}` : route.page;
+  const activeWorkspaceId = workspaceForPage(route.page, route.section).id;
   return (
     <>
       <aside className={`sidebar ${collapsed ? "sidebar-collapsed" : ""} ${mobileOpen ? "sidebar-mobile-open" : ""}`}>
@@ -88,31 +113,31 @@ function Sidebar({
           </IconButton>
         </div>
         <nav className="sidebar-nav" aria-label="NovaMarket navigation">
-          {NAV_GROUPS.map((group) => (
-            <div className="nav-group" key={group.label}>
-              <div className="nav-group-label">{group.label}</div>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    type="button"
-                    className={`nav-item ${activeId === item.id ? "nav-item-active" : ""}`}
-                    key={item.id}
-                    onClick={() => {
-                      navigate(item.id);
-                      onCloseMobile();
-                    }}
-                    title={collapsed ? item.label : undefined}
-                  >
-                    <Icon size={17} strokeWidth={1.8} />
-                    <span>{item.label}</span>
-                    {item.id === "notifications" && <i className="nav-ping" />}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+          <div className="nav-group">
+            <div className="nav-group-label">Workspaces</div>
+            {WORKSPACES.map((workspace) => {
+              const Icon = workspace.icon;
+              return (
+                <button
+                  type="button"
+                  className={`nav-item ${activeWorkspaceId === workspace.id ? "nav-item-active" : ""}`}
+                  key={workspace.id}
+                  data-nav-id={workspace.id}
+                  onClick={() => {
+                    navigate(workspace.defaultPage);
+                    onCloseMobile();
+                  }}
+                  title={collapsed ? workspace.label : undefined}
+                >
+                  <Icon size={17} strokeWidth={1.8} />
+                  <span>{workspace.label}</span>
+                  {workspace.id === "notifications" && <i className="nav-ping" />}
+                </button>
+              );
+            })}
+          </div>
         </nav>
+        <CompanionDock />
         <div className="sidebar-foot">
           <div className="paper-chip"><ShieldCheck size={13} /> Paper capital only</div>
           <div className="sidebar-foot-row">
@@ -129,24 +154,94 @@ function Sidebar({
   );
 }
 
+function WorkspaceTabs({ route }: { route: ReturnType<typeof useRoute> }) {
+  const workspace = workspaceForPage(route.page, route.section);
+  if (workspace.pages.length < 2) return null;
+  const active = activePageId(route.page, route.section);
+  return (
+    <nav className="workspace-tabs" aria-label={`${workspace.label} sections`}>
+      <span>{workspace.label}</span>
+      {workspace.pages.map((item) => (
+        <button
+          type="button"
+          key={item.id}
+          className={`workspace-tab ${active === item.id ? "workspace-tab-active" : ""}`}
+          aria-current={active === item.id ? "page" : undefined}
+          onClick={() => navigate(item.id)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 function AuthDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [value, setValue] = useState(getToken());
   const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
   const toast = useToast();
+
+  const signOut = async () => {
+    setBusy(true);
+    try {
+      await signOutLocalSession();
+      setValue("");
+      toast.push("Local session revoked. Reload to stay signed out.", "success");
+      onClose();
+      window.location.reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const connect = async () => {
+    const credential = value.trim();
+    if (!credential) {
+      toast.push("Paste the loopback admin key or an API token first.", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      if (LOCAL_LOOPBACK) {
+        // Exchange first, then clear the input. The admin key never remains in
+        // sessionStorage, localStorage, HTML or the form after success.
+        const exchanged = await signInWithAdminKey(credential);
+        if (!exchanged) {
+          toast.push(
+            "The local admin key was refused. Check the running API's configured admin token (NOVACONTROL_ADMIN_TOKEN or its token file) and the API target.",
+            "error",
+          );
+          return;
+        }
+        setValue("");
+        toast.push("Local admin session unlocked. Reloading the surface.", "success");
+      } else {
+        setToken(credential);
+        setValue("");
+        toast.push("Session token saved for this tab. Reloading the surface.", "success");
+      }
+      onClose();
+      window.location.reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Connect to the API"
-      description="The NovaMarket backend is protected by a bearer token. It is kept in this browser tab's session storage and is never bundled or logged."
+      description="A loopback launch unlocks through an HttpOnly local session cookie, so the admin key never enters HTML or local storage. A pasted loopback key is exchanged immediately and then discarded; a remote session uses a tab-scoped bearer token."
       footer={
         <>
-          <Button variant="ghost" onClick={() => { setToken(""); setValue(""); onClose(); window.location.reload(); }}>Clear token</Button>
-          <Button variant="primary" icon={<KeyRound size={15} />} onClick={() => { setToken(value); toast.push("Session token saved. Reloading the surface.", "success"); onClose(); window.location.reload(); }}>Save and connect</Button>
+          <Button variant="ghost" loading={busy} onClick={signOut}>Sign out</Button>
+          <Button variant="primary" icon={<KeyRound size={15} />} loading={busy} onClick={connect}>Connect</Button>
         </>
       }
     >
-      <Field label="API bearer token" hint="Set NOVACONTROL_API_TOKEN on the backend. Leave empty only when the backend runs without authentication.">
+      <Field label="Admin key or API token" hint={LOCAL_LOOPBACK ? "The loopback admin key is exchanged for the HttpOnly cookie and is not retained in this tab." : "A remote session keeps the token in this tab's session storage only. It is never written to local storage or HTML."}>
         <div className="input-with-action">
           <TextInput
             type={show ? "text" : "password"}
@@ -191,9 +286,13 @@ class PageBoundary extends Component<{ children: ReactNode }, { error: Error | n
 function PageForRoute({ route }: { route: ReturnType<typeof useRoute> }) {
   switch (route.page) {
     case "dashboard": return <DashboardPage />;
+    case "atrium": return <AtriumPage />;
     case "market": return <MarketPage />;
     case "orderblock": return <OrderBlockPage />;
     case "tradingwatch": return <TradingWatchPage />;
+    case "rankings": return <RankingsPage />;
+    case "manualtrading": return <ManualTradingPage />;
+    case "predictionworkspace": return <PredictionWorkspacePage />;
     case "events": return <EventsPage />;
     case "discovery": return <DiscoveryPage />;
     case "watchlists": return <WatchlistsPage />;
@@ -223,6 +322,7 @@ function PageForRoute({ route }: { route: ReturnType<typeof useRoute> }) {
     case "transactions": return <TransactionsPage />;
     case "ledger": return <LedgerPage />;
     case "autonomy": return <AutonomyPage />;
+    case "service": return <ServicePage />;
     case "notifications": return <NotificationsPage />;
     case "activity": return <ActivityPage />;
     case "health": return <HealthPage />;
@@ -245,6 +345,9 @@ export default function App() {
   const [collapsed, setCollapsed] = useLocalState("novamarket.sidebarCollapsed", false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [backendMismatch, setBackendMismatch] = useState<BackendMismatch | null>(
+    getBackendMismatch(),
+  );
   const [lastSynced, setLastSynced] = useState<string>("");
   const overview = useApi<any>("/market/overview", { refreshMs: 60_000 });
   const alerts = useApi<any>("/market/risk/alerts?status=open&limit=50", { refreshMs: 60_000 });
@@ -267,8 +370,20 @@ export default function App() {
 
   useEffect(() => {
     const unauthorized = () => setAuthOpen(true);
+    const mismatch = (event: Event) =>
+      setBackendMismatch((event as CustomEvent<BackendMismatch>).detail || null);
+    const identity = () => setBackendMismatch(null);
     window.addEventListener("novamarket:unauthorized", unauthorized);
-    return () => window.removeEventListener("novamarket:unauthorized", unauthorized);
+    window.addEventListener("novamarket:backend-mismatch", mismatch);
+    window.addEventListener("novamarket:backend-identity", identity);
+    // Prove the target before the first protected request reports a less useful
+    // 401/404. A stale stack is shown as a target error, not an auth failure.
+    void verifyBackendIdentity();
+    return () => {
+      window.removeEventListener("novamarket:unauthorized", unauthorized);
+      window.removeEventListener("novamarket:backend-mismatch", mismatch);
+      window.removeEventListener("novamarket:backend-identity", identity);
+    };
   }, []);
 
   useEffect(() => {
@@ -308,6 +423,7 @@ export default function App() {
       : "closed";
 
   return (
+    <MarketOverviewProvider value={overview}>
     <div className={`app-shell ${collapsed ? "app-shell-collapsed" : ""}`}>
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <Sidebar
@@ -317,6 +433,10 @@ export default function App() {
         onCloseMobile={() => setMobileOpen(false)}
         onToggleCollapse={() => setCollapsed(!collapsed)}
       />
+      {/* The roaming pet is a child of the shell, not of the sidebar: on a
+          phone the sidebar is a drawer that slides off-screen, and a fixed
+          child would be dragged along with it. */}
+      <NovaPresence />
       <div className="app-main">
         <header className="topbar">
           <div className="topbar-left">
@@ -364,6 +484,16 @@ export default function App() {
         </header>
 
         <main className="content" id="main-content" tabIndex={-1}>
+          <WorkspaceTabs route={route} />
+          {backendMismatch && (
+            <Banner
+              tone="bad"
+              title="Wrong backend connected"
+              action={<Button size="sm" variant="secondary" onClick={() => verifyBackendIdentity(true)}>Retry identity check</Button>}
+            >
+              {backendMismatch.detail} Target: {backendMismatch.origin || window.location.origin}. Check the API port and that the UI proxy points at NovaMarket, not a stale server or NovaControl.
+            </Banner>
+          )}
           <PageBoundary key={route.path}>
             <PageForRoute route={route} />
           </PageBoundary>
@@ -377,5 +507,6 @@ export default function App() {
       </div>
       <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} />
     </div>
+    </MarketOverviewProvider>
   );
 }

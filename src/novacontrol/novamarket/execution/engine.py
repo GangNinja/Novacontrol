@@ -198,6 +198,7 @@ class ExecutionEngine:
         self,
         proposal_id: str,
         *,
+        proposal: Mapping[str, Any] | None = None,
         quantity: object | None = None,
         order_type: OrderType | str = OrderType.MARKET,
         limit_price: object | None = None,
@@ -211,6 +212,7 @@ class ExecutionEngine:
             await self._recover_inflight_locked()
             return await self._submit_locked(
                 proposal_id,
+                proposal=proposal,
                 requested=quantity,
                 order_type=order_type,
                 limit_price=limit_price,
@@ -225,6 +227,7 @@ class ExecutionEngine:
         self,
         proposal_id: str,
         *,
+        proposal: Mapping[str, Any] | None,
         requested: object | None,
         order_type: OrderType | str,
         limit_price: object | None,
@@ -254,22 +257,22 @@ class ExecutionEngine:
                 "order": existing.to_dict(),
                 "fills": [fill.to_dict() for fill in self._store.fills(existing.order_id)],
             }
-        proposal = self._proposal(proposal_key)
-        side = self._side(proposal)
-        expiry = self._expiry(proposal, expires_at)
+        source = proposal if proposal is not None else self._proposal(proposal_key)
+        side = self._side(source)
+        expiry = self._expiry(source, expires_at)
         order = Order(
             order_id=execution_id("ord", proposal_key),
             proposal_id=proposal_key,
-            strategy_id=str(proposal.get("strategy_id", "")),
-            portfolio_id=str(proposal.get("portfolio_id", "")),
-            instrument_id=str(proposal.get("instrument_id", "")),
+            strategy_id=str(source.get("strategy_id", "")),
+            portfolio_id=str(source.get("portfolio_id", "")),
+            instrument_id=str(source.get("instrument_id", "")),
             side=side,
             order_type=wanted_type,
             requested_quantity=Decimal("0"),
             filled_quantity=Decimal("0"),
             remaining_quantity=Decimal("0"),
             status=OrderStatus.CREATED,
-            risk_decision_id=str(proposal.get("risk_decision_id", "")),
+            risk_decision_id=str(source.get("risk_decision_id", "")),
             execution_config_version=self._config.version,
             created_at=started,
             updated_at=started,
@@ -277,20 +280,20 @@ class ExecutionEngine:
             limit_price=money(limit_price) if limit_price is not None else None,
             trigger_price=money(trigger_price) if trigger_price is not None else None,
             reference_price=(
-                money(proposal["reference_price"])
-                if proposal.get("reference_price") not in (None, "")
+                money(source["reference_price"])
+                if source.get("reference_price") not in (None, "")
                 else None
             ),
             idempotency_key=str(idempotency_key or ""),
             actor=str(actor or ""),
-            reason=str(proposal.get("reason", "")),
+            reason=str(source.get("reason", "")),
         )
         self._store.save_order(order)
         await self._status_event(order, "proposal received")
         order = self._store.transition(order, OrderStatus.PENDING_VALIDATION, reason="proposal received")
 
         try:
-            validated, snapshot = await self._validate(order, proposal, requested)
+            validated, snapshot = await self._validate(order, source, requested)
             self._store.save_order(validated)
             order = self._store.transition(validated, OrderStatus.ACCEPTED, reason="validated")
             await self._status_event(order, "risk and portfolio validation passed")

@@ -5771,50 +5771,50 @@ timeline **340 / 121**; route contract + API reference + benchmark/evaluation/ex
 **60 / 413**; both mypy views clean over **433 files**; `docs/API.md` in sync (323 routes);
 `node --check` clean. The full repository suite was not run in one pass. Verdict unchanged:
 **PASS WITH LIMITATIONS** — the limitations remain the sample size, one deterministic environment,
-process-local trial history, and the absence of any live model-chosen decision.
-
-
-## 76. The docs were two audits behind the tree, and the first Linux run found what Windows could not (2026-10-28)
-
-The NF-08…NF-26 work was finished but never packaged, and its front matter had stopped tracking it. The
-README's NovaForge table ended at **NF-09** while the tree shipped **NF-26**; its headline suite size still
-read **3,325 passed / 12 skipped / 2,102 subtests / 108 files** against a tree that reports **5,963 / 1 /
-3,847 / 148**; `docs/STATUS.md` stopped at NF-15 and its "Next Work" section still described the decision
-pipeline as the missing link, four phases after it shipped. All of that now matches the tree, and every
-added row carries the phase's own honest verdict rather than a uniform tick — NF-13A stays *partially
-verified*, NF-23…NF-26 stay **PARTIAL PASS** with **B-01/B-02** spelled out, and the limitations list says
-plainly that no real game has been played, that embedding is refused rather than forced, that graphical HUD
-features are unsupported by construction, and that capture is Windows-only. `docs/NOVAFORGE_VERIFICATION.md`
-keeps its NF-01…NF-06 audit text standing and was only extended (Appendices A–E), because rewriting a
-historical report to look better is the failure mode these documents exist to prevent.
-
-Packaging it meant running the CI jobs where CI runs them. Both mypy views had been reported clean —
-because both had been run **on Windows**, where typeshed declares `ctypes.windll` and `ctypes.WINFUNCTYPE`.
-From Linux, the native view reported **5 errors in 3 files** (`gui/theme.py`, `novaforge/embedding.py`,
-`novaforge/launcher.py`): every one a Windows-only attribute behind a guard a type checker cannot narrow —
-`try/except`, an `os.name == "nt"` test, and the injectable `platform_supported` property. The fix is the
-codebase's own documented idiom: `telemetry/hardware.py` already explains that only a literal `sys.platform`
-comparison lets the checker narrow both views, so `theme.py` and `launcher.py` now guard that way (an early
-return each, identical behaviour — both already answered `True` off Windows). `Win32WindowApi` keeps its
-injectable platform, which `sys.platform` cannot express, so its three reads go through one documented
-`_windll()` helper and a `getattr(ctypes, "WINFUNCTYPE")`. **No `# type: ignore` and no widened override**;
-a suppression would have hidden the next Windows-only read in the same file.
-
-The first complete Linux run then had exactly one failure, and it was worth having: the approved-command
-planner test ran `python -c print(42)`, and a stock Ubuntu image has no `python`, only `python3`, so the
-step failed and the test asserted `COMPLETED` against `FAILED`. The product was fine; the test was not
-hermetic — it was asserting that the host has a python alias rather than that an approved step runs and its
-stdout is captured. Both it and its refusal sibling now build the command from `sys.executable`, with the
-assertions untouched.
-
-**Measured on the Linux tree** (Ubuntu, Python 3.12, editable `.[dev]` install — the `test` job's
-environment): full suite **5,722 passed / 242 skipped / 3,791 subtests / 0 failed** in **961.45 s**; before
-the test fix it was **1 failed / 5,721 passed / 242 skipped**, that single failure being the one above.
-`mypy src` and `mypy src --platform win32` both clean over **454 files** from Linux,
-`docs/API.md` in sync, `test_planner_phase4.py` **67 passed / 5 subtests** on both platforms. The 242
-Linux skips are the Windows-only desktop/browser E2E modules — the same tree reports 1 skip on Windows. No
-game was launched and no gameplay input was sent; the NF-23…NF-26 verdicts did not move, because packaging
-cannot clear a live-game blocker.
+process-local trial history, and the absence of any live model-chosen decision.
+
+
+## 76. The docs were two audits behind the tree, and the first Linux run found what Windows could not (2026-10-28)
+
+The NF-08…NF-26 work was finished but never packaged, and its front matter had stopped tracking it. The
+README's NovaForge table ended at **NF-09** while the tree shipped **NF-26**; its headline suite size still
+read **3,325 passed / 12 skipped / 2,102 subtests / 108 files** against a tree that reports **5,963 / 1 /
+3,847 / 148**; `docs/STATUS.md` stopped at NF-15 and its "Next Work" section still described the decision
+pipeline as the missing link, four phases after it shipped. All of that now matches the tree, and every
+added row carries the phase's own honest verdict rather than a uniform tick — NF-13A stays *partially
+verified*, NF-23…NF-26 stay **PARTIAL PASS** with **B-01/B-02** spelled out, and the limitations list says
+plainly that no real game has been played, that embedding is refused rather than forced, that graphical HUD
+features are unsupported by construction, and that capture is Windows-only. `docs/NOVAFORGE_VERIFICATION.md`
+keeps its NF-01…NF-06 audit text standing and was only extended (Appendices A–E), because rewriting a
+historical report to look better is the failure mode these documents exist to prevent.
+
+Packaging it meant running the CI jobs where CI runs them. Both mypy views had been reported clean —
+because both had been run **on Windows**, where typeshed declares `ctypes.windll` and `ctypes.WINFUNCTYPE`.
+From Linux, the native view reported **5 errors in 3 files** (`gui/theme.py`, `novaforge/embedding.py`,
+`novaforge/launcher.py`): every one a Windows-only attribute behind a guard a type checker cannot narrow —
+`try/except`, an `os.name == "nt"` test, and the injectable `platform_supported` property. The fix is the
+codebase's own documented idiom: `telemetry/hardware.py` already explains that only a literal `sys.platform`
+comparison lets the checker narrow both views, so `theme.py` and `launcher.py` now guard that way (an early
+return each, identical behaviour — both already answered `True` off Windows). `Win32WindowApi` keeps its
+injectable platform, which `sys.platform` cannot express, so its three reads go through one documented
+`_windll()` helper and a `getattr(ctypes, "WINFUNCTYPE")`. **No `# type: ignore` and no widened override**;
+a suppression would have hidden the next Windows-only read in the same file.
+
+The first complete Linux run then had exactly one failure, and it was worth having: the approved-command
+planner test ran `python -c print(42)`, and a stock Ubuntu image has no `python`, only `python3`, so the
+step failed and the test asserted `COMPLETED` against `FAILED`. The product was fine; the test was not
+hermetic — it was asserting that the host has a python alias rather than that an approved step runs and its
+stdout is captured. Both it and its refusal sibling now build the command from `sys.executable`, with the
+assertions untouched.
+
+**Measured on the Linux tree** (Ubuntu, Python 3.12, editable `.[dev]` install — the `test` job's
+environment): full suite **5,722 passed / 242 skipped / 3,791 subtests / 0 failed** in **961.45 s**; before
+the test fix it was **1 failed / 5,721 passed / 242 skipped**, that single failure being the one above.
+`mypy src` and `mypy src --platform win32` both clean over **454 files** from Linux,
+`docs/API.md` in sync, `test_planner_phase4.py` **67 passed / 5 subtests** on both platforms. The 242
+Linux skips are the Windows-only desktop/browser E2E modules — the same tree reports 1 skip on Windows. No
+game was launched and no gameplay input was sent; the NF-23…NF-26 verdicts did not move, because packaging
+cannot clear a live-game blocker.
 
 ## 2026-11-28 — Extras 1 and 2 in the NovaMarket desk
 
@@ -5891,3 +5891,459 @@ tree.
 - Zoom enlarges a scrollable scene instead of cropping it; every building is reachable at 160 %.
 - Tests 62 → 69 (all passing); production build clean; six viewports with 0 overflow, 0 label collisions, 0 clipped labels.
 - No backend, API contract, navigation target or execution path changed; nothing committed.
+
+### 2026-11-30 — C7 blocker remediation: fail-closed readiness and paper-portfolio selection
+
+- Investigated the stale BSE quote: `RELIANCE.BO` maps correctly to BSE (INR,
+  Asia/Kolkata) and Yahoo `.BO` is a declared 900 s delayed feed. The 09:20:03
+  probe ran 5 minutes after the open, before any delayed Monday print existed, so
+  Friday's 15:59:58 close read as 65.33 h old. A read-only re-probe at 09:35 and
+  09:59 returned current prints (900.46 s old at 09:59). No mapping, cache or
+  timestamp fabrication was involved; NM-08's 24 h limit was not lowered.
+- Added one validated portfolio-selection door:
+  `AutonomyStore.set_portfolio_ids` refuses while the runtime is not
+  disabled/unleased, rejects blank/duplicate ids, and touches only
+  `portfolio_ids_json`, `config_version` and `updated_at`;
+  `autonomy/portfolio_config.py` validates active/paper/INR/funded/horizon and
+  single-exchange isolation, and refuses ambiguity. Applied to both isolated
+  stores (XNSE `pf_7ab7772f077b63516f76`, XBOM `pf_e0f549adee684a9f8a56`) with
+  byte-identical backups and sha256 before/after; no capital change.
+- Replaced the fail-open gate with `autonomy/readiness.py` (mandatory-only
+  aggregation: PASS required, mandatory WARN needs a written justification,
+  NOT RUN/BLOCKED/FAIL block, unknown status → BLOCKED, missing required check →
+  BLOCKED, every unmet item named) and `novamarket/preflight.py` (per-exchange
+  C7 prerequisites: session, isolation, paper venue, instrument identity,
+  portfolio selection/validity/association, quote timestamp/freshness, NM-08
+  age, completed bar, strategy/risk/execution config, clean lifecycle,
+  idempotency scope, provider and no-real-money checks).
+  `scripts/c7_preflight.py` runs it read-only; `scripts/c7_select_paper_portfolios.py`
+  performs the backed-up selection.
+- Tests: added `tests/test_c7_readiness.py` (34) including the historical
+  20 PASS / 3 NOT RUN / 2 WARN fixture, which now yields `ready=false`. Group A
+  164 passed; group B 358 passed / 1 skipped / 132 subtests; mypy clean in 733
+  files (both views); ruff clean on changed files; `git diff --check` clean.
+- Revalidation: `ready=true`, 34/34 mandatory PASS, store sha256 unchanged by
+  the gate. No runtime, lease, cycle, order, fill, position or market-close
+  acceptance; no commit/push/deploy. C7 remains NOT VERIFIED and Stage C OPEN.
+
+## C7 full-day acceptance timing revalidation — 2026-11-30
+
+Selected 2026-12-01 as the next common eligible full session after the 30 November session had opened. Read-only preflight at 10:29:53 IST returned 34 mandatory PASS while the exchanges were open; this is not campaign-date authorization evidence. Code inspection confirms `calendar_coverage` fails and `quote_freshness` blocks while the market is not open, so the required pre-09:15 gate cannot pass. Preserved fail-closed behavior; no runtime, lease, cycle, order, fill, position, or Stage D work. C7 remains NOT VERIFIED and Stage C OPEN. Detailed evidence: `tmp/stage_c_c7_full_day_acceptance_2026_12_01/`.
+
+## 2026-11-30 — autonomous NSE/BSE session orchestrator
+
+Implemented the daily lifecycle the Stage C C7 campaign lacked:
+
+- `autonomy/market_status.py`: ten explicit market states with permitted
+  actions and legal transitions; official special-session, changed-timing,
+  emergency-closure, halt and per-exchange holiday notices; conflicting notices
+  fail closed.
+- `autonomy/authorization.py`: recurring, paper-only, scoped, revocable grant
+  with configuration fingerprints; missing/expired/revoked/scope-change blocks.
+- `autonomy/orchestrator.py`: classify → premarket → authorize → prepare →
+  activate at/after 09:30 → supervise → close → reconcile; deterministic action
+  claims, restart-safe phase recomputation, 20-minute late-start floor.
+- `autonomy/store.py` schema v6 and `preflight.py` staged readiness A–E.
+- `scripts/c7_session_orchestrator.py`: status/plan/tick/serve/authorize/revoke/
+  notice; `serve` owns runtimes and renews leases.
+
+Verified against copies of both acceptance stores: premarket Stage B passes,
+activation is refused without authorization, a verified holiday is classified
+`NON_TRADING_DAY` with no prechecks. No runtime started, no lease, cycle, order,
+fill or position created. 351 focused tests + 58 new tests pass; mypy clean in
+736 files. C7 remains NOT VERIFIED; Stage C OPEN; Stage D not started.
+
+## 2026-11-30 — ranked universe, prediction workspace, manual paper trading
+
+- `universe/ranking.py`: deterministic per-exchange scoring over NM-14 board
+  rows; eligibility (identity, exchange, price, data state, history, timestamp,
+  analytics) before scoring; no future bars; short lists reported, never padded.
+- `universe/store.py` + `universe/service.py`: append-only ranking runs,
+  operator selections and combined-universe snapshots; duplicate prevention by
+  exchange instrument id; a ranked instrument selected by the operator gains a
+  source label instead of a second row.
+- `manual.py`: preview (price, quote time, session, portfolio, fees, NM-08) and
+  confirmed submission as a `man_` proposal through the same NM-10 executor.
+- `execution/engine.py`: additive `proposal=` so a manual proposal uses the one
+  validation path. `service.py`: universe accessors, manual accessors and the
+  AT-02 universe scoping seam.
+- UI: Top 20 / Bottom 20, Manual Trading and Prediction Workspace pages.
+
+Verified live against a copy of the XNSE acceptance store; acceptance stores
+themselves remain byte-identical. No order was filled: NM-08 refused the manual
+BUY because the only forecast was neutral. That refusal is the correct outcome,
+not a defect to work around.
+
+## 2026-11-30 — persistent, OS-supervised paper service
+
+- Moved `Campaign` and its helpers from `scripts/c7_session_orchestrator.py`
+  into `autonomy/campaign.py`; the script kept its CLI and `serve` now delegates
+  to `HostService`, reusing the same campaign, runtimes and authorization paths.
+- Added `novamarket/host/`: validated config, OS-held lock, service SQLite state
+  and append-only journal, queued controls, heartbeat/staleness classification,
+  crash recovery, missed-schedule scan, native installation for Task Scheduler,
+  systemd and launchd, seven HTTP helpers and a CLI.
+- Added `Campaign.shutdown/recover/status` helpers and one idempotent post-close
+  `_ingest` hook using the existing official bhavcopy importers. Deferred before
+  18:00 IST, at most three attempts with 15-minute backoff, one claim per
+  exchange/trade date.
+- Added `paper_runtime.py` so the autonomy package keeps its no-financial-engine
+  import boundary while authorization scopes still fingerprint the execution
+  configuration.
+- Added seven `/market/service/*` routes, the Service page and navigation, plus
+  `tests/test_novamarket_host.py` (15 tests).
+
+Live on copies of the Stage C stores: start, duplicate refusal, restart, forced
+kill and recovery, non-admin task install/run/uninstall, boot-install refusal
+with the exact elevated command, UI Start/Stop, and real NSE/BSE ingestion with
+provenance. Acceptance stores stayed byte-identical. No grant was created and no
+full session ran; logon/boot survival and a full authorized day remain NOT
+VERIFIED. Full API suite stalled in an unrelated CORS test; targeted route tests
+passed. C7 remains NOT VERIFIED; Stage C OPEN; Stage D not started.
+
+## 2026-12-01 — extras final acceptance campaign
+
+- `companion/store.ts`: while a verified success is in its 6.5 s notification hold, every live event is recorded in the timeline but none can replace the confirmation. This fixed a real race where a background `data source unavailable` event changed SUCCESS to ERROR before the hold ended. The rule covers neutral, active and failure events; new work still enters through observed request activity.
+- `companion/Companion.tsx`: the transcript scrolls on a richer message signature (pending state, text length, fact count), so the result and facts that arrive after a pending answer are visible instead of clipped below the conversation fold.
+- `index.html`: a self-contained SVG favicon removes the `/favicon.ico` 404 from Chromium/Edge console output.
+- Runtime evidence on the current source: discovery ANALYZING at 299 ms → SUCCESS `cyc_879e3132e2b24831` at 47.8 s, stable at 1.0/3.0/5.05 s; watchlist rename EXECUTING at 282 ms → SUCCESS `wl_9a4e1a7b66337011` at 3.46 s, stable at 1/3/6 s, then restored to `Discovery candidates`. Dialog focus, 390×844, reduced motion and the eight-state contract re-checked.
+- Atrium at six viewports: 0/8 labels outside the SVG, including 390×844 (390/390 page width). 1366×768 scrolls the page to 1170 px intentionally; the map frame itself does not scroll at 100%. Zoom, selection, keyboard, loading and failure re-exercised.
+- Combined: one `/events/session`, one `/events/stream` and one `/market/overview` before, during and after five workspace opens; no console/page errors; Edge clean after the favicon fix. Firefox NOT VERIFIED (Playwright attachment failure).
+- Focused suite `node --test tests/extras.test.ts`: **95 pass**; `npm run build`: **exit 0** with only existing warnings. Full repository suite and deployment not run.
+- Acceptance: Extra 1 PARTIAL, Extra 2 PARTIAL, combined PARTIAL pending operator visual sign-off. Reports: `EXTRA1_NOVA_COMPANION_FINAL_ACCEPTANCE_REPORT.md`, `EXTRA2_ATRIUM_FINAL_ACCEPTANCE_REPORT.md`, `EXTRAS_COMBINED_INTEGRATION_ACCEPTANCE_REPORT.md`; evidence in `docs/evidence/extras-final-2026-11-30/`.
+
+## 2026-12-05 — NovaMarket remaining milestones closure
+
+- Real XGBoost/LightGBM training and 5d inference on RELIANCE/AARTIIND, with chronological 75/22/27 and 76/22/28 splits, persisted forecast contracts and a browser-visible research-only warning. Both models fail their own promotion gate (coverage 29.6–46.4%, direction 0–21%, MAE worse than ARIMA), recorded as a provisional model rather than a success claim.
+- Fixed a high-severity persistence defect: gradient lifecycle ids were instrument+horizon, colliding with `UNIQUE(lifecycle_id, stage)`, so every forecast after the first was dropped while API/UI reported success. Lifecycle ids now include the immutable forecast id; LSTM/ensemble received the same correction; POST fails on `persisted:false`; regression asserts two stored forecasts. Browser history showed two rows after the fix.
+- Added a real manual preview→confirm→NM-08→NM-10→fill→portfolio/ledger integration test and an idempotent replay test. Full manual/execution/universe suite: **108 passed**. A live browser attempt on the closed weekend exchange correctly returned `422 EXCHANGE_CLOSED` and created nothing.
+- Wallet reconciliation: 18 wallets / 21 transactions / 42 entries, ledger sum zero, no balance mismatch. Reversible canonical mapping verified and rolled back under both `portfolio_books` and `operator_only`; live consolidation remains blocked on operator classification/allocation. Dashboard/wallet now label the aggregate as unconsolidated.
+- Fixed an audit logger race: append/prune/read are serialised and a failed retention rewrite no longer claims a durable record was lost. Post-restart audit: 5,000 records, 0 write failures.
+- Product walkthrough: 19 routes, no unexpected page exception on fresh reload (only the deliberate closed-session 422), no horizontal overflow at 390×844, API restart preserved orders/fills/ledger/portfolios/forecasts, health `ok`. Three DevTools `500` entries from the restart window were not reproduced and are absent from API logs.
+- Final checks: predictions **279 passed**, API suite **66 passed / 351 subtests**, wallet **83 passed**, market data **62 passed / 2 skipped**, audit **28 passed**, web build passed. Verdict **CONDITIONALLY ACCEPTED**; open-session browser fill and operator wallet decision remain.
+- Evidence: `docs/evidence/novamarket_predictions/`, `novamarket_paper_trading/`, `novamarket_wallet/`, `novamarket_product_acceptance/`; closure report `NOVAMARKET_END_TO_END_ACCEPTANCE_REPORT.md` §18.
+
+## 2026-12-05 — operator acceptance closure preparation (uncommitted)
+
+- Added three read-only operator tools: `scripts/wallet_classification_report.py`
+  (SQLite `mode=ro` + `PRAGMA query_only=ON`), `scripts/open_session_preflight.py`
+  (GET-only readiness/gate) and `scripts/evaluate_persisted_forecasts.py`
+  (target-session daily-bar evaluation, no later-bar substitution). Ruff and
+  mypy are clean on all three.
+- Wallet decision sheet: 16 unapproved decisions across 8 books, 6 acceptance
+  wallets, clearing and the synthetic position. Verified Core ₹20,000 operator
+  paper capital; marked ₹117,998.32 acceptance book cash, ₹180,000.00 acceptance
+  residuals, the ₹1,000,000 Swing clearing allocation (authority unconfirmed)
+  and the ₹2,000.90 stale `XNSE:ACCEPT` position **UNCLASSIFIED**. Consolidation
+  remains BLOCKED; no cash moved.
+- Preflight on the closed Saturday: `READY_MARKET_CLOSED`, 13 PASS / 2 WARN / 0
+  FAIL; `--require-open` exits 1 with `session.state`. No order previewed or
+  submitted. The AARTIIND quote is stale from 2026-11-05 and must be rechecked
+  Monday; runbook added in `NOVAMARKET_OPEN_SESSION_PREFLIGHT.md`.
+- Forecast correction: the persisted 5d records target **2026-12-11**, not
+  2026-12-09. All three are `PENDING_TARGET_NOT_REACHED`; no outcome fabricated.
+  Models remain research-only. Procedure in
+  `NOVAMARKET_FORECAST_EVALUATION_PROCEDURE.md`.
+- Frontend build passed (11.46 s). Store unchanged after read-only runs:
+  18 wallets / 21 transactions / 42 entries, ledger sum ₹0. Verdict remains
+  **CONDITIONALLY ACCEPTED**; 13-section report at
+  `NOVAMARKET_OPERATOR_ACCEPTANCE_CLOSURE.md`. No commit or push.
+
+## 2026-12-06 — next open-session preparation (uncommitted)
+
+- Extended `scripts/open_session_preflight.py` with an official NSE/BSE 2026
+  calendar gate, a 16-row classification/ACCEPT check, an exact per-order
+  approval file gate keyed to the preview fingerprint, and the before/after
+  ledger and portfolio expectation. The gate also enforces the Core portfolio,
+  RELIANCE, buy, quantity 1, market type, the INR 1,500 cap, allowed actions,
+  Core retention confirmation, operator role and an ISO timestamp; a temporary
+  valid file returned `READY_FOR_OPEN_SESSION`, while mismatched/over-cap files
+  were rejected. `ruff` and `mypy` are clean.
+- Official calendar: NSE circular 172/2025 and BSE's 2026 equity list both show
+  **Monday 2026-12-07** as a scheduled session with no holiday. Continuous
+  09:15–15:30 IST; recommended window 09:20–15:10. Scheduled is not open; the app
+  still reported `weekend`.
+- Preflight: `READY_MARKET_CLOSED`, **18 PASS / 3 WARN / 0 FAIL**, execution
+  readiness `BLOCKED_PENDING_OPERATOR_APPROVAL`. `--require-open` correctly
+  returned `BLOCKED` on `session.state` and `operator.approval`.
+- Authorised market-data refresh: 2 instruments succeeded, **1 AARTIIND quote**
+  inserted (stale 443.30 from 2026-11-05 → **449.00** at 2026-12-04T09:59:59Z),
+  1 RELIANCE duplicate, **4 bars** inserted, 0 provider failures. RELIANCE is
+  1,341.60 at 2026-12-04T09:58:41Z. No order/cash/ledger write; counts remain
+  18 wallets / 21 transactions / 42 entries / 1 order / 1 fill, ledger sum 0.
+- Exact scenario: Core `pf_769a851683bb48ff494a`, BUY 1 `XNSE:RELIANCE` market,
+  fingerprint **`prev_d23e7f0c2297feaa36f4`**, max notional **INR 1,500.00**.
+  Cancellation: separate limit BUY 1 at **1,274.50**. All 16 wallet decisions
+  remain unapproved and every proposal `applied=false`; Core retention is still
+  unsigned; `operator-approval.json` is absent.
+- Browser surface: the existing 5174 Vite proxies to its default 8011 and
+  returned HTTP 500 for `/market/portfolios`; it was left untouched. A second
+  acceptance Vite on **5175** with `NOVAMARKET_API_ORIGIN=http://127.0.0.1:8035`
+  returns 200 for portfolios, manual instruments and holdings. The 5174 instance
+  is not evidence-valid.
+- Manual fill and idempotent replay tests: **2 passed**. The live browser fill
+  and cancellation remain the only session gates. No commit, push, deploy,
+  reset, clean, stash or revert.
+
+## 2026-12-09 — Wallet consolidation, funding gate and official catch-up
+
+- Imported the 2026-12-09 official NSE and BSE bhavcopy through the validated
+  importers: XNSE 2,969 source rows, SHA-256 `7339d2d1…1a4a`, close ₹1,324.90;
+  XBOM 5,093 rows, SHA-256 `c423f01a…b281`, close ₹1,321.20. Target bar per
+  exchange inserted once; duplicate/conflict/rejected zero; both actions
+  `passed`. The importer also registered the expected prior 2026-12-07 session
+  at one bar per exchange. Financial snapshots before and after the import and
+  API restart are identical.
+- Added wallet role classification (`primary_operator`, `user`, `portfolio`,
+  `clearing`, `acceptance`, `service`, `system`) and `purpose=funding|operator`
+  filters. The live funding list is one primary wallet at ₹0.00; acceptance,
+  clearing, portfolio, service and system accounts are not normal funding
+  choices. A second primary operator wallet is rejected.
+- Portfolio funding now checks source eligibility and the selected wallet's own
+  balance **before** creating the book wallet. Insufficient funding leaves no
+  new wallet or portfolio; no cross-wallet borrowing is possible. The
+  historical orphan `pfw_ea1d3e0018166d579b38` is preserved, not deleted.
+- Found and fixed a live reporting defect during UI acceptance: summing initial
+  capital produced ₹10,40,000 and counted Core's ₹20,000 transfer to the
+  long-term book twice. The overview now reports **operator capital** ₹20,000
+  (primary cash + operator-funded book value), **allocated operator capital**
+  ₹20,000, **unallocated cash** ₹0 and **clearing-funded paper capital**
+  ₹10,00,000; total paper capital is ₹10,20,000. Initial capital remains a
+  separate per-book label.
+- Added backend `funding_kind`/`funding_label` provenance and `is_test` on
+  portfolio rows, derived from the persisted funding-wallet role. The normal
+  workspace summary now reports 3 books and excludes the six acceptance books;
+  the raw API keeps them with `is_test=true` for diagnostics. Normal portfolio
+  pages filter them out.
+- Consolidated the wallet page around one primary operator wallet and isolated
+  diagnostic view; funding dialog uses `purpose=funding`, paise validation,
+  available/remaining amounts and a disabled submit when unavailable. Hid the
+  floating Nova companion at phone widths because it covered wallet cards; the
+  sidebar dock remains. The book/allocation grid is full-width, and the swing
+  route alias resolves to `medium_term`.
+- Live refusals: ₹1 from the ₹0 primary wallet and a portfolio-book source both
+  returned `422`; wallet, portfolio, ledger and status were unchanged. No
+  successful live funding, merge, delete, transfer or migration was performed.
+- Host **12808** remained running with a fresh heartbeat (6.75 s at 04:59Z) and
+  no `next_operation`. At 10:29 IST on 2026-12-10 both exchanges were OPEN,
+  both authorizations `MISSING`, `activation_ready=false`; no runtime, order,
+  fill or authorization action occurred. The real session remains **PENDING**.
+- Checks: wallet/portfolio/API **206 passed + 375 subtests**; Node **17
+  passed**; focused mypy clean; frontend build exit 0; `git diff --check` exit
+  0. Recorded in
+  `tmp/wallet_portfolio_and_market_data_remediation_2026-12-09/final-tests.log`.
+  No commit, push, deploy, reset, clean, stash or revert.
+
+Report:
+[WALLET_PORTFOLIO_AND_MARKET_DATA_REMEDIATION_2026-12-09.md](WALLET_PORTFOLIO_AND_MARKET_DATA_REMEDIATION_2026-12-09.md).
+
+## 2026-12-10 — Autonomous cycle live health audit (read-only)
+
+**Result: FAIL / NOT AUTONOMOUS.** No code was changed, no host was started or
+stopped, no ingestion was triggered, no financial operation was made and no
+authorization was created. The audit used the live API on 8035 and the real UI
+on 5175, plus the two exchange stores and the API/PM stores.
+
+- The host (PID 12808, `svc_12808_1796831019`) was alive with a 13.5 s
+  heartbeat and the lock held. The API (PID 41632, instance `ddb9e766...`) had
+  started at 10:12:31 IST. A separate remediation session restarted the API at
+  10:01 and 10:12; the audit did not restart it. The PM count and the runtime
+  owner changed during the audit because of that session.
+- XNSE and XBOM both reached OPEN but stayed `awaiting_authorization`. Their
+  authorizations were `MISSING`; 161 blocked authorization events per exchange
+  were persisted. Fail-closed behavior was correct. No activation, no order and
+  no lease were created.
+- Premarket ran late: XNSE 09:42:49 IST, XBOM 09:44:03 IST, against a 09:00
+  target and a 09:15 open. The actions were recorded `ready` with no lateness or
+  missed-window marker. The cause of the gap is not recorded.
+- The monitoring runtime failed after 55 s and 63 s cycles against a 60 s lease.
+  The latest cycle `mon_38699e3...` failed at 10:14:26 IST with
+  `DISCOVERY_PROVIDER_FAILURE` and the message `the runtime lease is missing,
+  expired or owned by another process`; the runtime stayed `degraded` with
+  `recovery_required=true`. The persisted `autonomy_runtime` row still said
+  `running` with an empty error, while the API computed `degraded`; Discovery
+  showed `ENGINE Ready`. This state split is recorded as a defect.
+- PM had 47 cycle rows and 55 decisions. The latest was 10:02:31 IST; the
+  previous was 2026-12-09 21:47:17 IST, a 12 h 15 min gap while the API was
+  down. PM is hosted by the API runtime (`hosted_by=novamarket_runtime`) and
+  stopped with `lease_valid=false`; it is advisory-only and made no financial
+  mutation. The decision pipeline last ran on 2026-12-08; it had 0 signals and
+  0 decisions today, while the Service card still said `Decision Completed`.
+- The official 2026-12-09 NSE/BSE catch-up was complete at 16:15:29Z (1 bar per
+  exchange, 0 duplicate/conflict/rejected). The host stores have one instrument
+  per exchange. The API store has 4,949 instruments and 150 daily bars for
+  2026-12-09. They are separate databases, so the official close did not feed
+  the ranking and decision store. Rankings were 101/102 eligible, with full
+  combined Top/Bottom 20 and 0 BSE-source selections. The last full cycle was
+  2026-12-09T15:01:32Z; the daily-bar feed was stopped.
+- The earlier string-comparison count of 609 invalid OHLCV bars was a false
+  positive: the columns are TEXT. Re-checking with `CAST(... AS REAL)` found 0
+  invalid, 0 future and 0 duplicate bars. All currencies are INR. The corrected
+  result is the one recorded.
+- Wallet: 20 wallets, 46 ledger entries, signed sum 0 and every wallet
+  difference 0. The 2026-12-09 999M paper withdrawal and 20k long-term funding
+  are balanced. The orphan `pfw_ea1d3e0018166d579b38` remains; wallet and ledger
+  rows have no actor, and `data/audit/audit.jsonl` has no 2026-12-09 entries.
+- UI: the Service, PM and Wallet headers showed `CONNECTING` / `SESSION
+  UNKNOWN` while the body showed Running/OPEN; Service showed `Consistent` with
+  0 valid leases and `Decision Completed` from 2026-12-08; Discovery showed
+  Ready after a failed cycle. The Markets page auto-ingests on view, so the
+  audit's page load caused one-instrument `session_ui` refreshes (disclosed).
+  There was no horizontal overflow at 1440×900 or 390×844.
+- Checks: focused pytest **517 passed, 2 skipped, 382 subtests** in 431.54 s;
+  AT/live-ops **192 passed, 2 subtests** in 110.97 s; mypy **failed** with 2
+  errors in `universe/service.py`; frontend build and `git diff --check` passed.
+  The full suite was not run.
+
+Reports:
+[AUTONOMOUS_CYCLE_LIVE_HEALTH_AUDIT_2026-12-10.md](AUTONOMOUS_CYCLE_LIVE_HEALTH_AUDIT_2026-12-10.md),
+[AUTONOMOUS_CYCLE_DEFECT_REGISTER_2026-12-10.md](AUTONOMOUS_CYCLE_DEFECT_REGISTER_2026-12-10.md),
+[AUTONOMOUS_CYCLE_REMEDIATION_PLAN_2026-12-10.md](AUTONOMOUS_CYCLE_REMEDIATION_PLAN_2026-12-10.md).
+Evidence: `tmp/autonomous_cycle_live_health_audit_2026-12-10/`.
+
+## Wallet and portfolio final acceptance — 2026-12-10 (uncommitted)
+
+- Completed an authorized ₹1,000.00 simulated funding round trip through the
+  active primary wallet: deposit, create/fund book, reconcile, close/release,
+  withdraw. All four API calls returned 200; primary and book ended at zero and
+  issuance returned to its starting balance. Ledger 46→54 entries, signed sum 0;
+  no clearing or acceptance account funded the test.
+- Found and fixed the close provenance defect: `portfolio_capital` recorded the
+  `pf-release-<id>` idempotency key instead of the real wallet transaction ID.
+  Future closes store the real ID; a regression test pins it. The existing test
+  row was not edited.
+- Excluded closed books from `wallet_overview()` and the normal portfolio lists;
+  raw history remains. Added Node/Python regressions for closed/test filtering.
+- Proved the orphan `pfw_ea1d3e0018166d579b38` is a zero-balance artifact from the
+  old wallet-before-portfolio creation order; retained without mutation.
+- Fixed the 390 px chart: measured container width, mobile left margin, no area
+  fill for a single stored point. Exact 390×844 and 1440×900 captures show no
+  page overflow; one active book on each portfolio route.
+- December 10 real-session acceptance remains blocked: 0 authorizations, 0
+  session-state rows, market closed, latest cycle `OUTSIDE_TRADING_SESSION`.
+  Operator visual sign-off remains pending. No commit, push or deployment.
+
+Report: [WALLET_PORTFOLIO_FINAL_ACCEPTANCE_2026-12-10.md](WALLET_PORTFOLIO_FINAL_ACCEPTANCE_2026-12-10.md).
+Evidence: `tmp/wallet_portfolio_final_acceptance_2026-12-10/`.
+
+## 2026-12-10 — Autonomy core remediation (NM-AUD-01..04)
+
+- **NM-AUD-01.** `AutonomyRuntime` now starts a daemon lease-keeper thread on
+  `start()`/`resume()` and stops it on `stop()`/`recover()`/`close()`. It renews
+  the same owner/token every `max(0.05, min(lease/6, 10))` seconds. The API
+  heartbeat calls the same `renew_or_recover()` as a fallback. One bounded
+  recovery is allowed after expiry, with a `max(2 s, lease/2)` backoff. The
+  store persists `degraded`/`running`, reacquires only the same owner/token,
+  interrupts cycles older than `max(300 s, 5×lease)` and clears dead active
+  pointers. The host journal writes one `lease.renewal_failed` per transition
+  and one `renewal_recovered`. The lease remains 60 seconds; the lifecycle is
+  the fix.
+- **NM-AUD-02.** Added `pm_scheduler_lease` and
+  `PortfolioManagementScheduler`. It starts with `start_runtime`, owns a
+  180-second lease, renews every 30 seconds, and catches up at most three
+  missed hourly slots with `scheduled:<slot>` idempotency keys. It waits for an
+  expired foreign lease instead of exiting. PM is no longer called by the
+  autonomy tick; the autonomy lease is not a PM gate. All paths remain
+  advisory-only.
+- **NM-AUD-03.** Added a 3,600-second cycle-age guard,
+  `MONITORING_CYCLE_STALE`, and persisted `decision_status`,
+  `decision_current`, `decision_reason`, `last_decision_at`, `data_as_of` and
+  `source_cycle_id`. A completed run is current only for the latest non-stale
+  completed cycle. The Autonomy, Discovery, Service and PM pages read the
+  persisted fields; no optimistic success label remains.
+- **NM-AUD-04.** Added `OfficialBarBridge`: read-only source, official-provider
+  allowlist, same bar id/provider/timestamps, no overwrite, append-only ledger,
+  dry run by default. Only referenced instruments are created. No boot import
+  and no live import were performed.
+- **Live read-only check at 17:21–17:26 UTC.** The 8035 API was not listening;
+  a separately started 8011 preview ran the modified code. Autonomy was running
+  with a valid lease. Decision status was `blocked` with
+  `"the latest monitoring cycle is stale (200167s old; limit 3600s)"`,
+  `last_decision_at=2026-12-08T09:45:29Z`, source cycle
+  `mon_84e2639e291e4b369f092dfcd0567e35`. PM had 50 cycles and
+  `scheduled_last_catchup_count=3`; three cycles were written at
+  `16:42:58Z`. The preview process then exposed the one-shot PM acquisition
+  defect against the expired lease from process 40040; the retry loop is now in
+  source but not in that process.
+- **Checks.** Focused pytest **247 passed, 5 subtests**; API subset **17
+  passed, 343 subtests**; mypy **clean, 300 files**; frontend build exit 0;
+  `git diff --check` exit 0. The full repository suite was not run because the
+  changes are confined to autonomy, PM, decision, market-data bridge and their
+  API/UI surfaces.
+- **Financial state.** No financial endpoint was called. Read-only counts:
+  21 wallets, 54 ledger entries, 10 portfolios, 1 position, 1 order, 1 fill,
+  13 decision runs, 84 proposals. This differs from the 04:59 audit snapshot
+  (20 wallets, 46 entries); the difference is outside this source work and is
+  not attributed to it. NSE/BSE authorization remains MISSING.
+- **Verdict.** Software PASS; isolated acceptance PASS; live host acceptance
+  **NOT VERIFIED**. A fresh host/API start is still required.
+
+Reports: `AUTONOMY_CORE_REMEDIATION_2026-12-10.md`,
+`AUTONOMY_CORE_DEFECT_REGISTER_2026-12-10.md`,
+`AUTONOMY_CORE_ACCEPTANCE_2026-12-10.md`. Evidence:
+`tmp/autonomy_core_remediation_2026-12-10/`.
+
+## 2026-12-13 — NovaMarket notification implementation (Phase 3)
+
+Implemented durable notification history and read/unread state, authenticated history/read/preferences/health APIs, per-channel consent with safe defaults, a Notifications page history panel with filters and pagination, and click-gated browser notifications. Added a signed HTTPS webhook sender with SSRF refusal; it is not yet called from alert delivery. Preserved the Phase 1 retry, backoff, dead-letter and deduplication behavior. Evidence: 15 Python notification tests, 171 frontend tests, TypeScript and build pass. Report: `docs/NOVAMARKET_NOTIFICATION_IMPLEMENTATION_PHASE3_2026-12-13.md`.
+
+## 2026-12-13 — NovaMarket webhook integration (Phase 3.1)
+
+Wired webhook delivery into the real alert tick with the existing notification identity, consent, retry delays, dead letter and idempotency key. Added webhook endpoint/secret/category settings to the Notifications page. Added 10 webhook lifecycle and wire-security tests; 25 notification tests pass in total. Restart acceptance used two processes on one store and preserved history, read state, channels and a pending webhook. UI was built but not viewed in a browser.
+
+## 2026-12-13 — NovaMarket notification acceptance (Phase 3.2)
+
+Ran an isolated API on port 8037 across two restarts and proved through authenticated HTTP that history, unread state, preferences and a pending webhook survived. Verified the Notifications UI at 1440x900 and 390x844, including read/unread, mark-all, filters, load-more and webhook settings. Fixed stale page copy and narrow webhook inputs on mobile. 25 backend notification tests, 171 frontend tests, TypeScript and build pass.
+
+## 2026-12-13 — NovaMarket forecasting Phase 4
+
+Built a date-grouped, target-date-purged 70/15/15 evaluation framework with date-block bootstrap, confidence/abstention bands, baselines, logistic/HGB/RF candidates and feature ablation. Ran a separate binary-direction diagnostic. The 70% target was not reached (best 52.4%), and SMA-20 matched or beat every learned model; no model was deployed. 81 forecasting tests and 35 subtests pass.
+
+## 2026-12-15 — NovaMarket forecasting Phase 5 (autonomous improvement)
+
+Ran a 76-entry chronological campaign (rounds 1–4) over 1/3/5-session horizons, 124 instruments and 54 features after auditing and rebuilding the dataset. Added `forecasting/evaluation.py` with reconciled 3-class/abstention metrics, full-population per-class precision/recall, a separate directional 2×2 population, date-block bootstrap intervals and consistency checks; added 8 metrics tests and 6 dataset contract tests. Data audit found unadjusted prices with 4 split/bonus-like jumps (excluded XBOM:TECHM, XNSE:TECHM, XNSE:TRENT), 0 corporate-action rows, 125 holiday bars on 2026-01-01, unverified calendar, current-listing survivorship, no fundamentals, no usable news history and only 14 dates of one-minute bars. Locked-holdout accuracy was 40.20% / 40.05% / 40.95% (macro F1 0.368 / 0.324 / 0.327); per-class precision/recall failed 90/90 on every horizon, so `all_acceptance_passed=false`. TP/TN ≥90, coverage 100% and confusion reconciliation passed; the binary up/down diagnostic reached 52.9–56.7%. Validation was down-skewed and holdout up-skewed; 14 short/medium features have PSI > 0.2. Campaign remains OPEN, no model deployed, no production file or financial state changed, no commit or push. Checks: 89 tests + 35 subtests passed, 6 dataset tests passed, focused mypy clean, `git diff --check` exit 0. Report: `docs/NOVAMARKET_AUTONOMOUS_FORECASTING_IMPROVEMENT_2026-12-14.md`; evidence: `tmp/forecast_autonomous_improvement/`.
+
+## 2026-12-15 — NovaMarket Phase 1 final acceptance
+
+- Fixed FC-TGT in `forecasting/engine.py`.
+- Fixed duplicate React keys in `web/src/pages/Rankings.tsx`.
+- Added `heartbeat_at` to runtime status in `autonomy/runtime.py` so the Autonomy reliability view shows it.
+- Imported 209 official bridge bars into the isolated API store (idempotent re-import).
+- Evidence and verdicts: `docs/NOVAMARKET_PHASE1_FINAL_ACCEPTANCE.md`, `docs/NM_AUD_01..04_*_2026-12-15.md`.
+- Tests: autonomy group 399 passed; group 2 416 passed, 2 skipped.
+- Nothing committed or pushed.
+
+## 2026-12-15 — NovaMarket capability separation and XBOM closure (isolated)
+
+- Closed historical XBOM defects in the isolated copy: verified official BSE 2026-07-08 bar imported (225 bars / 212 sessions); 2026-11-13 and 2026-11-23 conflicts resolved with append-only verified conflict reviews and deterministic official effective reads; full-history preflight PASS and 7–11 December window COMPLETE. Production XBOM/XNSE unchanged.
+- Phase C read-only drift investigation classified the production service DB hash change as SQLite runtime metadata only (identical schema and all table rows); responsible process not conclusively proven, attribution uncertainty retained as an operational blocker.
+- Phase D isolated monitoring-only acceptance passed 29/29 checks (isolated API and host; monitoring started without execution authorization; lease renewal; deferred market-closed cycle; ingestion and execution blocked; zero orders/fills/intents/authorizations; clean shutdown; production unchanged). Limitation: market-closed run; live discovery not observed.
+- Phase E: all 71 `tests/test_novamarket_*.py` files covered in bounded/split runs — 2,300 passed, 2 skipped (live-provider tests), 466 subtests passed, 0 failed; focused XBOM/capability/C7 111 passed / 13 subtests; compileall, targeted mypy and Ruff, `git diff --check` exit 0; frontend 171 tests, `tsc` and build pass. Pre-existing full-repo mypy error (forecasting) and 3,864 Ruff findings documented, not modified.
+- Updated remediation report, defect register, acceptance README, STATUS and this log. Evidence: `tmp/capability_xbom_acceptance_2026-12-13/evidence/` (`phase_e_summary.json`, `monitoring_acceptance.json`, `full_history.json`). No production repair or process control, no commit/push.
+
+## NovaMarket Phase 1 closure (2026-12-15)
+
+- Ran isolated Autonomy and Service UI evidence on 8001/5173, then stopped those processes. Production stores were read only.
+- Regression: 7 batches over 81 test files, all exit 0 (2,619 passed, 2 skipped). Scope is not the full 232-file suite.
+- Reconciled NM-AUD-01..18 in the defect register (dated section at the end). Only 01–04 PASS. 05–18 not closed; no named regression tests exist for them.
+- Added NM_AUD-01..04 references and superseded-by notes to the two 2026-12-13 reports (text unchanged).
+- Open: production host lock is stale (PID 21804 not running); SQLite integrity not checked; Service header "RUNNING" vs card "Stopped"; ruff has 8 findings that exist at HEAD.
+
+## 2026-12-15 — NovaMarket forecasting Phase 6 (historical data foundation)
+
+Rebuilt the forecasting dataset from official NSE/BSE bhavcopy (292 requested dates per exchange → 275 verified sessions, 150 instruments, 41,093 bars, 2025-10-29 to 2026-12-09; 17 non-session weekdays rejected; NSE/BSE session sets identical). Added reusable `forecasting/data_foundation/` package: verified 2025-2026 calendar service, corporate-action adjustment (11 verified split/bonus actions on 11 exchange listings; backward adjustment with raw preserved; all 11 supported by official ex-date gaps; residual adjusted jumps ≥35% = 0; cash dividends not adjusted), bounded point-in-time universe (150 current listings; 101 official NSE listing dates; 49 BSE listing dates bounded by first observed session; 0 delisted; survivorship bias explicitly flagged), deterministic quality/effective-read policy, exact-calendar labels, 54 preserved leakage-safe features, date-grouped target-purged splits, cluster-aware evaluation helpers and baseline/NM-06 adapters. Quality checks all pass (0 invalid/quarantined, 41,093/41,093 effective, 0 stale zero-volume rows, 0 conflicts); labels audited with 0 errors (150/450/750 missing-target tail rows dropped, not shifted); split audits pass; dataset reproducible across two runs (content SHA-256 `905e4cd9...`, file SHA-256 `fbe32f62...`); Phase 5 evidence hash unchanged (`8e3f6636...`). Phase 5 PSI flags reproduced (14 features at 1/3 sessions; 4 long price features); 15 principal plus 4 newly flagged features investigated: 17 genuine regime-sensitive drift, 2 data-quality affected (`atr14_pct`, `ret60`); 19 independent raw recomputations and real-data prefix invariance pass; no leakage; no feature removed for PSI. Re-evaluated 12 fixed baselines on identical splits (train-only fit; reused-not-untouched Phase 5 holdout; 200-round date/instrument cluster bootstrap; grouped/regime/calibration reports): no model meets >70% accuracy or strict 90/90; holdout accuracy ranges 0.254-0.419 / 0.154-0.516 / 0.114-0.554; best accuracies RF 0.4194, majority 0.516, logistic 0.5541. Tests: new suite 25 passed; focused batch 163 passed + 35 subtests; focused mypy clean (11 source files), ruff and compileall pass, `git diff --check` exit 0 (CRLF warnings only). Verdict PARTIAL: data foundation validated, but point-in-time universe incomplete, holdout reused, cash dividends unadjusted, fundamentals/news absent, and targets unmet; no dedicated forecasting defect register exists. No production changes, deployment, commit or push. Report: `docs/NOVAMARKET_FORECASTING_PHASE6_DATA_FOUNDATION_2026-12-15.md`; evidence: `tmp/forecast_phase6_data_foundation/`.
+
+
+## 2026-12-15 — NovaMarket capability separation + XBOM production readiness closure
+
+Workstream A (drift attribution): read the Phase C evidence and corrected the earlier baseline claim (`prepare.py:92` forced `journal_mode=DELETE`; `f7d8...` was a conversion artifact, while raw pre-drift production was main `487ff1f1...` + WAL `5e4f8c44...`). Identified `GET /market/service/status -> host.api.status_payload -> supervisor.service_status` as the mechanism: `HostStore` opened read-write (WAL checkpoint/delete on close), then read-only `Campaign` over sorted XNSE then XBOM updated SHM read marks. Production timeline 2026-12-14 22:07:37 IST (`service .433`, XNSE `-shm .458`, XBOM `-shm .495`) matches the code path; isolated APIs were active around 22:06 and launchers were fixed at 22:09:34/39. Raw-copy reproduction (`evidence/drift_reproduction.json`) confirmed legacy vs fixed behavior. Implemented `HostStore(read_only=True)` (`mode=ro`, `PRAGMA query_only=ON`) and made `service_status` use it (missing DB returns stopped without files); added regression `test_status_does_not_checkpoint_a_wal_store`; host tests 27 passed. Exact HTTP caller/PID was unlogged (`access_log=False`) and is recorded as a caveat.
+
+Workstream B (XBOM remediation package): compared raw production copy with accepted isolated repair (production 2,058 bars/204 BSE+18 Yahoo, 1 correction, missing 2026-07-08/2026-12-10, unresolved 2026-11-13/2026-11-23; accepted 2,061 bars/207 BSE+18 Yahoo, 3 corrections, 225 bars/212 sessions). Created `tmp/production_readiness_2026-12-15/package/` with official BSE sources, deterministic fixed review clock `2026-12-15T19:00:00+00:00`, zero-write production dry-run, guarded apply and raw rollback; documented exact hashes/counts in `PRE_EXECUTION_CHECKLIST.md`. Production dry-run left target unchanged. Fresh isolated copy A: dry-run, apply hash `ecc4a694ef21acbb28f1e7909c0f8a1f36cca9f700c36e0c715cc5c599a82f21`, repeat no-op, rollback restored `e445...` + WAL `c1c5...`. Fresh copy B repeated apply/repeat; package output equals accepted repair (`package_B_vs_accepted.json`: 225/212, provider counts match, effective reads equal, reviews equal except timestamps). Financial tables unchanged (132). Production repair NOT AUTHORIZED; stop before production execution.
+
+Workstream C (market-open monitoring): prepared fresh isolated `tmp/market_open_acceptance_2026-12-16/` with accepted repaired data, isolated config/API launcher, ports 8036/5176 free, capabilities `runtime_actions=false / monitoring_actions=true / ingest_actions=false`, zero execution concepts, no credentials, no process started; all preparation/isolation checks true. Current time after close on 2026-12-15; next eligible session 2026-12-16 09:15–15:30 IST. Market-open monitoring remains NOT VERIFIED (Phase D 29/29 after-close deferred is preserved but not a pass); run `run_at_market_open.py` during the next session, no clock simulation, no production host.
+
+Integrated checks: focused XBOM/capability/C7/host/pipeline 164 passed + 13 subtests; autonomy/AT-04 56 passed; API 66 passed + 353 subtests; compileall rc 0; targeted mypy clean (3 files); targeted Ruff clean (changed project/test files and new scripts); `git diff --check` rc 0 with CRLF warnings only; no UI changes so frontend not rerun (prior 171/tsc/build preserved). Production hashes unchanged at close (`evidence/production_hashes_final.json`). Report: `docs/CAPABILITY_SEPARATION_XBOM_PRODUCTION_READINESS.md`; updated remediation report, defect register and `docs/STATUS.md`. No production writes/imports/process control/credentials/orders/fills/wallet/portfolio/authorization changes, no commit/push/deploy.
+
+## 2026-12-15 — NovaMarket Forecasting Phase 7: Evaluation Integrity & Point-in-Time Data Completion (PARTIAL)
+
+Implemented Phase 7 under `tmp/forecast_phase7_evaluation_integrity/` with Phase 5/6 evidence preserved. Workstream A: Phase 6 holdout marked reused; new holdout reserved from 2026-12-10 with status `NOT_YET_EVALUABLE` (frozen verified panel ends 2026-12-09; 0 verified panel sessions; 4 official NSE/BSE dates probed but not scored; minimum 6 sessions for 5-session horizon); manifest SHA-256 `2e07106b...`; contamination guard tested. Workstream B: versioned universe history with 566 records (150 modeled + 416 official NSE delisted metadata-only; 0 delisted in window), 98 dual-listed records, 101 official listing dates, 49 bounded BSE dates, 1,080 symbol changes (97 in window, 0 relevant), 0 lookahead violations; BSE JSON APIs HTTP 403; `is_point_in_time_complete=false`, `survivorship_bias=true`. Workstream C: 165 official NSE dividend rows expanded to 245 listing records and 243 aggregates/actions; 141/150 instruments covered; NESTLEIND 2026-07-10 Rs 5 + Rs 2 aggregated to Rs 7; 11 split/bonus + 243 dividends = 254 verified actions all price-gap supported; raw bars preserved; append-only review/correction ledger; revision/cancellation chain unavailable; 9 instruments no dividend row. Workstream D: `atr14_pct`/`ret60` Phase 5 flags traced to unadjusted action jumps; adjusted recomputation and prefix invariance pass; raw differences all explained; PSI train-vs-validation counts 27/31/30 over 0.2; target PSI 0.2438/0.3226/0.4393 and 0.2616/0.2184/0.1706; residual drift genuine regime-sensitive; no feature removed. Workstream E: fundamentals/news feasibility documented; integration disabled; no paid sources. Dataset v7: 41,093 bars, 150 instruments, 275 sessions, 54 features; 31,943/31,643/31,343 rows; all 7 quality checks pass; label/split audits pass; content SHA-256 `3764bafa5a4c033d7995c225db4ff9664026e54bbf38c1b57cc5984512a6562f`, file SHA-256 `4803adfe5272de35299cd6b4b12afd376330243c838ecd2b9f3f51f983dad4ce`; two builder runs identical; Phase 5/6 hashes unchanged. Baselines: 12 fixed models on validation only; all coverage 1.0, 0 abstentions; selected short `nm06_random_walk` acc 0.3772/macro F1 0.3522, medium `persistence` 0.3834/0.3135, long `nm06_ewma` 0.5385/0.3118; best validation accuracy majority 0.4290, `nm06_drift` 0.4745, `nm06_drift` 0.5392; no model meets 70% or strict 90/90; performance verdict FAIL; untouched holdout not scored. Checks: new Phase 7 suite 14 passed; focused batch 177 passed + 35 subtests; mypy clean (15 files); Ruff clean; compileall and `git diff --check` pass; full repository suite not rerun; no UI changes. Reports: `docs/NOVAMARKET_FORECASTING_PHASE7_EVALUATION_INTEGRITY_2026-12-15.md`, `docs/NOVAMARKET_FORECASTING_DEFECT_REGISTER.md`; updated `docs/STATUS.md`. Overall verdict PARTIAL (Gate A BLOCKED, Gate B PARTIAL, Gate C PASS bounded, D/E/F PASS, G PASS integrity / FAIL performance, H PASS). No production/trading/portfolio changes, no paid services, no commit/push/deploy.

@@ -21,6 +21,9 @@ try:
 except Exception:  # pragma: no cover - optional dev dependency
     TestClient = None  # type: ignore[assignment]
 
+from starlette.websockets import WebSocketDisconnect
+
+from novacontrol.api.auth import LocalSessionTokens
 from novacontrol.api.models import ApiSurface
 from novacontrol.api.route_consumers import ROUTE_CONSUMERS
 from novacontrol.novamarket.autonomy import (
@@ -212,7 +215,11 @@ class AutonomyRuntimeTests(unittest.TestCase):
             meta = store._conn.execute("SELECT value FROM autonomy_meta WHERE key = 'schema_version'").fetchone()
             # AT-02 adds the monitoring tables additively; the AT-01 tables stay.
             # Stage C R-02 adds the append-only control audit additively.
-            self.assertEqual(meta["value"], "5")
+            # The Stage C autonomous orchestrator adds its day state, action
+            # ledger, event stream, notices and authorization additively.  v7
+            # adds the authorization event ledger; the table set below includes
+            # it, so the version assertion must track the current schema.
+            self.assertEqual(meta["value"], "7")
             tables = {
                 row["name"]
                 for row in store._conn.execute(
@@ -231,6 +238,12 @@ class AutonomyRuntimeTests(unittest.TestCase):
                     "autonomy_monitoring_cycles",
                     "autonomy_monitoring_candidates",
                     "autonomy_control_events",
+                    "autonomy_session_notices",
+                    "autonomy_session_state",
+                    "autonomy_session_actions",
+                    "autonomy_session_events",
+                    "autonomy_authorization",
+                    "autonomy_authorization_events",
                 },
             )
         finally:
@@ -336,7 +349,12 @@ class AutonomyApiTests(unittest.TestCase):
         self.assertEqual(body["runtime_state"], "running")
         self.assertTrue(body["operator_authorized"])
         self.assertTrue(body["trading_implemented"])
-        self.assertTrue(body["orders_possible"])
+        # Monitoring is operational but financial execution is not enabled by
+        # this application shell (no scoped callback is attached).
+        self.assertFalse(body["orders_possible"])
+        self.assertFalse(body["execution_ready"])
+        self.assertEqual(body["operational_status"], "monitoring")
+        self.assertIn("monitoring", body["blocking_reason"])
         self.assertFalse(body["live_orders_possible"])
 
         status = self.client.get("/market/autonomy/status", headers=self.operator)
@@ -347,12 +365,16 @@ class AutonomyApiTests(unittest.TestCase):
         paused = self.client.post("/market/autonomy/pause", headers=self.operator, json={})
         self.assertEqual(paused.status_code, 200, paused.text)
         self.assertEqual(paused.json()["mode"], "paused")
+        self.assertFalse(paused.json()["orders_possible"])
+        self.assertFalse(paused.json()["execution_ready"])
         resumed = self.client.post(
             "/market/autonomy/resume",
             headers=self.operator,
             json={"mode": "monitoring"},
         )
         self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertFalse(resumed.json()["orders_possible"])
+        self.assertFalse(resumed.json()["execution_ready"])
         # Omitting the mode restores the paused mode rather than silently
         # downgrading (or escalating) it.
         self.client.post("/market/autonomy/pause", headers=self.operator, json={})
@@ -362,6 +384,9 @@ class AutonomyApiTests(unittest.TestCase):
         stopped = self.client.post("/market/autonomy/stop", headers=self.operator, json={})
         self.assertEqual(stopped.status_code, 200, stopped.text)
         self.assertEqual(stopped.json()["mode"], "disabled")
+        self.assertFalse(stopped.json()["orders_possible"])
+        self.assertFalse(stopped.json()["execution_ready"])
+        self.assertEqual(stopped.json()["operational_status"], "stopped")
 
     def test_running_lease_is_renewed_without_a_market_cycle(self) -> None:
         from novacontrol.novamarket.service import NovaMarketService
@@ -544,6 +569,133 @@ class LoopbackAdminKeyTests(unittest.TestCase):
         )
         self.assertEqual(configured_operator.status_code, 200, configured_operator.text)
         self.assertTrue(configured_operator.json()["operator_authorized"])
+
+    def test_admin_key_exchanges_for_an_httponly_local_session(self) -> None:
+        minted = self.loopback.post("/market/local-session", headers=self._admin_headers())
+        self.assertEqual(minted.status_code, 200, minted.text)
+        cookie = minted.headers.get("set-cookie", "")
+        self.assertIn("novamarket_local_session=", cookie)
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=strict", cookie)
+        self.assertIn("Path=/", cookie)
+        self.assertNotIn(self._ADMIN, minted.text)
+        self.assertNotIn(self._ADMIN, cookie)
+
+        # The cookie, not a page-readable credential, now opens ordinary and
+        # operator-gated routes on this loopback browser client.
+        ordinary = self.loopback.get("/market/status")
+        self.assertEqual(ordinary.status_code, 200, ordinary.text)
+
+        status = self.loopback.get("/market/autonomy/status")
+        self.assertEqual(status.status_code, 200, status.text)
+        self.assertTrue(status.json()["operator_authorized"])
+
+        started = self.loopback.post(
+            "/market/autonomy/start",
+            json={"mode": "monitoring", "reason": "local session"},
+        )
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertEqual(started.json()["mode"], "monitoring")
+        self.assertTrue(started.json()["operator_authorized"])
+
+    def test_local_session_requires_the_admin_key(self) -> None:
+        anonymous = self.loopback.post("/market/local-session")
+        self.assertEqual(anonymous.status_code, 401, anonymous.text)
+        wrong = self.loopback.post(
+            "/market/local-session",
+            headers={"Authorization": f"Bearer {self._API}"},
+        )
+        self.assertEqual(wrong.status_code, 401, wrong.text)
+
+    def test_health_identifies_the_backend_and_session_without_secrets(self) -> None:
+        health = self.loopback.get("/health")
+        self.assertEqual(health.status_code, 200, health.text)
+        body = health.json()
+        self.assertEqual(body["service"], "novamarket")
+        self.assertTrue(body["instance_id"])
+        self.assertTrue(body["build"])
+        self.assertTrue(body["origin"].startswith("http://"))
+        self.assertFalse(body["auth"]["local_session_valid"])
+        self.assertTrue(body["auth"]["admin_configured"])
+        self.assertEqual(body["auth"]["admin_credential_source"], "environment")
+        self.assertNotIn(self._ADMIN, health.text)
+
+        minted = self.loopback.post("/market/local-session", headers=self._admin_headers())
+        self.assertEqual(minted.status_code, 200, minted.text)
+        identity = self.loopback.get("/health").json()
+        self.assertTrue(identity["auth"]["local_session_valid"])
+        self.assertEqual(identity["auth"]["credential_source"], "local-session")
+        self.assertGreater(identity["auth"]["local_session_expires_in"], 0)
+        self.assertNotIn(self._ADMIN, self.loopback.get("/").text)
+
+    def test_logout_revokes_the_session_and_allows_a_deliberate_new_login(self) -> None:
+        minted = self.loopback.post("/market/local-session", headers=self._admin_headers())
+        self.assertEqual(minted.status_code, 200, minted.text)
+        self.assertEqual(self.loopback.get("/market/status").status_code, 200)
+
+        signed_out = self.loopback.delete("/market/local-session")
+        self.assertEqual(signed_out.status_code, 200, signed_out.text)
+        self.assertTrue(signed_out.json()["revoked"])
+        self.assertIn("Max-Age=0", signed_out.headers.get("set-cookie", ""))
+        self.assertEqual(self.loopback.get("/market/status").status_code, 401)
+
+        # Logout does not make the admin key worthless: a deliberate exchange
+        # restores access, but only with the credential the owner supplies.
+        again = self.loopback.post("/market/local-session", headers=self._admin_headers())
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(self.loopback.get("/market/status").status_code, 200)
+
+    def test_cross_site_write_is_refused_even_with_the_admin_key(self) -> None:
+        refused = self.loopback.post(
+            "/market/autonomy/start",
+            headers={
+                **self._admin_headers(),
+                "Origin": "https://hostile.example",
+                "Sec-Fetch-Site": "cross-site",
+            },
+            json={"mode": "monitoring"},
+        )
+        self.assertEqual(refused.status_code, 403, refused.text)
+
+    def test_websocket_refuses_anonymous_and_accepts_the_local_session(self) -> None:
+        with (
+            self.assertRaises(WebSocketDisconnect) as refused,
+            self.loopback.websocket_connect("/ws/events"),
+        ):
+            pass
+        self.assertEqual(refused.exception.code, 1008)
+
+        minted = self.loopback.post("/market/local-session", headers=self._admin_headers())
+        self.assertEqual(minted.status_code, 200, minted.text)
+        with self.loopback.websocket_connect("/ws/events") as websocket:
+            connected = websocket.receive_json()
+            self.assertEqual(connected["type"], "connected")
+
+    def test_local_session_cookie_is_refused_from_a_non_loopback_client(self) -> None:
+        minted = self.loopback.post("/market/local-session", headers=self._admin_headers())
+        self.assertEqual(minted.status_code, 200, minted.text)
+        cookie = minted.headers["set-cookie"].split(";", 1)[0]
+        remote = self.remote.get("/market/status", headers={"Cookie": cookie})
+        self.assertEqual(remote.status_code, 401, remote.text)
+        remote_mint = self.remote.post(
+            "/market/local-session",
+            headers={"Cookie": cookie, **self._admin_headers()},
+        )
+        self.assertEqual(remote_mint.status_code, 403, remote_mint.text)
+
+    def test_local_session_tokens_are_short_lived_and_revocable(self) -> None:
+        now = [1_000.0]
+        sessions = LocalSessionTokens(ttl_seconds=30, clock=lambda: now[0])
+        token = sessions.mint()
+        self.assertTrue(sessions.validate(token))
+        self.assertEqual(sessions.principal(token), "local-admin")
+        now[0] += 31
+        self.assertFalse(sessions.validate(token))
+        self.assertIsNone(sessions.principal(token))
+
+        second = sessions.mint()
+        self.assertTrue(sessions.revoke(second))
+        self.assertFalse(sessions.validate(second))
 
     def test_ordinary_auth_still_cannot_control_the_runtime(self) -> None:
         refused = self.loopback.post(

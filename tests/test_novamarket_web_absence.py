@@ -93,7 +93,7 @@ console.log(JSON.stringify(values.map(([name, value]) => ({{
         zero = self.rows["zero"]
         self.assertEqual(zero["measured2"], "0.00")
         self.assertEqual(zero["measured0"], "0")
-        self.assertEqual(zero["tone"], "positive")
+        self.assertEqual(zero["tone"], "muted")
 
     def test_signs_and_digits_follow_the_measurement(self) -> None:
         self.assertEqual(self.rows["negative"]["measured2"], "-1.50")
@@ -107,7 +107,10 @@ class WorkbenchSharedAbsenceTests(unittest.TestCase):
     def test_a_missing_momentum_score_is_not_a_zero_meter(self) -> None:
         source = _read("pages/WorkbenchShared.tsx")
         self.assertNotIn("num(value, 0)", source)
-        self.assertIn('if (!Number.isFinite(numeric)) return <span className="muted">—</span>;', source)
+        self.assertIn(
+            'if (!Number.isFinite(numeric)) return <span className="muted">—</span>;',
+            source,
+        )
 
 
 class OrderBlockAbsenceTests(unittest.TestCase):
@@ -227,9 +230,15 @@ class PortfoliosAbsenceTests(unittest.TestCase):
 class TradingAbsenceTests(unittest.TestCase):
     def test_policy_limits_and_replay_metrics_keep_absence(self) -> None:
         source = _read("pages/Trading.tsx")
-        self.assertEqual(_unguarded_lines(source, "pctUnsigned(num(policy.max_position_weight)"), [])
-        self.assertEqual(_unguarded_lines(source, "pctUnsigned(num(policy.max_sector_weight)"), [])
-        self.assertEqual(_unguarded_lines(source, "pctUnsigned(num(row.max_position_weight)"), [])
+        self.assertEqual(
+            _unguarded_lines(source, "pctUnsigned(num(policy.max_position_weight)"), []
+        )
+        self.assertEqual(
+            _unguarded_lines(source, "pctUnsigned(num(policy.max_sector_weight)"), []
+        )
+        self.assertEqual(
+            _unguarded_lines(source, "pctUnsigned(num(row.max_position_weight)"), []
+        )
         self.assertEqual(_unguarded_lines(source, "pctUnsigned(num(row.max_drawdown_pct))"), [])
         self.assertEqual(_unguarded_lines(source, "pct(num(metrics.total_return) * 100)"), [])
         self.assertEqual(_unguarded_lines(source, "pct(num(row.loss_pct ?? row.impact_pct"), [])
@@ -240,13 +249,24 @@ class TradingAbsenceTests(unittest.TestCase):
 class PredictionEvaluationAbsenceTests(unittest.TestCase):
     def test_backtest_metrics_keep_absence(self) -> None:
         source = _read("pages/PredictionEvaluation.tsx")
-        self.assertEqual(_unguarded_lines(source, "pct(num(backtestMetrics.total_return) * 100)"), [])
         self.assertEqual(
-            _unguarded_lines(source, "pct(num(backtestMetrics.max_drawdown_pct ?? backtestMetrics.max_drawdown) * 100)"),
+            _unguarded_lines(source, "pct(num(backtestMetrics.total_return) * 100)"),
+            [],
+        )
+        self.assertEqual(
+            _unguarded_lines(
+                source,
+                "pct(num(backtestMetrics.max_drawdown_pct ?? "
+                "backtestMetrics.max_drawdown) * 100)",
+            ),
             [],
         )
         self.assertIn('backtestMetrics.total_return == null ? "—"', source)
-        self.assertIn('backtestMetrics.max_drawdown_pct == null && backtestMetrics.max_drawdown == null', source)
+        self.assertIn(
+            'backtestMetrics.max_drawdown_pct == null && '
+            'backtestMetrics.max_drawdown == null',
+            source,
+        )
 
 
 class RiskIntelligencePatternTests(unittest.TestCase):
@@ -254,7 +274,11 @@ class RiskIntelligencePatternTests(unittest.TestCase):
 
     def test_number_text_refuses_absence(self) -> None:
         source = _read("pages/RiskIntelligence.tsx")
-        self.assertIn('if (value === null || value === undefined || value === "") return "—";', source)
+        self.assertIn(
+            'if (value === null || value === undefined || value === "") '
+            'return "—";',
+            source,
+        )
         self.assertNotIn("num(value, 0).toFixed", source)
 
 

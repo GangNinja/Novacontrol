@@ -827,6 +827,7 @@ class EndToEndTests(Harness):
                 self.portfolios,
                 market_data=self.market,
                 clock=self.clock,
+                authorization=lambda: True,
             )
             try:
                 result = await executions.run_cycle(
@@ -909,6 +910,7 @@ class EndToEndTests(Harness):
                 self.portfolios,
                 market_data=self.market,
                 clock=self.clock,
+                authorization=lambda: True,
             )
             try:
                 first = await executions.run_cycle(
@@ -1072,6 +1074,7 @@ class EndToEndTests(Harness):
                 self.portfolios,
                 market_data=self.market,
                 clock=self.clock,
+                authorization=lambda: True,
             )
             try:
                 await executions.run_cycle(
@@ -1138,6 +1141,7 @@ class EndToEndTests(Harness):
                 self.portfolios,
                 market_data=self.market,
                 clock=self.clock,
+                authorization=lambda: True,
             )
             try:
                 with mock.patch.object(

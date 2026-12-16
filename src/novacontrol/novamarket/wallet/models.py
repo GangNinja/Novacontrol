@@ -64,6 +64,33 @@ MAX_AMOUNT = Decimal("1000000000000")
 #: wallet may not use it.
 SYSTEM_OWNER = "novamarket:issuance"
 
+#: The one normal operator wallet.  It is the default portfolio funding source.
+PRIMARY_OPERATOR_OWNER = "operator"
+#: Portfolio subaccounts are accounting books, not spendable funding sources.
+PORTFOLIO_OWNER = "novamarket:portfolio"
+#: The paper execution clearing account is internal liquidity, not user capital.
+CLEARING_OWNER = "novamarket"
+
+
+def wallet_role(owner: str, *, system: bool) -> str:
+    """Classify a wallet from its recorded owner, never from a display name."""
+
+    value = str(owner or "").strip()
+    lowered = value.lower()
+    if system:
+        return "system"
+    if value == PRIMARY_OPERATOR_OWNER:
+        return "primary_operator"
+    if value == PORTFOLIO_OWNER:
+        return "portfolio_book"
+    if value == CLEARING_OWNER:
+        return "clearing"
+    if lowered.startswith("acceptance"):
+        return "acceptance"
+    if lowered.startswith("stage-c"):
+        return "service_environment"
+    return "user"
+
 
 class WalletStatus(StrEnum):
     """A wallet's operational state; money only moves while ``ACTIVE``."""
@@ -261,11 +288,26 @@ class Wallet:
     def active(self) -> bool:
         return self.status is WalletStatus.ACTIVE
 
+    @property
+    def role(self) -> str:
+        """What this account is for, from its recorded owner and system flag."""
+
+        return wallet_role(self.owner, system=self.system)
+
+    @property
+    def funding_eligible(self) -> bool:
+        """Only an active user-owned wallet may fund a portfolio."""
+
+        return self.active and self.role in {"primary_operator", "user"}
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "wallet_id": self.wallet_id,
             "owner": self.owner,
             "label": self.label,
+            "role": self.role,
+            "funding_eligible": self.funding_eligible,
+            "is_primary_operator": self.role == "primary_operator",
             "currency": self.currency.value,
             "status": self.status.value,
             "system": self.system,

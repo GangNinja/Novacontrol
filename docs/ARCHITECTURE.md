@@ -145,7 +145,7 @@ The parent application loads settings before constructing the brain/runtime, the
 The frontend lives in `web/` and is a React 19 + TypeScript + Vite single-page application.
 
 - `src/App.tsx` owns the route shell, sidebar, active page, API-token dialog and global layout.
-- `src/nav.ts` is the route/navigation registry: **25 routes in 7 groups**.
+- `src/nav.ts` is the route/navigation registry: **9 workspaces with 44 routes**.
 - `src/pages/*.tsx` contains the screen-level workflows.
 - `src/lib/api.ts` provides the authenticated JSON client, error normalization and typed helpers.
 - `src/components/*` contains shared layout, tables, badges, dialogs, toasts and charts.
@@ -155,7 +155,7 @@ Routing is hash-based (`#/dashboard`, `#/market`, etc.). Each page uses a shared
 
 ```mermaid
 flowchart LR
-    App["App shell"] --> Nav["nav.ts<br/>25 routes"]
+    App["App shell"] --> Nav["nav.ts<br/>9 workspaces, 44 routes"]
     App --> Page["Page component"]
     Page --> Hooks["useApi / mutations"]
     Hooks --> API["api.ts"]
@@ -167,19 +167,21 @@ The UI is presentation and orchestration. It does not own the ledger, risk polic
 
 ### Route groups
 
-| Group | Routes |
+| Workspace | Routes |
 |---|---|
-| Overview | Dashboard, Market Overview |
-| Trading desks | OrderBlock, TradingWatch |
-| Intelligence | Market Events, Asset Discovery, Watchlists, Forecasts |
-| Portfolio Management | Short-Term, Medium-Term, Long-Term Portfolio, Portfolio Analytics |
-| Trading Intelligence | Strategies, Risk Management, Paper Trading, Backtesting, Shadow Mode, Adaptive Learning |
-| Financial Records | NovaCoin Wallet, Transaction History, Ledger |
-| System | Notifications, Activity and Audit, System Health, Settings |
+| Dashboard | Overview, Atrium, Market Overview |
+| Markets | Top 20 / Bottom 20, OrderBlock, TradingWatch, Watchlists |
+| Research & Predictions | Prediction Workspace, Forecasts, Prediction Intelligence, Forecast Optimization, Prediction Evaluation, Financial Research, Multi-Agent Intelligence |
+| Trading | Manual Trading, Paper Trading, Strategies, Risk Management, Backtesting |
+| Portfolio | NovaCoin Wallet, Day Trading, Swing Trading, Long-Term, Autonomous Management, Risk Intelligence, Analytics, Optimization, Transactions, Ledger |
+| Strategies & Automation | Autonomy, Shadow Mode, Adaptive Learning, Adaptive Intelligence, RL Research, Reward Evaluation, RL Training |
+| Data & Intelligence | Asset Discovery, Market Events, Event Intelligence |
+| Notifications | Notifications, Activity and Audit |
+| Settings & System | Settings, Service, System Health |
 
 ## 5. API layer
 
-The API is created by `create_app()` in `src/novacontrol/api/app.py`. NovaMarket routes are registered under `/market`. The generated inventory is [API.md](API.md); the main guide is [API_GUIDE.md](API_GUIDE.md).
+The API is created by `create_app()` in `src/novacontrol/api/app.py`. NovaMarket routes are registered under `/market`. The generated inventory is [API.md](API.md); the main guide is [API_GUIDE.md](API_GUIDE.md). The current generated inventory is in sync at **966 routes**; route counts inside later historical PI sections record the count at that phase.
 
 Important API properties:
 
@@ -421,7 +423,11 @@ Audit:
 - the shared audit logger records operator/system activity and automation actions;
 - the NovaMarket **Activity and Audit** page reads the activity surface;
 - the ledger and execution records are themselves append-only evidence;
-- notifications are separate from audit and can be marked read/dismissed where supported.
+- notifications are separate from audit and keep one durable record per alert in the shared JSON state store;
+- four channels (`in_app`, `email`, `browser`, `webhook`) have separate consent; email and webhook use bounded 60/300/900 s retries (maximum 4 attempts) and dead-letter after the final failure;
+- webhooks require HTTPS, reject embedded credentials and private/loopback/link-local/reserved addresses, sign the JSON body with HMAC-SHA256, use the notification id as the idempotency key, use a 5 s timeout and do not follow redirects;
+- the webhook secret is stored privately and is never returned by an API or written to a notification record or log;
+- notification history exposes read/unread state, filters, pagination and an unread count; browser notifications require an explicit click and permission grant.
 
 Events are not a substitute for durable state. If the UI disconnects, the authoritative data remains in SQLite and the page can refetch it.
 
@@ -430,13 +436,16 @@ Events are not a substitute for durable state. If the UI disconnects, the author
 | Store | Default path | Owns |
 |---|---|---|
 | Main runtime | `data/novamarket.sqlite3` | instruments, bars, observations, radar, discovery, watchlists, forecasts, wallets, ledger, portfolios, risk, strategies, paper execution, backtests |
+| Host XNSE | `data/service/xnse/novamarket.sqlite3` | per-exchange host campaign, scheduler, decisions and paper state |
+| Host XBOM | `data/service/xbom/novamarket.sqlite3` | per-exchange host campaign, scheduler, decisions and paper state |
+| Host lock | `data/service/service.lock` | single-host lock; do not clear while a host is running |
 | Shadow | `data/novamarket_shadow.sqlite3` | shadow sessions, decisions, projections, outcomes, comparisons |
 | Learning | `data/novamarket_learning.sqlite3` | evidence, experiments, candidates, approvals, versions, monitoring |
 | Config | `data/novamarket.json` | validated NovaMarket configuration snapshot |
 | Shared audit | `data/audit/audit.jsonl` | NovaControl audit trail |
 | Acceptance audit | `.ui_audit/nse_import.sqlite3` | isolated NM-14 evidence; **not** the runtime store |
 
-Each database uses its own schema and connections. Do not copy shadow/learning rows into the main financial database, and do not treat `.ui_audit` as production data. Backups must include all three databases and the config file if you need a complete, reproducible desk.
+Each database uses its own schema and connections. Do not copy shadow/learning rows into the main financial database, and do not treat `.ui_audit` as production data. Backups must include the runtime stores, per-exchange host stores and config file if you need a complete, reproducible desk.
 
 ## 18. External providers
 
@@ -1295,6 +1304,6 @@ gated.
 creation, T−30s and T−5s confirmations). Routes:
 `GET /market/multi-timeframe/status` and
 `GET /market/multi-timeframe/analysis?portfolio_id=…`. The API reference is in
-sync at **935 routes**. Rules, failure handling, tests, the real-data
+sync at **966 routes**. Rules, failure handling, tests, the real-data
 chronological comparison and latency measurements are in
 [MULTITIMEFRAME_TRADING_INTELLIGENCE.md](MULTITIMEFRAME_TRADING_INTELLIGENCE.md).

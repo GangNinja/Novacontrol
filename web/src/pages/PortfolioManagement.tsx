@@ -13,6 +13,7 @@ import {
 import { apiPost, LOCAL_ADMIN_PROXY } from "../api";
 import { useApi, useDocumentTitle } from "../hooks";
 import { arrayFrom, dateTime, money, num, pctUnsigned, signTone, title } from "../lib";
+import { activePortfolioRows } from "./walletOverview";
 import {
   Badge,
   Banner,
@@ -233,7 +234,9 @@ export function PortfolioManagementPage() {
   const [revision, setRevision] = useState(0);
 
   const portfolios = useApi<any>("/market/portfolios?limit=200");
-  const portfolioRows = arrayFrom(portfolios.data, "portfolios");
+  const allPortfolioRows = arrayFrom(portfolios.data, "portfolios");
+  const portfolioRows = activePortfolioRows(allPortfolioRows);
+  const hiddenBooks = allPortfolioRows.length - portfolioRows.length;
   const selected = portfolio || String(portfolioRows[0]?.portfolio_id || "");
   const encoded = encodeURIComponent(selected);
   const status = useApi<any>(`${BASE}/status`, { refreshMs: 20_000, operatorToken, refreshKey: revision });
@@ -252,6 +255,9 @@ export function PortfolioManagementPage() {
   const analytics = useApi<any>(selected ? `${BASE}/portfolios/${encoded}/analytics` : null, { refreshKey: revision });
 
   const state = status.data || {};
+  const scheduler = state.scheduler || {};
+  const pmScheduler = state.pm_scheduler || {};
+  const schedulerRunning = Boolean(scheduler.running || pmScheduler.running);
   const latest = cycle.data || cycleRows[0] || {};
   const snapshot = latest.snapshot || {};
   const valuation = latest.analytics || {};
@@ -406,7 +412,7 @@ export function PortfolioManagementPage() {
       <Card>
         <CardHeader
           title="Portfolio scope"
-          subtitle="Reviews use the authoritative NM-07 snapshot; long-only, paper only, 1 NC = ₹1."
+          subtitle={`Reviews use the authoritative NM-07 snapshot; long-only, paper only, 1 NC = ₹1.${hiddenBooks ? ` ${hiddenBooks} closed or acceptance/test book${hiddenBooks === 1 ? "" : "s"} hidden from normal use.` : ""}`}
           action={
             <SelectInput
               value={selected}
@@ -453,6 +459,7 @@ export function PortfolioManagementPage() {
           snapshot={snapshot}
           valuation={valuation}
           state={state}
+          schedulerRunning={schedulerRunning}
           loading={cycle.loading}
           error={cycle.error}
           onRetry={cycle.refresh}
@@ -644,6 +651,9 @@ export function PortfolioManagementPage() {
             <Facts
               rows={[
                 { label: "Operator authorization", value: state.operator_authorized || LOCAL_ADMIN_PROXY ? "Presented" : state.operator_configured ? "Not presented" : "Not configured" },
+                { label: "Scheduler", value: schedulerRunning ? "Running" : "Stopped" },
+                { label: "Last attempt", value: scheduler.last_attempt_at ? dateTime(scheduler.last_attempt_at) : "—" },
+                { label: "Next due", value: scheduler.next_due_at ? dateTime(scheduler.next_due_at) : "—" },
                 { label: "Latest cycle", value: state.latest_cycle_status ? title(state.latest_cycle_status) : "None" },
                 { label: "Current cycle", value: state.active_cycle_id || "None" },
                 { label: "Pending orders", value: String(latest.snapshot?.pending_orders?.length || 0) },
@@ -718,6 +728,7 @@ function OverviewView({
   snapshot,
   valuation,
   state,
+  schedulerRunning,
   loading,
   error,
   onRetry,
@@ -726,6 +737,7 @@ function OverviewView({
   snapshot: any;
   valuation: any;
   state: any;
+  schedulerRunning: boolean;
   loading?: boolean;
   error?: any;
   onRetry?: () => void;
@@ -743,7 +755,7 @@ function OverviewView({
         <Metric label="Unrealized P&L" value={money(valuation.unrealized_pnl_nc)} />
         <Metric label="Cash ratio" value={percent(valuation.cash_ratio)} />
         <Metric label="Current exposure" value={percent(valuation.capital_utilization)} />
-        <Metric label="Management status" value={title(latest.status || state.latest_cycle_status || "not run")} />
+        <Metric label="Management status" value={schedulerRunning ? title(latest.status || state.latest_cycle_status || "not run") : "Scheduler stopped"} />
       </div>
       <div className="two-col-grid">
         <Card>

@@ -20,6 +20,7 @@ import {
   PageHeader,
   SelectInput,
   StatusBadge,
+  StructuredData,
   TextInput,
   useToast,
   type Column,
@@ -570,8 +571,8 @@ function InstrumentView({
                 </Card>
                 <Card>
                   <CardHeader title="Regime and corporate annotations" subtitle="Only recorded annotations are shown" />
-                  <pre className="code-block">{JSON.stringify(detail.data.chart?.regime_annotations || [], null, 2)}</pre>
-                  <pre className="code-block">{JSON.stringify(detail.data.chart?.corporate_events || [], null, 2)}</pre>
+                  <StructuredData value={detail.data.chart?.regime_annotations} empty="No regime annotations were recorded." />
+                  <StructuredData value={detail.data.chart?.corporate_events} empty="No corporate events were recorded." />
                 </Card>
               </div>
 
@@ -687,7 +688,7 @@ function ExplainPanel({ id, kind }: { id: string; kind: string }) {
               </div>
               <div className="stack-tight">
                 <h3>Contradicted by</h3>
-                <pre className="code-block">{JSON.stringify(state.data.contradicted_by || {}, null, 2)}</pre>
+                <StructuredData value={state.data.contradicted_by} empty="No contradicting evidence was recorded." />
               </div>
             </div>
             <div className="split-grid">
@@ -699,7 +700,7 @@ function ExplainPanel({ id, kind }: { id: string; kind: string }) {
                 <h3>Limitations</h3>
                 <ul className="plain-list">{arrayFrom(state.data.limitations).map((item: any, index: number) => <li key={`${String(item)}-${index}`}>{String(item)}</li>)}</ul>
                 <h3>Aftermath</h3>
-                <pre className="code-block">{JSON.stringify(state.data.aftermath || {}, null, 2)}</pre>
+                <StructuredData value={state.data.aftermath} empty="No aftermath was recorded." />
               </div>
             </div>
             {kind === "forecast" && (
@@ -977,27 +978,27 @@ function PerformanceView({ filters, revision }: { filters: Filters; revision: nu
           <div className="split-grid">
             <Card>
               <CardHeader title="Directional confusion matrix" subtitle="Recorded classifications only" />
-              <pre className="code-block">{JSON.stringify(evaluation?.confusion_matrix || {}, null, 2)}</pre>
+              <StructuredData value={evaluation?.confusion_matrix} empty="No confusion matrix was recorded." />
             </Card>
             <Card>
               <CardHeader title="Leakage audit" subtitle="Point-in-time controls reported by PI-11" />
-              <pre className="code-block">{JSON.stringify(evaluation?.leakage_audit || {}, null, 2)}</pre>
+              <StructuredData value={evaluation?.leakage_audit} empty="No leakage audit was recorded." />
             </Card>
           </div>
           {evaluation?.by_regime && arrayFrom(evaluation.by_regime).length > 0 && (
             <Card>
               <CardHeader title="Performance by regime" subtitle="A model is not universally best across regimes" />
-              <pre className="code-block">{JSON.stringify(evaluation.by_regime, null, 2)}</pre>
+              <StructuredData value={evaluation.by_regime} empty="No regime slices were recorded." />
             </Card>
           )}
           <div className="split-grid">
             <Card>
               <CardHeader title="By horizon and instrument" subtitle="Each slice keeps its own sample size" />
-              <pre className="code-block">{JSON.stringify({ by_horizon: evaluation?.by_horizon || [], by_instrument: evaluation?.by_instrument || [] }, null, 2)}</pre>
+              <StructuredData value={{ by_horizon: evaluation?.by_horizon || [], by_instrument: evaluation?.by_instrument || [] }} empty="No horizon or instrument slices were recorded." />
             </Card>
             <Card>
               <CardHeader title="Over time and ensemble comparison" subtitle="Stored evaluation evidence; no universal ranking" />
-              <pre className="code-block">{JSON.stringify({ over_time: evaluation?.over_time || [], ensemble_vs_individual: evaluation?.ensemble_vs_individual || {} }, null, 2)}</pre>
+              <StructuredData value={{ over_time: evaluation?.over_time || [], ensemble_vs_individual: evaluation?.ensemble_vs_individual || {} }} empty="No time-series or ensemble comparison was recorded." />
             </Card>
           </div>
           <Banner tone="info" title="Accuracy is not profitability">{state.data.separation?.trading_profitability}</Banner>
@@ -1045,7 +1046,7 @@ function RegimesView({ filters, revision }: { filters: Filters; revision: number
             </Card>
             <Card>
               <CardHeader title="Drift and suitability" subtitle="Advisory PI-16 outputs" />
-              <pre className="code-block">{JSON.stringify({ drift: state.data.drift, degradation: state.data.degradation, suitability: state.data.suitability }, null, 2)}</pre>
+              <StructuredData value={{ drift: state.data.drift, degradation: state.data.degradation, suitability: state.data.suitability }} empty="No drift or suitability reading was recorded." />
             </Card>
           </div>
           <Card>
@@ -1394,7 +1395,7 @@ function PortfolioView({ filters, revision }: { filters: Filters; revision: numb
           </div>
           <Card>
             <CardHeader title="Rebalancing proposals" subtitle="Proposals require the existing authorized workflow; this view cannot apply them" />
-            <pre className="code-block">{JSON.stringify(data.recommendation?.rebalancing || [], null, 2)}</pre>
+            <StructuredData value={data.recommendation?.rebalancing} empty="No rebalancing proposal was recorded." />
           </Card>
         </div>
       )}
@@ -1435,12 +1436,12 @@ function PoliciesView({ revision }: { revision: number }) {
             />
           </Card>
           <div className="split-grid">
-            <Card><CardHeader title="Degradation" subtitle="Drift and policy-degradation evidence" /><pre className="code-block">{JSON.stringify(state.data.degradation || [], null, 2)}</pre></Card>
-            <Card><CardHeader title="Retraining recommendations" subtitle="Advisory only" /><pre className="code-block">{JSON.stringify(state.data.retraining || [], null, 2)}</pre></Card>
+            <Card><CardHeader title="Degradation" subtitle="Drift and policy-degradation evidence" /><StructuredData value={state.data.degradation} empty="No degradation was recorded." /></Card>
+            <Card><CardHeader title="Retraining recommendations" subtitle="Advisory only" /><StructuredData value={state.data.retraining} empty="No retraining recommendation was recorded." /></Card>
           </div>
           <div className="split-grid">
-            <Card><CardHeader title="Training runs" subtitle="Recorded training status and validation evidence" /><pre className="code-block">{JSON.stringify(state.data.runs || [], null, 2)}</pre></Card>
-            <Card><CardHeader title="Reward evaluations" subtitle="Optimization signal, never portfolio profit" /><pre className="code-block">{JSON.stringify(state.data.reward_evaluations || [], null, 2)}</pre></Card>
+            <Card><CardHeader title="Training runs" subtitle="Recorded training status and validation evidence" /><StructuredData value={state.data.runs} empty="No training run was recorded." /></Card>
+            <Card><CardHeader title="Reward evaluations" subtitle="Optimization signal, never portfolio profit" /><StructuredData value={state.data.reward_evaluations} empty="No reward evaluation was recorded." /></Card>
           </div>
         </div>
       )}
@@ -1498,17 +1499,17 @@ function ReplayView({ filters, cycle, revision }: { filters: Filters; cycle: str
                 </Card>
                 <Card>
                   <CardHeader title="Known research" subtitle="Nothing published after the cutoff is shown" />
-                  {data.reconstructed_at_cutoff?.research ? <pre className="code-block">{JSON.stringify(data.reconstructed_at_cutoff.research, null, 2)}</pre> : <p className="muted">No research was available at the cutoff.</p>}
+                  <StructuredData value={data.reconstructed_at_cutoff?.research} empty="No research was available at the cutoff." />
                 </Card>
               </div>
               <div className="split-grid">
                 <Card>
                   <CardHeader title="Market regime known then" subtitle="Latest recorded regime at or before the cutoff" />
-                  <pre className="code-block">{JSON.stringify(data.reconstructed_at_cutoff?.regime || {}, null, 2)}</pre>
+                  <StructuredData value={data.reconstructed_at_cutoff?.regime} empty="No regime was recorded at the cutoff." />
                 </Card>
                 <Card>
                   <CardHeader title="Recorded execution outcome" subtitle="Only a recorded outcome is shown; NM-10 owns execution" />
-                  <pre className="code-block">{JSON.stringify(data.recorded_history?.execution_outcome || {}, null, 2)}</pre>
+                  <StructuredData value={data.recorded_history?.execution_outcome} empty="No execution outcome was recorded." />
                 </Card>
               </div>
               <Card>

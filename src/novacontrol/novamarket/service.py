@@ -50,6 +50,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from novacontrol.novamarket.backtesting import BacktestingService
     from novacontrol.novamarket.evaluation import PredictionEvaluationService
     from novacontrol.novamarket.learning import LearningService
+    from novacontrol.novamarket.manual import ManualTradingService
+    from novacontrol.novamarket.universe import UniverseService
 
 from novacontrol.core.diagnostics import HealthState
 from novacontrol.core.events import Event, EventBus, EventType
@@ -124,6 +126,7 @@ from novacontrol.novamarket.contracts import (
     NotOperationalError,
     NovaMarketError,
     NovaMarketInitializationError,
+    PortfolioValidationError,
     SUBSYSTEM_NAME,
 )
 from novacontrol.novamarket.events import MarketEventPublisher
@@ -138,7 +141,11 @@ from novacontrol.novamarket.marketdata.gateway import (
     GatewaySettings,
     MarketDataGateway,
 )
-from novacontrol.novamarket.marketdata.models import DataInterval, Instrument
+from novacontrol.novamarket.marketdata.models import (
+    DataInterval,
+    Instrument,
+    is_fixture_instrument,
+)
 from novacontrol.novamarket.marketdata.providers.base import (
     EnvironmentSecretResolver,
     HttpTransport,
@@ -789,6 +796,8 @@ class NovaMarketService:
         wallet_path: str | Path | None = None,
         transport: HttpTransport | None = None,
         secret_resolver: SecretResolver | None = None,
+        autonomy_runtime: AutonomyRuntime | None = None,
+        autonomy_authorization: Callable[[], Any] | None = None,
     ) -> None:
         self._store = store
         self._namespace = namespace
@@ -877,7 +886,14 @@ class NovaMarketService:
         # AT-01: the durable autonomy shell. This object owns a mode and a
         # lease only; it has no strategy, risk, execution or portfolio path.
         self._autonomy_runtime: AutonomyRuntime | None = None
+        #: A host-owned AT-01 runtime.  When supplied, this service never opens
+        #: a second runtime over the same store; the authoritative host owns
+        #: the lease and this object only hosts the monitor/decision/execution
+        #: tick over it.
+        self._injected_autonomy_runtime = autonomy_runtime
+        self._autonomy_authorization = autonomy_authorization
         self._autonomy_monitoring: AutonomyMonitoring | None = None
+        self._monitoring_error = ""
         self._decision_pipeline: Any | None = None
         self._decision_error = ""
         self._pi12_decision_source_cache: Any | None = None
@@ -946,8 +962,11 @@ class NovaMarketService:
         # executor to continue a persisted, NM-08-approved AT-03 proposal.
         self._portfolio_management_service: Any | None = None
         self._portfolio_management_error = ""
-        # PI-21 scheduled reviews ride this runtime's tick, so the last refusal
-        # or failure belongs to the tick rather than to a second scheduler.
+        # PI-21 has its own durable scheduler and lease.  It is started with the
+        # API runtime, not with the autonomy lease, so a degraded monitoring
+        # lease cannot silently disable advisory portfolio reviews.
+        self._pm_scheduler: Any | None = None
+        self._pm_scheduler_task: asyncio.Task[Any] | None = None
         self._portfolio_management_scheduler_error = ""
         # PI-22: advanced risk intelligence is advisory and owns ri_* tables
         # only.  It reads authoritative portfolio/valuation state and NM-08
@@ -992,6 +1011,10 @@ class NovaMarketService:
         # newly ingested bar is visible on the next desk refresh.
         self._workbench_cache: dict[tuple[str, str, int], tuple[float, dict[str, Any]]] = {}
         self._workbench_cache_ttl = 3.0
+        # NM-24: exchange-specific ranked universes and manual paper orders.
+        # Both compose the existing workbench, risk and execution services.
+        self._universe_service: "UniverseService | None" = None
+        self._manual_trading: "ManualTradingService | None" = None
         # Market Overview is the same deterministic board with different
         # filters. Under concurrent reads, all eight requests otherwise rebuild
         # and normalize all 4,811 rows at once; the measured p95 rose to ~11.5 s.
@@ -1011,6 +1034,12 @@ class NovaMarketService:
 
         self._config_error = ""
         self._config = self._load_config(store, config, namespace)
+        # The health report is a durable record of ACTUAL completed cycles.  It
+        # is deliberately a sidecar, not part of the validated configuration:
+        # an old report must always be readable even when the operator changes
+        # providers or disables ingestion.  Provider probes never write here.
+        self._market_health_persist_error = ""
+        self._market_health_history = self._load_market_health_history()
         self._publisher = MarketEventPublisher(event_bus, emit_enabled=self._config.emit_events)
         # Every component receives this same publisher. The observer is what
         # makes wallet, risk, execution and learning events visible to the
@@ -1249,8 +1278,15 @@ class NovaMarketService:
         return ":memory:"
 
     def _ensure_autonomy(self) -> AutonomyRuntime:
-        """Lazily open the autonomy shell; it never auto-resumes a mode."""
+        """Lazily open the autonomy shell; it never auto-resumes a mode.
 
+        A host-supplied runtime is authoritative: opening a second runtime over
+        the same store would compete for the same durable lease.
+        """
+
+        if self._injected_autonomy_runtime is not None:
+            self._autonomy_runtime = self._injected_autonomy_runtime
+            return self._autonomy_runtime
         if self._autonomy_runtime is None or self._autonomy_runtime.closed:
             try:
                 self._autonomy_runtime = AutonomyRuntime(self._autonomy_path(), clock=self._clock)
@@ -1270,9 +1306,38 @@ class NovaMarketService:
                 discovery=lambda: self._discovery_engine,
                 clock=self._clock,
                 instrument_lookup=self._autonomy_instrument_lookup,
-                universe=lambda: self._config.universe,
+                universe=self._autonomy_universe,
             )
         return self._autonomy_monitoring
+
+    def _autonomy_universe(self) -> list[str]:
+        """Scope AT-02 to the persisted ranked + selected universe.
+
+        The autonomous engine must not evaluate every listed instrument.  Once
+        a ranking has been persisted, monitoring is restricted to those
+        exchange-specific members plus the operator's additions.  Before any
+        ranking exists the configured universe is used unchanged, so a fresh
+        install keeps its previous behaviour instead of silently monitoring
+        nothing.
+        """
+
+        configured = [
+            str(item) for item in (getattr(self._config, "universe", ()) or ()) if item
+        ]
+        try:
+            universe = self._universe()
+            ranked: list[str] = []
+            for exchange in ("NSE", "BSE"):
+                ranked.extend(universe.eligible_instruments(exchange))
+        except Exception:  # noqa: BLE001 - a ranking failure never blocks monitoring
+            return configured
+        if not ranked:
+            return configured
+        if not configured:
+            return list(dict.fromkeys(ranked))
+        allowed = set(ranked)
+        filtered = [item for item in configured if item in allowed]
+        return filtered or configured
 
     def _autonomy_instrument_lookup(self, instrument_id: str) -> dict[str, Any] | None:
         """Validate a discovered instrument against NM-02 when it is open."""
@@ -1300,10 +1365,11 @@ class NovaMarketService:
             # A subsystem that never started must not open a store just to
             # answer a status read; report the honest closed shell instead.
             if self._lifecycle.state is not LifecycleState.RUNNING:
-                return closed_status(
+                status = closed_status(
                     operator_authorized=operator_authorized,
                     operator_configured=configured,
                 )
+                return self._execution_safe_status(status)
             runtime = self._ensure_autonomy()
         status = runtime.status(
             operator_authorized=operator_authorized,
@@ -1320,7 +1386,105 @@ class NovaMarketService:
                 else ""
             ),
         }
-        return status
+        return self._execution_safe_status(status)
+
+    def _execution_safe_status(
+        self, status: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Narrow runtime status to whether this service can actually execute.
+
+        The application's default shell attaches no execution authorization
+        callback.  In that configuration autonomous mode must never be reported
+        as ready or as order-capable, even if its lease is healthy.  Monitoring
+        remains operational, but it never makes financial execution possible.
+        """
+
+        body = dict(status)
+        authorization = self._autonomy_authorization
+        callback_attached = callable(authorization)
+        grant_ready = False
+        if authorization is not None:
+            try:
+                verdict = authorization()
+                grant_ready = (
+                    bool(verdict.get("allowed"))
+                    if isinstance(verdict, Mapping)
+                    else bool(verdict)
+                )
+            except Exception:  # noqa: BLE001 - an unreadable grant fails closed
+                grant_ready = False
+        configured_mode = str(
+            body.get("configured_mode")
+            or body.get("desired_mode")
+            or "disabled"
+        ).lower()
+        effective_mode = str(
+            body.get("effective_mode") or body.get("mode") or "disabled"
+        ).lower()
+        lease = body.get("lease")
+        lease_valid = bool(lease.get("valid")) if isinstance(lease, Mapping) else False
+        authorization_ready = bool(callback_attached and grant_ready)
+        execution_ready = bool(
+            effective_mode == "autonomous"
+            and lease_valid
+            and authorization_ready
+        )
+        runtime_state = str(body.get("runtime_state") or "stopped").lower()
+        if runtime_state in ("failed", "degraded"):
+            operational_status = runtime_state
+        elif effective_mode == "disabled":
+            operational_status = "stopped"
+        elif effective_mode == "paused":
+            operational_status = "paused"
+        elif effective_mode == "monitoring":
+            operational_status = "monitoring"
+        elif execution_ready:
+            operational_status = "ready"
+        else:
+            operational_status = "blocked"
+        if execution_ready:
+            blocking_reason = ""
+        elif effective_mode == "autonomous":
+            if not callback_attached:
+                blocking_reason = "execution authorization callback is not attached"
+            elif not lease_valid:
+                blocking_reason = "execution requires a valid runtime lease"
+            else:
+                blocking_reason = "execution requires a valid scoped authorization"
+        elif effective_mode == "monitoring":
+            blocking_reason = "financial execution is disabled in monitoring mode"
+        elif effective_mode == "paused":
+            blocking_reason = "the runtime is paused"
+        else:
+            blocking_reason = "the runtime is stopped"
+        body.update(
+            {
+                "configured_mode": configured_mode,
+                "effective_mode": effective_mode,
+                "operational_status": operational_status,
+                "authorization_callback_attached": callback_attached,
+                "authorization_ready": authorization_ready,
+                "execution_ready": execution_ready,
+                # Never report orders as possible when this service's gate
+                # cannot authorize a submission.
+                "orders_possible": bool(body.get("orders_possible"))
+                and execution_ready,
+                "blocking_reason": blocking_reason,
+            }
+        )
+        if effective_mode == "autonomous" and not execution_ready:
+            # A healthy lease is not operational readiness for autonomous mode.
+            body["ok"] = False
+            health = dict(body.get("health") or {})
+            health["state"] = "blocked"
+            reasons = [
+                str(item) for item in (health.get("reasons") or ()) if str(item)
+            ]
+            if blocking_reason and blocking_reason not in reasons:
+                reasons.append(blocking_reason)
+            health["reasons"] = reasons
+            body["health"] = health
+        return body
 
     def autonomy_start(
         self,
@@ -1337,12 +1501,13 @@ class NovaMarketService:
             actor=actor,
         )
         self._clear_autonomy_auto_start_retry()
-        return started
+        return self._execution_safe_status(started)
 
     def autonomy_pause(
         self, *, reason: str = "", actor: str = "system"
     ) -> dict[str, Any]:
-        return self._ensure_autonomy().pause(reason=reason, actor=actor)
+        paused = self._ensure_autonomy().pause(reason=reason, actor=actor)
+        return self._execution_safe_status(paused)
 
     def autonomy_resume(
         self,
@@ -1352,12 +1517,13 @@ class NovaMarketService:
         acknowledge_paper_only: bool = False,
         actor: str = "system",
     ) -> dict[str, Any]:
-        return self._ensure_autonomy().resume(
+        resumed = self._ensure_autonomy().resume(
             mode,
             reason=reason,
             acknowledge_paper_only=acknowledge_paper_only,
             actor=actor,
         )
+        return self._execution_safe_status(resumed)
 
     def autonomy_stop(
         self, *, reason: str = "", actor: str = "system"
@@ -1368,7 +1534,7 @@ class NovaMarketService:
             reason=reason, disable_autostart=True, actor=actor
         )
         self._clear_autonomy_auto_start_retry()
-        return stopped
+        return self._execution_safe_status(stopped)
 
     async def autonomy_recover(self, *, reason: str = "operator recovery") -> dict[str, Any]:
         """Reconcile durable autonomy work without resuming autonomous mode.
@@ -1768,6 +1934,12 @@ class NovaMarketService:
                 "orders_possible": False,
                 "detail": "the NovaMarket runtime is not enabled",
                 "last_error": self._decision_error,
+                "last_decision_at": None,
+                "data_as_of": None,
+                "source_cycle_id": "",
+                "decision_status": "blocked",
+                "decision_reason": "the NovaMarket runtime is not enabled",
+                "decision_current": False,
             }
         return cast(dict[str, Any], pipeline.status())
 
@@ -2019,6 +2191,7 @@ class NovaMarketService:
                 market_data=self._market_engine,
                 clock=self._clock,
                 publisher=self._execution_publish,
+                authorization=self._autonomy_authorization,
             )
         except Exception as exc:  # noqa: BLE001 - status must explain, not crash
             self._autonomy_execution_error = f"{type(exc).__name__}: {exc}"
@@ -2026,6 +2199,16 @@ class NovaMarketService:
         self._autonomy_execution = pipeline
         self._autonomy_execution_error = ""
         return pipeline
+
+    def set_autonomy_authorization(
+        self, authorization: Callable[[], Any] | None
+    ) -> None:
+        """Attach the live scoped-grant check to this service's execution path."""
+
+        self._autonomy_authorization = authorization
+        execution = self._autonomy_execution
+        if execution is not None and not execution.closed:
+            execution.set_authorization(authorization)
 
     def _autonomy_execution_or_closed(self) -> Any | None:
         if self._autonomy_execution is not None and not self._autonomy_execution.closed:
@@ -2326,7 +2509,7 @@ class NovaMarketService:
                 "execution_authority": "NM-10",
                 "risk_authority": "NM-08",
                 "execution_implemented": True,
-                "orders_possible": True,
+                "orders_possible": False,
                 "live_orders_possible": False,
             }
         return cast(dict[str, Any], pipeline.contract())
@@ -2342,7 +2525,7 @@ class NovaMarketService:
                 "paper_only": True,
                 "live_trading": False,
                 "broker_connected": False,
-                "orders_possible": True,
+                "orders_possible": False,
                 "live_orders_possible": False,
                 "detail": "the NovaMarket runtime is not enabled",
                 "last_error": self._autonomy_execution_error,
@@ -2810,6 +2993,23 @@ class NovaMarketService:
         funding_wallet_id: str,
         capital: object,
     ) -> dict[str, Any]:
+        funding = str(funding_wallet_id or "").strip()
+        if not funding:
+            raise PortfolioValidationError("a funding wallet is required")
+        try:
+            wallet = dict(self._wallet_service().wallet(funding).get("wallet") or {})
+        except Exception as exc:  # noqa: BLE001 - an unusable source is a 422
+            raise PortfolioValidationError(
+                f"the funding wallet {funding} is not usable: {exc}"
+            ) from exc
+        if not bool(wallet.get("funding_eligible")):
+            role = str(wallet.get("role") or "unknown")
+            raise PortfolioValidationError(
+                f"wallet {funding} is a {role} account, not an eligible operator "
+                "funding source; portfolio funding must use an active user-owned "
+                "wallet, never a portfolio book, clearing account, acceptance "
+                "fixture or service environment"
+            )
         return await self._portfolio_service().create(
             horizon,
             name=name,
@@ -2824,7 +3024,25 @@ class NovaMarketService:
         status: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        return self._portfolio_service().portfolios(horizon=horizon, status=status, limit=limit)
+        body = self._portfolio_service().portfolios(
+            horizon=horizon, status=status, limit=limit
+        )
+        for row in body.get("portfolios") or []:
+            if not isinstance(row, dict):
+                continue
+            try:
+                role = str(
+                    self._wallet_service()
+                    .wallet(str(row.get("funding_wallet_id") or ""))
+                    .get("wallet", {})
+                    .get("role")
+                    or ""
+                )
+            except Exception:  # noqa: BLE001 - an unreadable source is not a test book
+                role = ""
+            row["funding_role"] = role
+            row["is_test"] = role in {"acceptance", "service_environment", "system"}
+        return body
 
     def portfolio_detail(self, portfolio_id: str) -> dict[str, Any]:
         return self._portfolio_service().detail(portfolio_id)
@@ -2832,7 +3050,12 @@ class NovaMarketService:
     def portfolio_holdings(self, portfolio_id: str) -> dict[str, Any]:
         return self._portfolio_service().holdings(portfolio_id)
 
-    async def portfolio_valuation(self, portfolio_id: str) -> dict[str, Any]:
+    def portfolio_valuation(self, portfolio_id: str) -> dict[str, Any]:
+        """A pure valuation read; it never stores a snapshot or a mark."""
+        return self._portfolio_service().valuation(portfolio_id)
+
+    async def portfolio_valuation_update(self, portfolio_id: str) -> dict[str, Any]:
+        """The explicit valuation write: one auditable snapshot and marks."""
         return await self._portfolio_service().valuate(portfolio_id)
 
     def portfolio_valuations(
@@ -3316,9 +3539,19 @@ class NovaMarketService:
     def paper_orders(
         self, *, status: str = "", portfolio_id: str = "", limit: int = 100
     ) -> dict[str, Any]:
-        return self._execution_service().orders(  # type: ignore[no-any-return]
+        result = self._execution_service().orders(
             status=status, portfolio_id=portfolio_id, limit=limit
         )
+        rows = result.get("orders") if isinstance(result, dict) else None
+        if isinstance(rows, list):
+            for order in rows:
+                if isinstance(order, dict) and not order.get("source"):
+                    order["source"] = (
+                        "MANUAL"
+                        if str(order.get("proposal_id") or "").startswith("man_")
+                        else "AUTONOMOUS"
+                    )
+        return result  # type: ignore[no-any-return]
 
     def paper_order(self, order_id: str) -> dict[str, Any]:
         return self._execution_service().order(order_id)  # type: ignore[no-any-return]
@@ -5597,6 +5830,7 @@ class NovaMarketService:
             }
         status["error"] = self._portfolio_management_error
         status["scheduler_error"] = self._portfolio_management_scheduler_error
+        status["pm_scheduler"] = self.pm_scheduler_status()
         return status
 
     def portfolio_management_contract(self) -> dict[str, Any]:
@@ -7374,6 +7608,264 @@ class NovaMarketService:
             _LOGGER.warning("NovaMarket could not read wallet status: %s", exc)
             return {"initialised": False, "detail": str(exc)}
 
+    def wallet_overview(self) -> dict[str, Any]:
+        """One read-only operator view of cash and portfolio books.
+
+        The primary wallet is the only spendable operator account. Portfolio
+        books are accounting records below it, not extra spendable wallets.
+        Acceptance and isolated-service books are excluded from the normal
+        allocation view; the raw wallet list remains available for diagnostics.
+        """
+        wallet_body = self._wallet_service().wallets(limit=500)
+        wallets = [row for row in wallet_body.get("wallets") or [] if isinstance(row, dict)]
+        primary = next(
+            (row for row in wallets if row.get("is_primary_operator")), None
+        )
+        if primary is None:
+            primary = next(
+                (row for row in wallets if row.get("funding_eligible")), None
+            )
+        primary_id = str((primary or {}).get("wallet_id") or "")
+        available = Decimal(
+            str(((primary or {}).get("balance") or {}).get("available") or "0")
+        ).quantize(Decimal("0.01"))
+
+        portfolio_rows = [
+            row
+            for row in self.portfolios_list(limit=200).get("portfolios") or []
+            if isinstance(row, dict) and row.get("portfolio_id")
+        ]
+        portfolio_by_wallet = {
+            str(row.get("wallet_id") or ""): row for row in portfolio_rows
+        }
+        wallet_cache: dict[str, dict[str, Any]] = {
+            str(row.get("wallet_id") or ""): row for row in wallets
+        }
+
+        def funding_wallet(funding_id: str) -> dict[str, Any]:
+            if funding_id not in wallet_cache:
+                wallet_cache[funding_id] = (
+                    self._wallet_service().wallet(funding_id).get("wallet") or {}
+                )
+            return wallet_cache[funding_id]
+
+        def funding_kind(funding_id: str, seen: frozenset[str] = frozenset()) -> str:
+            """Trace a book's funding to an operator or clearing account."""
+            if not funding_id or funding_id in seen:
+                return "internal"
+            role = str(funding_wallet(funding_id).get("role") or "")
+            if role in {"primary_operator", "user"}:
+                return "operator"
+            if role == "clearing":
+                return "clearing"
+            if role == "portfolio_book":
+                parent = portfolio_by_wallet.get(funding_id)
+                if parent is not None:
+                    return funding_kind(
+                        str(parent.get("funding_wallet_id") or ""),
+                        seen | {funding_id},
+                    )
+            return "internal"
+
+        books: list[dict[str, Any]] = []
+        allocations: dict[str, dict[str, Any]] = {
+            "short_term": {
+                "horizon": "short_term",
+                "label": "Short-term",
+                "count": 0,
+                "allocated": Decimal("0.00"),
+                "operator_allocated": Decimal("0.00"),
+                "clearing_allocated": Decimal("0.00"),
+                "value": Decimal("0.00"),
+                "cash": Decimal("0.00"),
+                "invested": Decimal("0.00"),
+                "realized_pnl": Decimal("0.00"),
+                "unrealized_pnl": Decimal("0.00"),
+            },
+            "medium_term": {
+                "horizon": "medium_term",
+                "label": "Swing",
+                "count": 0,
+                "allocated": Decimal("0.00"),
+                "operator_allocated": Decimal("0.00"),
+                "clearing_allocated": Decimal("0.00"),
+                "value": Decimal("0.00"),
+                "cash": Decimal("0.00"),
+                "invested": Decimal("0.00"),
+                "realized_pnl": Decimal("0.00"),
+                "unrealized_pnl": Decimal("0.00"),
+            },
+            "long_term": {
+                "horizon": "long_term",
+                "label": "Long-term",
+                "count": 0,
+                "allocated": Decimal("0.00"),
+                "operator_allocated": Decimal("0.00"),
+                "clearing_allocated": Decimal("0.00"),
+                "value": Decimal("0.00"),
+                "cash": Decimal("0.00"),
+                "invested": Decimal("0.00"),
+                "realized_pnl": Decimal("0.00"),
+                "unrealized_pnl": Decimal("0.00"),
+            },
+        }
+        for row in portfolio_rows:
+            # A closed book is history, not an active allocation.  Keep it in
+            # the raw portfolio list, but never count it as a live book here.
+            if str(row.get("status") or "").strip().lower() == "closed":
+                continue
+            funding_id = str(row.get("funding_wallet_id") or "")
+            try:
+                source_wallet = funding_wallet(funding_id)
+            except Exception:  # noqa: BLE001 - an unreadable book is not all books
+                continue
+            if str(source_wallet.get("role") or "") in {
+                "acceptance",
+                "service_environment",
+                "system",
+            }:
+                continue
+            try:
+                detail = self.portfolio_detail(str(row["portfolio_id"]))
+            except Exception:  # noqa: BLE001
+                continue
+            valuation = detail.get("valuation") or {}
+            if not isinstance(valuation, dict):
+                continue
+            allocated = Decimal(str(row.get("initial_capital") or "0")).quantize(
+                Decimal("0.01")
+            )
+            value = Decimal(str(valuation.get("total_value") or "0")).quantize(
+                Decimal("0.01")
+            )
+            cash = Decimal(str(valuation.get("cash") or "0")).quantize(Decimal("0.01"))
+            invested = Decimal(str(valuation.get("invested") or "0")).quantize(
+                Decimal("0.01")
+            )
+            realized = Decimal(str(valuation.get("realized_pnl") or "0")).quantize(
+                Decimal("0.01")
+            )
+            unrealized = Decimal(str(valuation.get("unrealized_pnl") or "0")).quantize(
+                Decimal("0.01")
+            )
+            horizon = str(row.get("horizon") or "")
+            source_kind = funding_kind(funding_id)
+            bucket = allocations.get(horizon)
+            if bucket is not None:
+                bucket["count"] += 1
+                bucket["allocated"] += allocated
+                if source_kind == "operator":
+                    bucket["operator_allocated"] += value
+                elif source_kind == "clearing":
+                    bucket["clearing_allocated"] += value
+                bucket["value"] += value
+                bucket["cash"] += cash
+                bucket["invested"] += invested
+                bucket["realized_pnl"] += realized
+                bucket["unrealized_pnl"] += unrealized
+            books.append(
+                {
+                    "portfolio_id": row.get("portfolio_id"),
+                    "name": row.get("name"),
+                    "horizon": horizon,
+                    "status": row.get("status"),
+                    "wallet_id": row.get("wallet_id"),
+                    "funding_wallet_id": funding_id,
+                    "funding_role": source_wallet.get("role"),
+                    "funding_kind": source_kind,
+                    "funding_label": source_wallet.get("label") or source_wallet.get("owner"),
+                    "allocated": money_text(allocated),
+                    "value": money_text(value),
+                    "cash": money_text(cash),
+                    "invested": money_text(invested),
+                    "realized_pnl": money_text(realized),
+                    "unrealized_pnl": money_text(unrealized),
+                    "return_pct": str(valuation.get("return_pct") or "0.00"),
+                }
+            )
+
+        allocation_rows = []
+        allocated_total = Decimal("0.00")
+        operator_allocated_total = Decimal("0.00")
+        clearing_allocated_total = Decimal("0.00")
+        value_total = Decimal("0.00")
+        cash_total = Decimal("0.00")
+        invested_total = Decimal("0.00")
+        realized_total = Decimal("0.00")
+        unrealized_total = Decimal("0.00")
+        for bucket in allocations.values():
+            # Current book value, not initial capital: an internal transfer from
+            # one book to another would otherwise count the same capital twice.
+            allocated_total += bucket["value"]
+            operator_allocated_total += bucket["operator_allocated"]
+            clearing_allocated_total += bucket["clearing_allocated"]
+            value_total += bucket["value"]
+            cash_total += bucket["cash"]
+            invested_total += bucket["invested"]
+            realized_total += bucket["realized_pnl"]
+            unrealized_total += bucket["unrealized_pnl"]
+            allocation_rows.append(
+                {
+                    "horizon": bucket["horizon"],
+                    "label": bucket["label"],
+                    "count": bucket["count"],
+                    "allocated": money_text(bucket["allocated"]),
+                    "operator_allocated": money_text(bucket["operator_allocated"]),
+                    "clearing_allocated": money_text(bucket["clearing_allocated"]),
+                    "value": money_text(bucket["value"]),
+                    "cash": money_text(bucket["cash"]),
+                    "invested": money_text(bucket["invested"]),
+                    "realized_pnl": money_text(bucket["realized_pnl"]),
+                    "unrealized_pnl": money_text(bucket["unrealized_pnl"]),
+                }
+            )
+
+        roles: dict[str, int] = {}
+        for wallet in wallets:
+            role = str(wallet.get("role") or "unknown")
+            roles[role] = roles.get(role, 0) + 1
+        status = self.wallet_status()
+        recent = (
+            self._wallet_service().transactions(wallet_id=primary_id, limit=8)
+            if primary_id
+            else {"transactions": []}
+        )
+        return {
+            "ok": True,
+            "generated_at": self._clock().astimezone(UTC).isoformat(),
+            "primary_wallet": primary,
+            "primary_wallet_id": primary_id,
+            "needs_primary": primary is None,
+            "totals": {
+                "available_cash": money_text(available),
+                "unallocated_cash": money_text(available),
+                "operator_allocated_capital": money_text(operator_allocated_total),
+                "clearing_funded_capital": money_text(clearing_allocated_total),
+                "operator_capital": money_text(available + operator_allocated_total),
+                "total_paper_capital": money_text(available + allocated_total),
+                "allocated_capital": money_text(allocated_total),
+                "total_capital": money_text(available + allocated_total),
+                "portfolio_value": money_text(value_total),
+                "portfolio_cash": money_text(cash_total),
+                "portfolio_invested": money_text(invested_total),
+                "realized_pnl": money_text(realized_total),
+                "unrealized_pnl": money_text(unrealized_total),
+            },
+            "allocations": allocation_rows,
+            "books": books,
+            "recent_transactions": list(recent.get("transactions") or []),
+            "reconciliation": status.get("last_reconciliation"),
+            "reconciliation_status": (
+                "ok"
+                if (status.get("last_reconciliation") or {}).get("ok") is True
+                else "issue"
+                if (status.get("last_reconciliation") or {}).get("ok") is False
+                else "not_run"
+            ),
+            "wallet_counts": roles,
+            "wallet_total": len(wallets),
+        }
+
     async def create_wallet(
         self, owner: str, *, label: str = "", wallet_id: str | None = None
     ) -> dict[str, Any]:
@@ -7387,10 +7879,13 @@ class NovaMarketService:
         self,
         *,
         owner: str | None = None,
+        purpose: str = "",
         limit: int = 100,
         offset: int = 0,
     ) -> dict[str, Any]:
-        return self._wallet_service().wallets(owner=owner, limit=limit, offset=offset)
+        return self._wallet_service().wallets(
+            owner=owner, purpose=purpose, limit=limit, offset=offset
+        )
 
     async def wallet_deposit(
         self,
@@ -7660,6 +8155,31 @@ class NovaMarketService:
         self._market_engine = engine
         self._market_ingestion_error = ""
         return engine
+
+    def official_data_bridge(
+        self,
+        sources: Mapping[str, str],
+        *,
+        apply: bool = False,
+    ) -> dict[str, Any]:
+        """Preview or apply the controlled official NSE/BSE bar bridge.
+
+        ``sources`` maps an exchange MIC (``XNSE``/``XBOM``) to the host's
+        official SQLite file.  The default is a dry run; no route calls this
+        automatically and no live import happens at boot.  The target is the
+        same ``MarketDataStore`` that ranking and decision consumers read.
+        """
+
+        from novacontrol.novamarket.marketdata.official_bridge import (
+            OfficialBarBridge,
+        )
+
+        self._ensure_market_data()
+        store = self._market_store
+        if store is None:  # pragma: no cover - defensive
+            raise RuntimeError("the authoritative market store is not open")
+        bridge = OfficialBarBridge(store, clock=self._clock)
+        return bridge.apply(sources) if apply else bridge.preview(sources)
 
     # -- PI-03 low-latency gateway -------------------------------------------
 
@@ -8253,6 +8773,35 @@ class NovaMarketService:
             return
         await self._publish(event_type, **dict(payload))
 
+    def _effective_ingestion_universe(self, engine: MarketDataEngine) -> tuple[str, ...]:
+        """The configured universe, or the series the desk already maintains.
+
+        An operator can name an explicit universe.  When that list is empty,
+        the existing daily series are the only honest starting point: they are
+        instruments this installation already tracks, not a fresh catalogue
+        sweep.  The worker therefore refreshes what it can actually maintain
+        instead of failing closed forever on an empty configuration.
+        """
+
+        configured = tuple(self._config.universe)
+        if configured:
+            return configured
+        page = engine.store.bar_inventory(
+            interval="1d", min_bars=1, limit=1000, offset=0
+        )
+        found: list[str] = []
+        for item in page.get("items") or ():
+            instrument_id = str(item.get("instrument_id") or "").strip()
+            if not instrument_id:
+                continue
+            try:
+                if engine.store.get_instrument(instrument_id) is None:
+                    continue
+            except Exception:  # noqa: BLE001 - a missing row is not a universe entry
+                continue
+            found.append(instrument_id)
+        return tuple(found)
+
     async def _start_ingestion_if_configured(self) -> None:
         engine = self._market_engine
         if engine is None:
@@ -8262,6 +8811,13 @@ class NovaMarketService:
             await engine.stop_ingestion()
         else:
             try:
+                universe = self._effective_ingestion_universe(engine)
+                if universe and tuple(engine.universe) != universe:
+                    engine.reconfigure(universe=universe)
+                if not universe:
+                    raise ConfigurationError(
+                        "ingestion has no configured universe and no stored daily series"
+                    )
                 await engine.start_ingestion()
             except Exception as exc:  # noqa: BLE001 - report, do not crash the lifecycle
                 self._market_ingestion_error = f"{type(exc).__name__}: {exc}"
@@ -8277,24 +8833,573 @@ class NovaMarketService:
             self._gateway_error = f"{type(exc).__name__}: {exc}"
             _LOGGER.warning("NovaMarket intraday gateway did not start: %s", exc)
 
+    def _market_health_key(self) -> str:
+        return f"{self._namespace}.market_health"
+
+    def _load_market_health_history(self) -> dict[str, Any]:
+        """Read the durable last-cycle record, treating corruption as absent.
+
+        Health history is explanatory evidence, never configuration.  A store
+        refusal here must not prevent NovaMarket from starting; the caller can
+        still see the current cycle and the history is rebuilt on the next one.
+        """
+        if self._store is None:
+            return {}
+        try:
+            payload = self._store.read(self._market_health_key())
+        except Exception:  # noqa: BLE001 - a health sidecar cannot block startup
+            return {}
+        return dict(payload) if isinstance(payload, Mapping) else {}
+
+    def _stored_daily_instrument_count(self) -> int:
+        """Count stored daily series without opening the writable store.
+
+        Used only when the engine is closed (disabled/before initialisation) so
+        the configured-universe size can still be shown without inventing a
+        universe or touching the market-data writer.
+        """
+        import sqlite3
+
+        path = self._autonomy_path()
+        if str(path) == ":memory:":
+            return 0
+        database = Path(path)
+        if not database.is_file():
+            return 0
+        try:
+            connection = sqlite3.connect(
+                f"file:{database.as_posix()}?mode=ro", uri=True, timeout=2.0
+            )
+            try:
+                row = connection.execute(
+                    "select count(distinct instrument_id) from market_bars "
+                    "where interval = '1d'"
+                ).fetchone()
+            finally:
+                connection.close()
+        except Exception:  # noqa: BLE001 - status may not fail on a sidecar read
+            return 0
+        return int(row[0] or 0) if row else 0
+
+    def _report_snapshot(
+        self,
+        report: Mapping[str, Any],
+        *,
+        universe_size: int = 0,
+        universe_source: str = "",
+    ) -> dict[str, Any]:
+        """Normalise one engine report into reconciling coverage counters.
+
+        ``known_unsupported`` is deliberately separate from provider failures:
+        no configured provider supports that instrument at all, so retrying the
+        same provider set cannot fix it.  It remains visible and excluded; it
+        does not make the other instruments' coverage a provider outage.
+        """
+        results = [
+            dict(item)
+            for item in report.get("results") or ()
+            if isinstance(item, Mapping)
+        ]
+        known: list[dict[str, str]] = []
+        known_fixtures: list[dict[str, str]] = []
+        instrument_errors: list[str] = []
+        for result in results:
+            status = str(result.get("status") or "")
+            detail = str(result.get("detail") or "")
+            if status == "unavailable" and (
+                bool(result.get("unsupported"))
+                or "no provider supported it" in detail.lower()
+            ):
+                known.append(
+                    {
+                        "instrument_id": str(result.get("instrument_id") or ""),
+                        "reason": detail or "no provider supported it",
+                    }
+                )
+            elif status == "unavailable" and detail:
+                instrument_errors.append(detail)
+            if bool(result.get("fixture")):
+                known_fixtures.append(
+                    {
+                        "instrument_id": str(result.get("instrument_id") or ""),
+                        "reason": detail or "synthetic fixture skipped",
+                    }
+                )
+        if not results:
+            instrument_errors = [
+                str(item)
+                for item in report.get("errors") or ()
+                if item
+                and "no provider supported it" not in str(item).lower()
+            ]
+        instrument_errors = list(dict.fromkeys(instrument_errors))
+
+        requested = int(report.get("instruments_requested") or 0)
+        succeeded = int(report.get("instruments_succeeded") or 0)
+        skipped = int(report.get("instruments_skipped") or 0)
+        unavailable = int(report.get("instruments_unavailable") or 0)
+        failed = max(0, requested - succeeded - skipped - unavailable)
+        known_count = len(known)
+        unexpected_unavailable = max(0, unavailable - known_count)
+        provider_failures = int(report.get("provider_failures") or 0)
+        supported = max(0, requested - known_count)
+        # A cycle succeeds when every *supported* instrument was accounted for
+        # (refreshed or deliberately skipped by the exchange calendar), no
+        # provider failed, and no unknown outcome remains.  Known-unsupported
+        # instruments are neither success nor provider failure.
+        cycle_ok = bool(
+            requested > 0
+            and supported > 0
+            and provider_failures == 0
+            and failed == 0
+            and unexpected_unavailable == 0
+            and not instrument_errors
+            and succeeded + skipped >= supported
+        )
+        operation_type = str(report.get("operation_type") or "partial")
+        full_universe = bool(report.get("full_universe")) or operation_type == "full_universe"
+        operation_status = str(report.get("operation_status") or "")
+        if not operation_status:
+            if provider_failures or unavailable or instrument_errors:
+                operation_status = "failed"
+            elif requested and succeeded == 0 and skipped == requested:
+                operation_status = "skipped"
+            elif succeeded:
+                operation_status = "completed"
+            else:
+                operation_status = "empty"
+        return {
+            "started_at": str(report.get("started_at") or ""),
+            "finished_at": str(report.get("finished_at") or ""),
+            "trigger": str(report.get("trigger") or ""),
+            "operation_id": str(report.get("operation_id") or ""),
+            "operation_type": operation_type,
+            "full_universe": full_universe,
+            "operation_status": operation_status,
+            "interrupted": bool(report.get("interrupted")),
+            "cycle_ok": cycle_ok,
+            "ok": bool(report.get("ok")),
+            "instruments_requested": requested,
+            "instruments_succeeded": succeeded,
+            "instruments_skipped": skipped,
+            "instruments_unavailable": unavailable,
+            "instruments_failed": failed,
+            "instruments_accounted": succeeded + skipped + unavailable + failed,
+            "known_unsupported": known,
+            "known_unsupported_count": known_count,
+            "known_fixtures": known_fixtures,
+            "known_fixtures_count": len(known_fixtures),
+            "unexpected_unavailable": unexpected_unavailable,
+            "instrument_errors": instrument_errors[:8],
+            "bars_inserted": int(report.get("bars_inserted") or 0),
+            "bars_duplicate": int(report.get("bars_duplicate") or 0),
+            "bars_rejected": int(report.get("bars_rejected") or 0),
+            "quotes_inserted": int(report.get("quotes_inserted") or 0),
+            "quotes_duplicate": int(report.get("quotes_duplicate") or 0),
+            "quotes_rejected": int(report.get("quotes_rejected") or 0),
+            "provider_attempts": int(report.get("provider_attempts") or 0),
+            "provider_failures": provider_failures,
+            "universe_size": max(0, int(universe_size or 0)),
+            "universe_source": str(universe_source or ""),
+        }
+
+    def _remember_ingestion_snapshot(self, snapshot: Mapping[str, Any]) -> None:
+        """Persist the latest operation and the last full-universe cycle.
+
+        A fixture-only skip or a one-instrument UI refresh is a real operation,
+        but it is not a full-universe cycle.  It may update ``last_report`` and
+        the latest-operation fields; it must never replace the full-cycle
+        record.  ``operation_id`` makes repeated delivery idempotent.
+        """
+        finished = str(snapshot.get("finished_at") or "")
+        if not finished:
+            return
+        existing = self._market_health_history
+        operation_id = str(snapshot.get("operation_id") or "")
+        previous = existing.get("last_report")
+        if isinstance(previous, Mapping):
+            if operation_id and str(previous.get("operation_id") or "") == operation_id:
+                return
+            if not operation_id and str(previous.get("finished_at") or "") == finished:
+                return
+        recent = [
+            dict(item)
+            for item in existing.get("recent_operations") or ()
+            if isinstance(item, Mapping)
+        ]
+        if operation_id and any(
+            str(item.get("operation_id") or "") == operation_id for item in recent
+        ):
+            return
+        if not operation_id and any(
+            str(item.get("finished_at") or "") == finished for item in recent
+        ):
+            return
+        recent.append(dict(snapshot))
+        recent = recent[-20:]
+
+        operation_type = str(snapshot.get("operation_type") or "partial")
+        counts = dict(existing.get("operation_counts") or {})
+        counts[operation_type] = int(counts.get(operation_type) or 0) + 1
+        full = bool(snapshot.get("full_universe"))
+        full_cycles = int(existing.get("full_cycles") or 0) + (1 if full else 0)
+        last_full_cycle = existing.get("last_full_cycle")
+        last_full_success = existing.get("last_full_success")
+        operation_status = str(
+            snapshot.get("operation_status")
+            or ("completed" if snapshot.get("cycle_ok") else "failed")
+        )
+        if full:
+            last_full_cycle = dict(snapshot)
+            if operation_status == "completed" and snapshot.get("cycle_ok"):
+                last_full_success = dict(snapshot)
+
+        success = str(existing.get("last_success_at") or "")
+        last_success_report = existing.get("last_success_report")
+        if snapshot.get("cycle_ok"):
+            success = finished
+            last_success_report = dict(snapshot)
+        history = {
+            "schema_version": 2,
+            "last_attempt_at": str(snapshot.get("started_at") or ""),
+            "last_finished_at": finished,
+            "last_success_at": success,
+            "last_report": dict(snapshot),
+            "last_success_report": (
+                dict(last_success_report)
+                if isinstance(last_success_report, Mapping)
+                else None
+            ),
+            "last_full_cycle": (
+                dict(last_full_cycle)
+                if isinstance(last_full_cycle, Mapping)
+                else None
+            ),
+            "last_full_cycle_at": (
+                str(last_full_cycle.get("finished_at") or "")
+                if isinstance(last_full_cycle, Mapping)
+                else ""
+            ),
+            "last_full_success": (
+                dict(last_full_success)
+                if isinstance(last_full_success, Mapping)
+                else None
+            ),
+            "last_full_success_at": (
+                str(last_full_success.get("finished_at") or "")
+                if isinstance(last_full_success, Mapping)
+                else ""
+            ),
+            "full_cycles": full_cycles,
+            "operation_counts": counts,
+            "recent_operations": recent,
+            "updated_at": self._clock().isoformat(),
+        }
+        self._market_health_history = history
+        if self._store is None:
+            return
+        try:
+            self._store.write(self._market_health_key(), history)
+        except Exception as exc:  # noqa: BLE001 - history is evidence, not control
+            self._market_health_persist_error = f"{type(exc).__name__}: {exc}"
+            _LOGGER.warning("NovaMarket health history was not persisted: %s", exc)
+        else:
+            self._market_health_persist_error = ""
+
+    def _ingestion_health(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """One value-free verdict over the worker and its last measured cycle."""
+
+        ingestion = payload.get("ingestion")
+        ingestion = dict(ingestion) if isinstance(ingestion, Mapping) else {}
+        raw_report = payload.get("last_report")
+        raw_report = dict(raw_report) if isinstance(raw_report, Mapping) else {}
+        providers = [
+            item
+            for item in payload.get("providers") or ()
+            if isinstance(item, Mapping)
+            and ("enabled" not in item or bool(item.get("enabled")))
+        ]
+
+        configured_universe = len(self._config.universe)
+        tracked = int(payload.get("tracked_daily_bars") or 0)
+        if not tracked and self._market_engine is None:
+            tracked = self._stored_daily_instrument_count()
+        engine_universe = int(ingestion.get("universe_size") or 0)
+        history = self._market_health_history
+        history_report = history.get("last_report")
+        history_report = (
+            dict(history_report) if isinstance(history_report, Mapping) else {}
+        )
+        history_size = int(history_report.get("universe_size") or 0)
+        if configured_universe:
+            universe_size = configured_universe
+            universe_source = "configured"
+        elif engine_universe:
+            universe_size = engine_universe
+            universe_source = "tracked_daily_bars"
+        elif history_size:
+            universe_size = history_size
+            universe_source = str(history_report.get("universe_source") or "history")
+        elif tracked:
+            universe_size = tracked
+            universe_source = "tracked_daily_bars"
+        else:
+            universe_size = 0
+            universe_source = "empty"
+
+        current: dict[str, Any] = {}
+        if raw_report and payload.get("initialised"):
+            current = self._report_snapshot(
+                raw_report,
+                universe_size=universe_size,
+                universe_source=universe_source,
+            )
+            self._remember_ingestion_snapshot(current)
+            history = self._market_health_history
+
+        coverage = current or history_report
+        last_full_cycle = history.get("last_full_cycle")
+        last_full_cycle = (
+            dict(last_full_cycle) if isinstance(last_full_cycle, Mapping) else {}
+        )
+        last_full_success = history.get("last_full_success")
+        last_full_success = (
+            dict(last_full_success) if isinstance(last_full_success, Mapping) else {}
+        )
+        last_operation = current or history_report
+        known = [
+            dict(item)
+            for item in coverage.get("known_unsupported") or ()
+            if isinstance(item, Mapping)
+        ]
+        known_count = len(known)
+        fixtures = [
+            dict(item)
+            for item in coverage.get("known_fixtures") or ()
+            if isinstance(item, Mapping)
+        ]
+        fixture_count = len(fixtures)
+        instrument_errors = [
+            str(item) for item in coverage.get("instrument_errors") or () if item
+        ]
+        fatal_errors: list[str] = []
+        if payload.get("ingestion_error"):
+            fatal_errors.append(str(payload["ingestion_error"]))
+        for key in ("last_error", "last_store_error"):
+            value = payload.get(key)
+            if value:
+                fatal_errors.append(str(value))
+        store = payload.get("store")
+        if isinstance(store, Mapping) and store.get("last_error"):
+            fatal_errors.append(str(store["last_error"]))
+        fatal_errors = list(dict.fromkeys(fatal_errors))
+
+        warnings: list[str] = []
+        for row in providers:
+            health = row.get("health")
+            if isinstance(health, Mapping) and health.get("last_error"):
+                warnings.append(f"{row.get('provider')}: {health['last_error']}")
+        warnings = list(dict.fromkeys(warnings))
+        errors = list(dict.fromkeys([*fatal_errors, *instrument_errors, *warnings]))
+
+        lifecycle = str(payload.get("lifecycle") or self._lifecycle.state.value)
+        enabled = bool(ingestion.get("enabled"))
+        running = bool(ingestion.get("running"))
+        enabled_providers = list(payload.get("enabled_providers") or ())
+        store_ok = not isinstance(store, Mapping) or bool(store.get("ok", True))
+        succeeded = int(coverage.get("instruments_succeeded") or 0)
+        skipped = int(coverage.get("instruments_skipped") or 0)
+        provider_failures = int(coverage.get("provider_failures") or 0)
+        cycle_ok = bool(current.get("cycle_ok")) if current else False
+        cycle_in_progress = bool(
+            ingestion.get("cycle_in_progress") or ingestion.get("cycle_started_at")
+        )
+        if lifecycle in {"disabled", "shutting_down"}:
+            state = "disabled"
+        elif not enabled:
+            # The subsystem is still running; its ingestion worker is
+            # deliberately configured off.  That is Stopped, not Disabled.
+            state = "stopped"
+        elif not enabled_providers:
+            state = "unavailable"
+        elif lifecycle == "error" or payload.get("ingestion_error") or not store_ok:
+            state = "failing"
+        elif not running:
+            state = "stopped"
+        elif not current:
+            state = "starting" if cycle_in_progress or not payload.get("last_error") else "failing"
+        elif cycle_ok and not warnings and provider_failures == 0:
+            state = "healthy"
+        elif succeeded > 0 or skipped > 0:
+            state = "degraded"
+        else:
+            state = "failing"
+
+        last_attempt = str(
+            ingestion.get("cycle_started_at")
+            or coverage.get("started_at")
+            or history.get("last_attempt_at")
+            or ""
+        )
+        last_finished = str(
+            current.get("finished_at")
+            or history.get("last_finished_at")
+            or ""
+        )
+        last_success = str(history.get("last_success_at") or "")
+        if current.get("cycle_ok"):
+            last_success = str(current.get("finished_at") or "")
+
+        def provider_time(key: str) -> str:
+            values = [
+                str(row["health"].get(key) or "")
+                for row in providers
+                if isinstance(row.get("health"), Mapping)
+                and row["health"].get(key)
+            ]
+            return max(values, default="")
+
+        requested = int(coverage.get("instruments_requested") or 0)
+        failed = int(coverage.get("instruments_failed") or 0)
+        unavailable = int(coverage.get("instruments_unavailable") or 0)
+        accounted = int(coverage.get("instruments_accounted") or 0)
+        return {
+            "state": state,
+            "lifecycle": lifecycle,
+            "enabled": enabled,
+            "running": running,
+            "universe_size": universe_size,
+            "configured_universe_size": configured_universe,
+            "universe_source": universe_source,
+            "tracked_daily_bars": tracked,
+            "last_attempt_at": last_attempt,
+            "last_finished_at": last_finished,
+            "last_success_at": last_success,
+            "cycle_in_progress": cycle_in_progress,
+            "attempt_in_progress": cycle_in_progress,
+            "last_report_from_history": bool(not current and history_report),
+            "last_success_report": (
+                dict(history.get("last_success_report") or {})
+                if isinstance(history.get("last_success_report"), Mapping)
+                else {}
+            ),
+            "last_full_cycle": last_full_cycle,
+            "last_full_cycle_at": str(last_full_cycle.get("finished_at") or ""),
+            "last_full_success": last_full_success,
+            "last_full_success_at": str(last_full_success.get("finished_at") or ""),
+            "last_operation": dict(last_operation),
+            "operation_type": str(last_operation.get("operation_type") or ""),
+            "operation_status": str(last_operation.get("operation_status") or ""),
+            "full_cycles": int(history.get("full_cycles") or 0),
+            "operation_counts": dict(history.get("operation_counts") or {}),
+            "instruments_requested": requested,
+            "instruments_succeeded": succeeded,
+            "instruments_skipped": skipped,
+            "instruments_unavailable": unavailable,
+            "instruments_failed": failed,
+            "instruments_accounted": accounted,
+            "known_unsupported": known,
+            "known_unsupported_count": known_count,
+            "known_fixtures": fixtures,
+            "known_fixtures_count": fixture_count,
+            "unexpected_unavailable": int(
+                coverage.get("unexpected_unavailable") or 0
+            ),
+            "coverage": {
+                "requested": requested,
+                "succeeded": succeeded,
+                "skipped": skipped,
+                "unavailable": unavailable,
+                "failed": failed,
+                "accounted": accounted,
+                "reconciles": requested == accounted,
+                "supported": max(0, requested - known_count),
+                "supported_covered": succeeded + skipped,
+                "known_unsupported": known_count,
+                "known_fixtures": fixture_count,
+            },
+            "bars_inserted": int(coverage.get("bars_inserted") or 0),
+            "bars_duplicate": int(coverage.get("bars_duplicate") or 0),
+            "bars_rejected": int(coverage.get("bars_rejected") or 0),
+            "quotes_inserted": int(coverage.get("quotes_inserted") or 0),
+            "quotes_duplicate": int(coverage.get("quotes_duplicate") or 0),
+            "quotes_rejected": int(coverage.get("quotes_rejected") or 0),
+            "provider_attempts": int(coverage.get("provider_attempts") or 0),
+            "provider_failures": provider_failures,
+            "provider_probe_at": provider_time("checked_at"),
+            "provider_last_success_at": provider_time("last_success_at"),
+            "provider_last_failure_at": provider_time("last_failure_at"),
+            "errors": errors[:5],
+            "history_persist_error": self._market_health_persist_error,
+        }
+
     def market_data_status(self) -> dict[str, Any]:
         """The market-data half of the status surface."""
         engine = self._market_engine
+        lifecycle = self._lifecycle.state.value
+        configured_providers = [str(item) for item in self._config.data_providers]
         if engine is None:
-            return {
+            deliberately_disabled = lifecycle in {"disabled", "shutting_down"} or not self._config.ingestion.enabled
+            detail = (
+                "market-data infrastructure is not open because NovaMarket is disabled"
+                if deliberately_disabled
+                else "market-data infrastructure is not initialised"
+            )
+            payload: dict[str, Any] = {
                 "initialised": False,
-                "store": {"ok": False, "append_only": True},
+                "lifecycle": lifecycle,
+                "store": {
+                    "ok": False,
+                    "append_only": True,
+                    "detail": detail,
+                },
+                "infrastructure": {
+                    "state": "disabled" if deliberately_disabled else "not_initialised",
+                    "initialised": False,
+                    "detail": detail,
+                },
                 "enabled_providers": [],
+                "configured_providers": configured_providers,
                 "unknown_providers": list(self._unknown_providers),
-                "ingestion": {"running": False, "enabled": self._config.ingestion.enabled},
+                "ingestion": {
+                    "running": False,
+                    "enabled": self._config.ingestion.enabled,
+                    "universe_size": len(self._config.universe),
+                },
                 "verified_operations": [],
-                "last_error": "market-data infrastructure is not initialised",
+                "last_error": "" if deliberately_disabled else detail,
+                "tracked_daily_bars": self._stored_daily_instrument_count(),
             }
+            payload["ingestion_health"] = self._ingestion_health(payload)
+            return payload
         payload = engine.status()
         payload["initialised"] = True
+        payload["lifecycle"] = lifecycle
+        payload["configured_providers"] = configured_providers
         payload["unknown_providers"] = list(self._unknown_providers)
         payload["verified_operations"] = sorted(self._verified_operations())
         payload["ingestion_error"] = self._market_ingestion_error
+        store = payload.get("store")
+        store_ok = not isinstance(store, Mapping) or bool(store.get("ok", True))
+        payload["infrastructure"] = {
+            "state": "open" if store_ok else "store_error",
+            "initialised": True,
+            "detail": (
+                "append-only market-data store is open"
+                if store_ok
+                else str((store or {}).get("last_error") or "market-data store is unavailable")
+            ),
+        }
+        try:
+            payload["tracked_daily_bars"] = int(
+                engine.store.bar_inventory(
+                    interval="1d", min_bars=1, limit=1, offset=0
+                ).get("total")
+                or 0
+            )
+        except Exception:  # noqa: BLE001 - a health read must not fail status
+            payload["tracked_daily_bars"] = 0
+        payload["ingestion_health"] = self._ingestion_health(payload)
         return payload
 
     async def market_quote(
@@ -8406,6 +9511,94 @@ class NovaMarketService:
             for stale in oldest:
                 self._workbench_cache.pop(stale, None)
         return payload
+
+    # -- NM-24: ranked + combined stock universe -----------------------------
+
+    def _universe(self) -> UniverseService:
+        """Compose the ranked universe over the one NM-14 workbench read."""
+
+        from novacontrol.novamarket.universe import UniverseService
+
+        if self._universe_service is None:
+            self._universe_service = UniverseService(
+                lambda: self._workbench_snapshot("universe", interval="1d", limit=50),
+                str(self._market_data_engine().store.path),
+                clock=self._clock,
+            )
+        return self._universe_service
+
+    def market_universe(self) -> dict[str, Any]:
+        """The combined automatic + operator-selected universe per exchange."""
+
+        return self._universe().combined()
+
+    def market_rankings(self, *, exchange: str = "") -> dict[str, Any]:
+        """The latest persisted Top 20 / Bottom 20 per exchange."""
+
+        return self._universe().rankings(exchange)
+
+    def market_universe_status(self) -> dict[str, Any]:
+        return self._universe().status()
+
+    def market_universe_refresh(self, *, exchanges: Any = None) -> dict[str, Any]:
+        """Recalculate both rankings from the stored closed bars and persist them."""
+
+        return self._universe().refresh(exchanges=exchanges)
+
+    def market_universe_search(
+        self, *, query: str = "", exchange: str = "", limit: int = 25
+    ) -> dict[str, Any]:
+        return self._universe().search(query, exchange=exchange, limit=limit)
+
+    def market_universe_select(
+        self, instrument_id: str, *, exchange: str = "", actor: str = ""
+    ) -> dict[str, Any]:
+        return self._universe().select(instrument_id, exchange=exchange, actor=actor)
+
+    def market_universe_unselect(self, instrument_id: str) -> dict[str, Any]:
+        return self._universe().unselect(instrument_id)
+
+    # -- NM-24: manual paper BUY/SELL over NM-08/NM-10 -----------------------
+
+    def _manual(self) -> ManualTradingService:
+        from novacontrol.novamarket.manual import ManualTradingService
+
+        if self._manual_trading is None:
+            self._manual_trading = ManualTradingService(
+                prices=lambda instrument_id: self._workbench().latest_price(instrument_id),
+                instruments=lambda: list(
+                    self._workbench_snapshot(
+                        "universe", interval="1d", limit=50
+                    ).get("instruments")
+                    or ()
+                ),
+                session=self.market_session,
+                portfolios=self._portfolio_service(),
+                risk=self._risk_service(),
+                execution=self._execution_service(),
+                clock=self._clock,
+                # Search server-side: the catalogue holds thousands of rows,
+                # so a manual search must filter in SQL rather than load a page
+                # and hope the symbol is inside it.
+                catalogue=lambda query: list(
+                    self.market_instruments(
+                        query=query or None, limit=1000, offset=0
+                    ).get("items")
+                    or ()
+                ),
+            )
+        return self._manual_trading
+
+    def manual_instruments(
+        self, *, query: str = "", exchange: str = "", limit: int = 25
+    ) -> dict[str, Any]:
+        return self._manual().instruments(query=query, exchange=exchange, limit=limit)
+
+    async def manual_preview(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return await self._manual().preview(payload)
+
+    async def manual_submit(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return await self._manual().submit(payload)
 
     def market_screener(
         self,
@@ -8535,16 +9728,22 @@ class NovaMarketService:
         *,
         asset_class: str | None = None,
         exchange: str | None = None,
+        query: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> dict[str, Any]:
         engine = self._market_data_engine()
-        return engine.list_instruments(
-            asset_class=asset_class,
-            exchange=exchange,
-            limit=limit,
-            offset=offset,
-        ).to_dict()
+        options: dict[str, Any] = {
+            "asset_class": asset_class,
+            "exchange": exchange,
+            "limit": limit,
+            "offset": offset,
+        }
+        # Only forward the optional catalogue filter when it is used, so
+        # existing embedded engines that predate search keep working.
+        if query:
+            options["query"] = query
+        return engine.list_instruments(**options).to_dict()
 
     def register_market_instrument(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         """Register a canonical instrument; identity is explicit, not guessed."""
@@ -8623,13 +9822,79 @@ class NovaMarketService:
         include_quotes: bool | None = None,
     ) -> dict[str, Any]:
         engine = self._market_data_engine()
-        report = await engine.run_ingestion(
-            list(instrument_ids) if instrument_ids else None,
-            trigger=trigger,
-            intervals=list(intervals) if intervals else None,
-            force_quotes=force_quotes,
-            include_quotes=include_quotes,
+        effective = list(self._effective_ingestion_universe(engine))
+        requested = (
+            list(dict.fromkeys(str(item).strip() for item in instrument_ids if str(item).strip()))
+            if instrument_ids
+            else None
         )
+        if requested is None:
+            # An explicit manual cycle must use the same tracked fallback as the
+            # background worker, otherwise an empty configured universe makes
+            # the API's own ingestion route unusable.
+            requested = effective or None
+            full_universe = bool(requested)
+        else:
+            full_universe = bool(effective) and len(requested) == len(effective) and set(requested) == set(effective)
+        fixtures = 0
+        for instrument_id in requested or ():
+            try:
+                instrument = engine.get_instrument(instrument_id)
+            except Exception:  # noqa: BLE001 - an unknown id is not a fixture
+                continue
+            if is_fixture_instrument(instrument):
+                fixtures += 1
+        if full_universe:
+            operation_type = "full_universe"
+        elif requested and fixtures == len(requested):
+            # A zero-provider-attempt skip is not a runtime or UI refresh just
+            # because the caller used that trigger.
+            operation_type = "fixture_only"
+        elif trigger in {"session-ui", "live-ui"}:
+            operation_type = "session_ui"
+        elif trigger == "runtime":
+            operation_type = "runtime"
+        else:
+            operation_type = "partial"
+        universe_size = len(effective) or len(requested or ())
+        universe_source = (
+            "configured"
+            if self._config.universe
+            else ("tracked_daily_bars" if effective else "empty")
+        )
+        try:
+            report = await engine.run_ingestion(
+                requested,
+                trigger=trigger,
+                intervals=list(intervals) if intervals else None,
+                force_quotes=force_quotes,
+                include_quotes=include_quotes,
+                operation_type=operation_type,
+                universe_size=universe_size,
+            )
+        except BaseException:
+            # A cancelled full cycle is still a lifecycle record.  Persist the
+            # interrupted report before re-raising so it cannot disappear and
+            # cannot replace the last successful full cycle.
+            interrupted = engine.last_report
+            if interrupted is not None:
+                self._remember_ingestion_snapshot(
+                    self._report_snapshot(
+                        interrupted.to_dict(),
+                        universe_size=universe_size,
+                        universe_source=universe_source,
+                    )
+                )
+            raise
+        # Persist a manual cycle immediately.  Waiting for a later status poll
+        # would lose the only genuine history if the operator disables or the
+        # process restarts straight after the cycle.
+        snapshot = self._report_snapshot(
+            report.to_dict(),
+            universe_size=universe_size,
+            universe_source=universe_source,
+        )
+        self._remember_ingestion_snapshot(snapshot)
         return report.to_dict()
 
     async def market_providers(self, *, probe: bool = False) -> dict[str, Any]:
@@ -9020,6 +10285,53 @@ class NovaMarketService:
     def notifications_status(self) -> dict[str, Any]:
         return self._notification_center.status()
 
+    def notification_history(self, **filters: Any) -> dict[str, Any]:
+        return self._notification_center.history(**filters)
+
+    def notification_detail(self, notification_id: str) -> dict[str, Any] | None:
+        return self._notification_center.get(notification_id)
+
+    def notification_unread_count(self) -> dict[str, Any]:
+        return {
+            "unread": self._notification_center.unread_count(),
+            "channels": self._notification_center.channels(),
+        }
+
+    def notification_mark_read(self, ids: list[str]) -> dict[str, Any]:
+        return self._notification_center.mark_read(ids)
+
+    def notification_mark_unread(self, ids: list[str]) -> dict[str, Any]:
+        return self._notification_center.mark_unread(ids)
+
+    def notification_mark_all_read(self) -> dict[str, Any]:
+        return self._notification_center.mark_all_read()
+
+    def notification_preferences(self) -> dict[str, Any]:
+        return {
+            "channels": self._notification_center.channels(),
+            "webhook": self._notification_center.webhook_status(),
+            "email_recipient_configured": bool(self._config.notification_email),
+            "smtp_configured": self._notification_center.configured,
+        }
+
+    def set_notification_channels(self, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            channels = self._notification_center.update_channels(payload)
+        except ValueError as exc:
+            raise NovaMarketInitializationError(str(exc)) from exc
+        return {"channels": channels}
+
+    def configure_notification_webhook(
+        self, url: str, secret: str = "", categories: list[str] | None = None
+    ) -> dict[str, Any]:
+        try:
+            return self._notification_center.set_webhook(url, secret, categories)
+        except ValueError as exc:
+            raise NovaMarketInitializationError(str(exc)) from exc
+
+    def notification_delivery_health(self) -> dict[str, Any]:
+        return self._notification_center.delivery_health()
+
     async def send_test_notification(self) -> dict[str, Any]:
         return await self._notification_center.send_test()
 
@@ -9043,6 +10355,464 @@ class NovaMarketService:
             "last_error": self._runtime_error,
             "refresh_plan": plan_market_refresh(self._clock()).to_dict(),
         }
+
+    # -- authoritative host integration ---------------------------------------
+
+    def _monitoring_cycle_id(self) -> str:
+        runtime = self._autonomy_runtime
+        if runtime is None or runtime.closed:
+            return ""
+        try:
+            rows = runtime.store.monitoring_cycles(limit=1)
+        except Exception:  # noqa: BLE001 - an unreadable journal means no cycle
+            return ""
+        return str((rows[0] if rows else {}).get("cycle_id") or "")
+
+    async def prepare_premarket(self) -> dict[str, Any]:
+        """Open the accepted components for one pre-market preparation pass.
+
+        This is the same component graph the host tick uses, opened without a
+        runtime lease, monitoring loop, worker task or order path.  A service
+        that was already initialised (for example by the host pipeline) is
+        reused; readiness does not require a second copy of any engine.
+        """
+
+        if self._lifecycle.state in (LifecycleState.DISABLED, LifecycleState.ERROR):
+            await self.initialize(reason="autonomous pre-market preparation")
+        if self._lifecycle.state not in (
+            LifecycleState.READY,
+            LifecycleState.RUNNING,
+            LifecycleState.DEGRADED,
+        ):
+            raise NotOperationalError(
+                "NovaMarket is "
+                f"{self._lifecycle.state.value}; pre-market preparation cannot run"
+            )
+        engine = self._ensure_market_data()
+        return {
+            "ok": True,
+            "lifecycle": self._lifecycle.state.value,
+            "enabled_providers": list(engine.enabled_providers),
+        }
+
+    async def premarket_refresh(
+        self,
+        *,
+        mic: str = "",
+        instrument_ids: Sequence[str] | None = None,
+        intervals: Sequence[str] | None = None,
+        trigger: str = "premarket",
+        force_quotes: bool = True,
+    ) -> dict[str, Any]:
+        """Run one bounded pre-market data refresh through the existing engine.
+
+        The engine owns provider priority, retries, rate limits, circuit
+        breakers, fixture exclusion and source/retrieval timestamps.  This
+        method only selects a scope and reports the measured outcome; it does
+        not fabricate an observation or promote delayed data to live data.
+        """
+
+        await self.prepare_premarket()
+        engine = self._ensure_market_data()
+        requested = tuple(
+            dict.fromkeys(
+                str(item).strip()
+                for item in (instrument_ids or ())
+                if str(item).strip()
+            )
+        )
+        if not requested:
+            requested = tuple(
+                dict.fromkeys(
+                    (
+                        *self._effective_ingestion_universe(engine),
+                        *self._held_instruments(),
+                    )
+                )
+            )
+        if not requested:
+            page = engine.list_instruments(limit=1000)
+            wanted = str(mic or "").strip().upper()
+            requested = tuple(
+                item.instrument_id
+                for item in page.items
+                if not wanted or str(item.mic).upper() == wanted
+            )
+        if not requested:
+            return {
+                "status": "no_instruments",
+                "requested": 0,
+                "available": 0,
+                "unavailable": 0,
+                "skipped": 0,
+                "fixtures": 0,
+                "instruments": [],
+                "errors": ["no eligible instrument is registered for this exchange"],
+                "started_at": self._clock().isoformat(),
+                "finished_at": self._clock().isoformat(),
+            }
+        report = await self.ingest_market_data(
+            instrument_ids=list(requested),
+            intervals=list(intervals or ("1d",)),
+            trigger=trigger,
+            force_quotes=force_quotes,
+            include_quotes=True,
+        )
+        rows: list[dict[str, Any]] = []
+        available = 0
+        unavailable = 0
+        fixtures = 0
+        for result in report.get("results") or ():
+            body = dict(result)
+            instrument_id = str(body.get("instrument_id") or "")
+            if body.get("fixture"):
+                fixtures += 1
+            latest: dict[str, Any] = {}
+            try:
+                latest = engine.latest(instrument_id).to_dict()
+            except Exception as exc:  # noqa: BLE001 - one read cannot fail the pass
+                latest = {"instrument_id": instrument_id, "error": f"{type(exc).__name__}: {exc}"}
+            selected = latest.get("selected") or {}
+            # A refresh outcome is this cycle's result, not merely the newest
+            # row already in the store.  If the provider failed now, an older
+            # usable observation is reported as stale instead of being promoted
+            # to a successful refresh.
+            refreshed = body.get("status") == "ok"
+            usable = refreshed and bool(latest.get("usable"))
+            if usable:
+                available += 1
+            elif not body.get("fixture") and body.get("status") == "unavailable":
+                unavailable += 1
+            rows.append(
+                {
+                    **body,
+                    "usable": usable,
+                    "stale": bool(latest.get("usable")) and not refreshed,
+                    "provider": str(selected.get("provider") or body.get("provider") or ""),
+                    "source_observed_at": selected.get("observed_at"),
+                    "ingested_at": selected.get("retrieved_at"),
+                    "refresh_retrieved_at": report.get("finished_at"),
+                    "freshness": (
+                        selected.get("freshness") or "unavailable"
+                    ) if refreshed else "stale",
+                    "price": selected.get("price"),
+                    "latest_status": latest.get("status") or "unavailable",
+                }
+            )
+        requested_count = int(report.get("instruments_requested") or len(rows))
+        unavailable = int(report.get("instruments_unavailable") or 0)
+        skipped = int(report.get("instruments_skipped") or 0)
+        errors = list(report.get("errors") or ())
+        if skipped and skipped == requested_count and fixtures == requested_count:
+            status = "skipped"
+        elif available == 0:
+            status = "failed"
+            if not errors:
+                errors.append("no requested instrument supplied a usable observation")
+        elif unavailable or errors:
+            status = "partial"
+        else:
+            status = "completed"
+        return {
+            "status": status,
+            "requested": requested_count,
+            "available": available,
+            "unavailable": unavailable,
+            "skipped": skipped,
+            "fixtures": fixtures,
+            "instruments": rows,
+            "errors": errors,
+            "provider_attempts": int(report.get("provider_attempts") or 0),
+            "provider_failures": int(report.get("provider_failures") or 0),
+            "started_at": report.get("started_at") or self._clock().isoformat(),
+            "finished_at": report.get("finished_at") or self._clock().isoformat(),
+            "source_timestamps": [
+                {
+                    "instrument_id": row["instrument_id"],
+                    "observed_at": row.get("source_observed_at"),
+                    "retrieved_at": row.get("ingested_at"),
+                    "freshness": row.get("freshness"),
+                }
+                for row in rows
+            ],
+            "report": report,
+        }
+
+    async def premarket_evaluate(
+        self, *, actor: str = "autonomous-premarket"
+    ) -> dict[str, Any]:
+        """Prepare strategy proposals for operator review, never orders.
+
+        This invokes the existing NM-09 ``run`` path, which evaluates active
+        strategies, persists deterministic signals, resolves conflicts, and
+        asks NM-08 to assess every actionable proposal.  It never forwards a
+        proposal to NM-10, approves it for execution, or mutates a wallet,
+        portfolio or ledger.
+        """
+
+        await self.prepare_premarket()
+        strategy = self._strategy_service()
+        active = strategy.strategies(status="active", limit=500).get("strategies") or ()
+        portfolios = (
+            self._portfolio_service()
+            .portfolios(status="active", limit=50)
+            .get("portfolios")
+            or ()
+        )
+        if not active:
+            return {
+                "status": "blocked",
+                "reason": "no active strategy is configured",
+                "active_strategies": 0,
+                "portfolios": [],
+                "evaluated": [],
+                "proposals": [],
+                "errors": [],
+                "awaiting_operator": 0,
+                "orders_submitted": 0,
+                "automated": True,
+                "operator_approval": False,
+            }
+        if not portfolios:
+            return {
+                "status": "blocked",
+                "reason": "no active portfolio is configured",
+                "active_strategies": len(active),
+                "portfolios": [],
+                "evaluated": [],
+                "proposals": [],
+                "errors": [],
+                "awaiting_operator": 0,
+                "orders_submitted": 0,
+                "automated": True,
+                "operator_approval": False,
+            }
+        evaluated: list[dict[str, Any]] = []
+        proposals: list[dict[str, Any]] = []
+        portfolio_rows: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+        rejected_signals: list[dict[str, Any]] = []
+        for row in portfolios:
+            portfolio_id = str(row.get("portfolio_id") or "")
+            if not portfolio_id:
+                continue
+            try:
+                body = await self.run_strategies(portfolio_id, actor=actor)
+            except Exception as exc:  # noqa: BLE001 - one portfolio cannot stop the pass
+                message = f"{type(exc).__name__}: {exc}"
+                errors.append({"portfolio_id": portfolio_id, "error": message})
+                portfolio_rows.append(
+                    {"portfolio_id": portfolio_id, "status": "failed", "error": message}
+                )
+                continue
+            portfolio_rows.append(
+                {
+                    "portfolio_id": portfolio_id,
+                    "horizon": str((row.get("horizon") or "")),
+                    "status": "completed" if not body.get("errors") else "partial",
+                    "signals": len(body.get("signals") or ()),
+                    "proposals": len(body.get("proposals") or ()),
+                    "errors": list(body.get("errors") or ()),
+                    "timeframe": body.get("timeframe") or {},
+                }
+            )
+            evaluated.extend(dict(item) for item in body.get("evaluated") or ())
+            proposals.extend(dict(item) for item in body.get("proposals") or ())
+            errors.extend(dict(item) for item in body.get("errors") or ())
+            for item in (body.get("timeframe") or {}).get("rejected") or ():
+                rejected_signals.append(dict(item))
+        rejected: list[dict[str, Any]] = [
+            {
+                "signal_id": str(item.get("signal_id") or ""),
+                "instrument_id": str(item.get("instrument_id") or ""),
+                "strategy_id": str(item.get("strategy_id") or ""),
+                "signal_type": str(item.get("signal_type") or ""),
+                "data_quality": str(item.get("data_quality") or ""),
+                "reason_code": (
+                    "HOLD_SIGNAL"
+                    if str(item.get("signal_type") or "") == "HOLD"
+                    else "NO_SIGNAL"
+                    if str(item.get("signal_type") or "") == "NO_SIGNAL"
+                    else "DATA_NOT_MEASURED"
+                ),
+                "reason": str(item.get("explanation") or ""),
+                "conditions": list(item.get("conditions") or ()),
+            }
+            for item in evaluated
+            if str(item.get("signal_type") or "") in {"HOLD", "NO_SIGNAL"}
+            or str(item.get("data_quality") or "") != "measured"
+        ]
+        rejected.extend(
+            {
+                "signal_id": str(item.get("signal_id") or ""),
+                "instrument_id": str(item.get("instrument_id") or ""),
+                "strategy_id": str(item.get("strategy_id") or ""),
+                "signal_type": str(item.get("signal_type") or ""),
+                "data_quality": "rejected_by_rule",
+                "reason_code": (
+                    "TIMEFRAME_UNAVAILABLE"
+                    if str(item.get("timeframe_outcome") or "") == "unavailable"
+                    else "TIMEFRAME_REJECTED"
+                ),
+                "reason": str(item.get("reason") or "rejected by the strategy rule"),
+            }
+            for item in rejected_signals
+        )
+        rejected = list(
+            {
+                str(item.get("signal_id") or index): item
+                for index, item in enumerate(rejected)
+            }.values()
+        )
+        awaiting = sum(
+            1
+            for item in proposals
+            if str(item.get("status") or "") in {"approved", "pending_risk", "created"}
+        )
+        return {
+            "status": "completed" if not errors else "partial",
+            "reason": "" if not errors else "one or more portfolios could not be evaluated",
+            "active_strategies": len(active),
+            "portfolios": portfolio_rows,
+            "evaluated": evaluated,
+            "rejected": rejected,
+            "proposals": proposals,
+            "errors": errors,
+            "awaiting_operator": awaiting,
+            "orders_submitted": 0,
+            "automated": True,
+            "operator_approval": False,
+        }
+
+    async def prepare_hosted(self) -> dict[str, Any]:
+        """Open the accepted components the host tick needs, once.
+
+        The application normally prepares these through ``start_runtime``;
+        the host must not start that loop because the host is the one
+        scheduler.  This method opens the same engines without creating a
+        task, timer or second runtime.
+        """
+
+        if self._lifecycle.state in (
+            LifecycleState.DISABLED,
+            LifecycleState.ERROR,
+            LifecycleState.READY,
+        ):
+            await self.enable(reason="authoritative host monitoring cycle")
+        if self._lifecycle.state not in (
+            LifecycleState.RUNNING,
+            LifecycleState.DEGRADED,
+        ):
+            raise NotOperationalError(
+                "NovaMarket is "
+                f"{self._lifecycle.state.value}; the host cycle cannot run"
+            )
+        self._ensure_market_data()
+        self._ensure_discovery()
+        monitoring = self._ensure_monitoring()
+        return {
+            "ok": True,
+            "exchange": monitoring.config().exchange,
+            "monitoring": monitoring.config().to_dict(),
+            "lifecycle": self._lifecycle.state.value,
+        }
+
+    async def hosted_tick(self) -> dict[str, Any]:
+        """Run the existing monitor → decision → execution tick for the host.
+
+        This is the same :meth:`_runtime_tick` used by the application's single
+        runtime loop; it is not a second scheduler.  The authoritative host
+        owns the AT-01 runtime, so this method prepares the accepted components
+        and reports what the tick actually did.  A tick that creates no
+        monitoring cycle is reported as ``idle``, never as a successful cycle.
+        """
+
+        await self.prepare_hosted()
+        runtime = self._ensure_autonomy()
+        before = self._monitoring_cycle_id()
+        await self._runtime_tick()
+        after = self._monitoring_cycle_id()
+        executed = bool(after and after != before)
+        cycle: dict[str, Any] = {}
+        if after:
+            try:
+                cycle = dict(runtime.store.monitoring_cycle(after) or {})
+            except Exception:  # noqa: BLE001 - the report degrades, the tick ran
+                cycle = {}
+        status = str(cycle.get("status") or "idle")
+        # A refused scheduling attempt creates no cycle row; it must not look
+        # like a harmless idle poll, because the session has lost its pipeline.
+        if not executed and self._monitoring_error:
+            status = "refused"
+        runs: list[dict[str, Any]] = []
+        if after and self._decision_pipeline is not None:
+            try:
+                runs = [
+                    dict(row)
+                    for row in self._decision_pipeline.store.runs_for_cycle(after)
+                ]
+            except Exception:  # noqa: BLE001 - a missing run is reported as none
+                runs = []
+        counts: dict[str, Any] = {}
+        if self._autonomy_execution is not None:
+            try:
+                counts = dict(self._autonomy_execution.store.autonomy_counts())
+            except Exception:  # noqa: BLE001
+                counts = {}
+        errors = [
+            str(value)
+            for value in (
+                cycle.get("error"),
+                self._monitoring_error,
+                self._autonomy_error,
+                self._decision_error,
+                self._autonomy_execution_error,
+                self._autonomy_exits_error,
+            )
+            if str(value or "").strip()
+        ]
+        return {
+            "ok": not errors and status != "failed",
+            "exchange": str(cycle.get("exchange") or ""),
+            "executed": executed,
+            "status": status,
+            "reason": self._monitoring_error if status == "refused" else "",
+            "monitoring_cycle_id": after,
+            "monitoring_error_code": str(cycle.get("error_code") or ""),
+            "discovered": int(cycle.get("discovered_count") or 0),
+            "processed": int(cycle.get("processed_count") or 0),
+            "decision_run_id": str(runs[0].get("run_id") or "") if runs else "",
+            "decision_status": str(runs[0].get("status") or "") if runs else "",
+            "decision_error_code": (
+                str(runs[0].get("error_code") or "") if runs else ""
+            ),
+            "execution_counts": counts,
+            "errors": errors,
+            "at": self._clock().astimezone(UTC).isoformat(),
+        }
+
+    async def close_hosted(self) -> dict[str, Any]:
+        """Detach host-owned components without stopping the host's runtime."""
+
+        if self._lifecycle.state in (
+            LifecycleState.DISABLED,
+            LifecycleState.SHUTTING_DOWN,
+        ):
+            await self._withdraw()
+            return {"ok": True, "status": "closed"}
+        previous_health = self._health_state.value
+        self._lifecycle.transition(
+            LifecycleState.SHUTTING_DOWN, reason="authoritative host shutdown"
+        )
+        await self._withdraw()
+        self._started_at = None
+        self._lifecycle.transition(
+            LifecycleState.DISABLED, reason="authoritative host shutdown"
+        )
+        self._health_state = HealthState.SKIPPED
+        self._health_reasons = ("the authoritative host closed the pipeline",)
+        await self._announce_health(previous_health)
+        return {"ok": True, "status": "closed"}
 
     def start_runtime(self) -> dict[str, Any]:
         """Start the one continuous monitor on the running event loop.
@@ -9069,6 +10839,10 @@ class NovaMarketService:
                 self._autonomy_runtime.fail(self._autonomy_error)
         task = self._runtime_task
         if task is not None and not task.done():
+            # A repeated start must still repair a missing PM task; otherwise a
+            # partial startup could leave advisory reviews disabled until the
+            # next process restart.
+            self._start_pm_scheduler()
             return self.runtime_status()
         try:
             loop = asyncio.get_running_loop()
@@ -9077,6 +10851,7 @@ class NovaMarketService:
         self._runtime_interval_seconds = max(1, plan_market_refresh(self._clock()).interval_seconds)
         self._runtime_task = loop.create_task(self._run_runtime(), name="novamarket-runtime")
         self._start_autonomy_heartbeat()
+        self._start_pm_scheduler()
         # PI-09: recover and run durable forecast checkpoints on the same
         # event loop, without making the autonomy runtime a forecast scheduler.
         try:
@@ -9103,13 +10878,13 @@ class NovaMarketService:
             LifecycleState.DEGRADED,
         }:
             self._clear_autonomy_auto_start_retry()
-            return snapshot
+            return self._execution_safe_status(snapshot)
         if not config.auto_start:
             self._clear_autonomy_auto_start_retry()
-            return snapshot
+            return self._execution_safe_status(snapshot)
         if str(snapshot.get("mode")) != "disabled":
             self._clear_autonomy_auto_start_retry()
-            return snapshot
+            return self._execution_safe_status(snapshot)
         lease = snapshot.get("lease")
         if isinstance(lease, dict) and lease.get("foreign"):
             # A process that died uncleanly leaves its lease live in the store
@@ -9121,7 +10896,7 @@ class NovaMarketService:
                     seconds=runtime.lease_seconds
                     + self._autonomy_auto_start_retry_grace_seconds(),
                 )
-            return snapshot
+            return self._execution_safe_status(snapshot)
         self._clear_autonomy_auto_start_retry()
         # Construct the critical pipelines before the mode becomes live, so a
         # broken dependency fails closed instead of leaving a half-started
@@ -9135,7 +10910,7 @@ class NovaMarketService:
             self._autonomy_error = error
             self._clear_autonomy_auto_start_retry()
             runtime.fail(error)
-            return runtime.status()
+            return self._execution_safe_status(runtime.status())
         started = runtime.start(
             config.auto_start_mode,
             reason="application start",
@@ -9143,7 +10918,7 @@ class NovaMarketService:
         )
         self._autonomy_error = ""
         self._clear_autonomy_auto_start_retry()
-        return started
+        return self._execution_safe_status(started)
 
     def _autonomy_auto_start_retry_grace_seconds(self) -> float:
         """How long past lease expiry to keep checking before giving up."""
@@ -9228,6 +11003,7 @@ class NovaMarketService:
                 await scheduler.stop()
             except Exception as exc:  # noqa: BLE001 - shutdown must finish
                 self._forecast_scheduler_error = f"stop: {type(exc).__name__}: {exc}"
+        await self._stop_pm_scheduler()
         heartbeat = self._autonomy_heartbeat_task
         self._autonomy_heartbeat_task = None
         if heartbeat is not None and not heartbeat.done():
@@ -9252,6 +11028,54 @@ class NovaMarketService:
             except (asyncio.CancelledError, Exception):  # noqa: BLE001 - stop must finish
                 pass
         return self.runtime_status()
+
+    def _start_pm_scheduler(self) -> None:
+        """Start the independent advisory scheduler once per API runtime."""
+
+        task = self._pm_scheduler_task
+        if task is not None and not task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            service = self.portfolio_management_service()
+            from novacontrol.novamarket.portfolio_management import (
+                PortfolioManagementScheduler,
+            )
+
+            scheduler = PortfolioManagementScheduler(service, clock=self._clock)
+        except Exception as exc:  # noqa: BLE001 - report, never stop the API
+            self._portfolio_management_scheduler_error = (
+                f"scheduler start: {type(exc).__name__}: {exc}"
+            )
+            return
+        self._pm_scheduler = scheduler
+        self._pm_scheduler_task = loop.create_task(
+            scheduler.run(), name="novamarket-pm-scheduler"
+        )
+
+    async def _stop_pm_scheduler(self) -> None:
+        scheduler = self._pm_scheduler
+        self._pm_scheduler = None
+        if scheduler is not None:
+            scheduler.stop()
+        task = self._pm_scheduler_task
+        self._pm_scheduler_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001 - stop must finish
+                pass
+
+    def pm_scheduler_status(self) -> dict[str, Any]:
+        scheduler = self._pm_scheduler
+        if scheduler is None:
+            return {
+                "running": False,
+                "error": self._portfolio_management_scheduler_error,
+                "lease": {},
+            }
+        return dict(scheduler.status())
 
     def _start_autonomy_heartbeat(self) -> None:
         """Keep a started autonomy lease alive without a market-data cycle."""
@@ -9287,7 +11111,10 @@ class NovaMarketService:
                 except Exception as exc:  # noqa: BLE001 - retry must not stop renewal
                     self._autonomy_error = f"auto-start retry: {type(exc).__name__}: {exc}"
                 try:
-                    runtime.heartbeat()
+                    # The keeper thread is the primary renewal path; this call
+                    # is the in-process fallback and performs the same bounded
+                    # recovery, so a full event loop cannot leave a dead lease.
+                    runtime.renew_or_recover()
                 except Exception as exc:  # noqa: BLE001 - report, never crash the app
                     self._autonomy_error = f"heartbeat: {type(exc).__name__}: {exc}"
         except asyncio.CancelledError:
@@ -9363,10 +11190,25 @@ class NovaMarketService:
             monitoring = self._autonomy_monitoring
             if monitoring is not None and not monitoring.closed:
                 outcome = await monitoring.maybe_run()
-                if outcome.get("status") == "failed":
-                    self._autonomy_error = str(outcome.get("error") or "a monitoring cycle failed")
+                status = str(outcome.get("status") or "")
+                if status == "failed":
+                    self._monitoring_error = str(
+                        outcome.get("error") or "a monitoring cycle failed"
+                    )
+                    self._autonomy_error = self._monitoring_error
+                elif status == "refused":
+                    self._monitoring_error = str(
+                        outcome.get("reason") or "a monitoring cycle was refused"
+                    )
+                    self._autonomy_error = self._monitoring_error
+                elif status in ("completed", "deferred"):
+                    # A failed cycle keeps its error visible through the
+                    # interval's ``not_due`` polls; only a real successful
+                    # cycle clears it.
+                    self._monitoring_error = ""
         except Exception as exc:  # noqa: BLE001 - monitoring must not stop the monitor
-            self._autonomy_error = f"monitoring: {type(exc).__name__}: {exc}"
+            self._monitoring_error = f"{type(exc).__name__}: {exc}"
+            self._autonomy_error = f"monitoring: {self._monitoring_error}"
 
         # AT-03: the decision pipeline is hosted by this same tick, after AT-02.
         # It consumes one completed monitoring cycle and never submits an order.
@@ -9380,6 +11222,8 @@ class NovaMarketService:
                     self._decision_error = str(
                         outcome.get("message") or outcome.get("reason") or "refused"
                     )
+                elif outcome.get("status") in ("run", "skipped"):
+                    self._decision_error = ""
         except Exception as exc:  # noqa: BLE001 - a decision failure must not stop the monitor
             self._decision_error = f"decision: {type(exc).__name__}: {exc}"
 
@@ -9396,6 +11240,8 @@ class NovaMarketService:
                     self._autonomy_execution_error = str(
                         outcome.get("message") or "an AT-04 execution cycle failed"
                     )
+                elif outcome.get("status") in ("completed", "idle", "skipped"):
+                    self._autonomy_execution_error = ""
         except Exception as exc:  # noqa: BLE001 - execution must not stop the monitor
             self._autonomy_execution_error = f"execution: {type(exc).__name__}: {exc}"
 
@@ -9415,34 +11261,10 @@ class NovaMarketService:
         except Exception as exc:  # noqa: BLE001 - exits must not stop the monitor
             self._autonomy_exits_error = f"exits: {type(exc).__name__}: {exc}"
 
-        # PI-21: scheduled portfolio reviews are hosted by this same tick and
-        # by the same runtime lease.  The coordinator owns its own cadence and
-        # refuses on its own authority, so this stage only asks it once per
-        # tick; it never starts a timer or a second scheduler.
-        try:
-            coordinator = self._portfolio_management_service
-            if coordinator is None and self._autonomy_runtime is not None:
-                snapshot = self._autonomy_runtime.status()
-                lease = snapshot.get("lease")
-                lease_valid = (
-                    bool(lease.get("valid")) if isinstance(lease, dict) else False
-                )
-                if str(snapshot.get("mode")) in {"monitoring", "autonomous"} and lease_valid:
-                    coordinator = self.portfolio_management_service()
-            if coordinator is not None:
-                outcome = await coordinator.maybe_run()
-                if outcome.get("status") in {"failed", "refused"}:
-                    self._portfolio_management_scheduler_error = str(
-                        outcome.get("error")
-                        or outcome.get("reason")
-                        or "a scheduled portfolio review did not complete"
-                    )
-                elif outcome.get("status") in {"completed", "not_due"}:
-                    self._portfolio_management_scheduler_error = ""
-        except Exception as exc:  # noqa: BLE001 - a review must not stop the monitor
-            self._portfolio_management_scheduler_error = (
-                f"scheduled review: {type(exc).__name__}: {exc}"
-            )
+        # PI-21: scheduled portfolio reviews are owned by the independent PM
+        # scheduler task and its durable lease, not by this autonomy tick.  The
+        # tick deliberately does not call maybe_run, so a monitoring failure
+        # cannot disable PM and PM cannot add work to the monitoring loop.
 
         # PI-12: measure outcomes after execution/exits have updated the target
         # period.  A missing bar leaves the decision pending; no result is
@@ -9805,6 +11627,10 @@ class NovaMarketService:
             }
         for row in listed.get("portfolios") or []:
             if not isinstance(row, dict) or not row.get("portfolio_id"):
+                continue
+            if row.get("is_test") is True:
+                continue
+            if str(row.get("status") or "").strip().lower() == "closed":
                 continue
             try:
                 detail = self.portfolio_detail(str(row["portfolio_id"]))
@@ -12449,7 +14275,7 @@ class NovaMarketService:
         self._prediction_outcome_last = {}
         self._prediction_outcome_error = ""
         autonomy_runtime = self._autonomy_runtime
-        if autonomy_runtime is not None:
+        if autonomy_runtime is not None and self._injected_autonomy_runtime is None:
             try:
                 autonomy_runtime.close()
             except Exception as exc:  # noqa: BLE001 - shutdown must continue

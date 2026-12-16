@@ -151,6 +151,7 @@ class LifecycleAcceptanceTests(ExitHarness):
         service = AutonomyPaperExecution(
             self.runtime, self.decisions, timeout, self.portfolios,
             market_data=self.market, clock=self.clock,
+            authorization=lambda: True,
         )
         try:
             first = await service.run_cycle(

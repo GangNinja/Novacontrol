@@ -698,6 +698,7 @@ class TestApiIntegration:
         assert body["forecast_id"].startswith("gbf_")
         assert body["model_id"] == report["selected_model"]
         assert body["p_up"] is None
+        assert body["persisted"] is True
 
         forced = self.client.post(
             "/market/forecasts",
@@ -711,6 +712,42 @@ class TestApiIntegration:
         )
         assert forced.status_code == 200, forced.text
         assert forced.json()["model_id"] == "xgboost"
+        assert forced.json()["persisted"] is True
+
+        later_as_of = (rows[-1].observed_at + timedelta(minutes=1)).isoformat()
+        later = self.client.post(
+            "/market/forecasts",
+            json={
+                "engine": "gradient",
+                "instrument_id": "XNSE:ALPHA",
+                "horizon": "1d",
+                "model_id": report["selected_model"],
+                "as_of": later_as_of,
+                "bars": _request_bars(rows),
+            },
+        )
+        assert later.status_code == 200, later.text
+        assert later.json()["persisted"] is True
+        assert later.json()["forecast_id"] != body["forecast_id"]
+
+        # Two real generations for the same instrument/horizon are two
+        # immutable forecasts.  A lifecycle keyed only by instrument and
+        # horizon silently dropped every forecast after the first from the
+        # store while the API still reported success.
+        listed = self.client.get(
+            "/market/forecasts",
+            params={
+                "engine": "gradient",
+                "instrument_id": "XNSE:ALPHA",
+                "horizon": "1d",
+                "limit": 10,
+            },
+        )
+        assert listed.status_code == 200, listed.text
+        stored = listed.json()["forecasts"]
+        assert {body["forecast_id"], later.json()["forecast_id"]} <= {
+            item["forecast_id"] for item in stored
+        }
 
         explained = self.client.get(
             f"/market/forecasts/{body['forecast_id']}/explain"

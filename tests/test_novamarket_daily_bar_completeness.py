@@ -61,6 +61,75 @@ class CompletenessTests(unittest.TestCase):
         self.assertEqual(result.expected_session.isoformat(), "2026-11-27")
         self.assertEqual(result.newest_bar_session.isoformat(), "2026-11-26")
 
+    def test_an_older_hole_is_not_hidden_by_the_newest_bar(self) -> None:
+        # 26 November is a trading day.  The newest bar is current, but the
+        # series is not complete: a newest-only check misses this defect.
+        result = verdict([bar(25), bar(27)])
+        self.assertEqual(result.status, BarCompletenessStatus.MISSING_SESSION)
+        self.assertFalse(result.usable)
+        self.assertEqual(result.newest_bar_session.isoformat(), "2026-11-27")
+        self.assertEqual(
+            [day.isoformat() for day in result.missing_sessions], ["2026-11-26"]
+        )
+        self.assertTrue(result.session_sequence_checked)
+        self.assertIn("2026-11-26", result.reasons[0])
+
+    def test_xbom_missing_2026_12_10_is_detected(self) -> None:
+        bse = Instrument.create(
+            symbol="RELIANCE",
+            exchange="BSE",
+            mic="XBOM",
+            currency="INR",
+            timezone="Asia/Kolkata",
+            asset_class=AssetClass.EQUITY,
+            provider_symbols={"bhavcopy": "RELIANCE"},
+        )
+        now = datetime(2026, 12, 11, 18, 0, tzinfo=IST)
+        result = assess_daily_bar_completeness(
+            bse,
+            [bar(9, month=12), bar(11, month=12)],
+            now=now,
+        )
+        self.assertEqual(result.status, BarCompletenessStatus.MISSING_SESSION)
+        self.assertFalse(result.usable)
+        self.assertEqual(result.expected_session.isoformat(), "2026-12-11")
+        self.assertEqual(
+            [day.isoformat() for day in result.missing_sessions], ["2026-12-10"]
+        )
+
+    def test_xbom_missing_2026_07_08_is_detected(self) -> None:
+        bse = Instrument.create(
+            symbol="RELIANCE",
+            exchange="BSE",
+            mic="XBOM",
+            currency="INR",
+            timezone="Asia/Kolkata",
+            asset_class=AssetClass.EQUITY,
+            provider_symbols={"bhavcopy": "RELIANCE"},
+        )
+        now = datetime(2026, 7, 9, 18, 0, tzinfo=IST)
+        result = assess_daily_bar_completeness(
+            bse,
+            [
+                datetime(2026, 7, 7, 15, 30, tzinfo=IST),
+                datetime(2026, 7, 9, 15, 30, tzinfo=IST),
+            ],
+            now=now,
+        )
+        self.assertEqual(result.status, BarCompletenessStatus.MISSING_SESSION)
+        self.assertFalse(result.usable)
+        self.assertEqual(result.expected_session.isoformat(), "2026-07-09")
+        self.assertEqual(
+            [day.isoformat() for day in result.missing_sessions], ["2026-07-08"]
+        )
+
+    def test_holiday_in_the_window_is_not_called_missing(self) -> None:
+        # 24 November 2026 is the published Gurpurb holiday; 25-27 November
+        # are sessions.  A complete sequence must not report the holiday.
+        result = verdict([bar(23), bar(25), bar(26), bar(27)])
+        self.assertEqual(result.status, BarCompletenessStatus.COMPLETE)
+        self.assertIn("2026-11-24", [day.isoformat() for day in result.holiday_sessions])
+
     def test_weekend_is_not_missing_data(self) -> None:
         result = verdict([bar(26), bar(27)], now=NOW_SATURDAY)
         self.assertEqual(result.status, BarCompletenessStatus.COMPLETE)

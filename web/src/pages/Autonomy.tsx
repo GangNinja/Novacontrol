@@ -128,6 +128,17 @@ export function AutonomyPage() {
   const recentExecutions = paper.recent || [];
   const lastExecution = paper.last_execution || {};
   const lastDecisionRun = decision.last_run || {};
+  const decisionStatus = String(
+    decision.decision_status || (lastDecisionRun.status ? "blocked" : "never_run"),
+  );
+  const decisionTone =
+    decisionStatus === "completed"
+      ? "good"
+      : decisionStatus === "failed" || decisionStatus === "blocked"
+        ? "bad"
+        : decisionStatus === "running"
+          ? "warn"
+          : "neutral";
   const predictionRows = predictionDecisions.data?.decisions || [];
   const predictionCounts = decision.metrics?.prediction_decisions_by_type || {};
   const predictionOutcomeRows = predictionOutcomes.data?.outcomes || [];
@@ -166,7 +177,9 @@ export function AutonomyPage() {
         ? "Start monitoring before running the decision pipeline. Disabled mode performs no autonomous work."
         : decision.initialised && !decision.lease_valid
           ? "The runtime lease is not valid, so the backend would refuse this run. Refresh status and check lease ownership."
-          : "";
+          : decision.decision_status === "blocked"
+            ? String(decision.decision_reason || "The current monitoring cycle has no current decision.")
+            : "";
 
   const control = async (action: keyof typeof CONTROL_PATHS, body: Record<string, unknown> = {}) => {
     setBusy(action);
@@ -446,12 +459,12 @@ export function AutonomyPage() {
           The AT-04 journal and NM-10 execution state remain readable, but no new risk-approved proposal can be forwarded while the runtime is <code>{mode}</code>. Monitoring may assess risk; paused and disabled modes cannot open new entries.
         </Banner>
       )}
-      {!configured && (
+      {!status.error && !configured && (
         <Banner tone="bad" title="Operator permission is not configured">
-          Set <code>NOVACONTROL_AUTONOMY_OPERATOR_TOKEN</code> on the server to a value distinct from the ordinary API token. Until then, every autonomy control fails closed.
+          Use the loopback admin key, or set <code>NOVACONTROL_AUTONOMY_OPERATOR_TOKEN</code> to a value distinct from the ordinary API token. Until one is configured, every autonomy control fails closed.
         </Banner>
       )}
-      {configured && !authorized && (
+      {!status.error && configured && !authorized && (
         <Banner tone="warn" title="Operator permission not presented">
           This session can read status with its ordinary API token, but it cannot change autonomy state. Enter the dedicated operator token below; it is held in this page's memory only and is not stored.
         </Banner>
@@ -800,8 +813,15 @@ export function AutonomyPage() {
             <KeyValue label="Engine">PI-12 forecast / NM-09 evaluate → NM-08 assess</KeyValue>
             <KeyValue label="Runtime mode">{decision.runtime_mode ? title(decision.runtime_mode) : "—"}</KeyValue>
             <KeyValue label="Monitoring cycle" mono>{decision.monitoring_cycle_id || "—"}</KeyValue>
-            <KeyValue label="Last run">{lastDecisionRun.status ? title(lastDecisionRun.status) : "—"}</KeyValue>
-            <KeyValue label="Last error" mono>{lastDecisionRun.error_code || decision.last_error_code || "—"}</KeyValue>
+            <KeyValue label="Decision status">
+              <Badge tone={decisionTone}>{title(decisionStatus.replaceAll("_", " "))}</Badge>
+            </KeyValue>
+            <KeyValue label="Current for this cycle">{decision.decision_current ? "Yes" : "No"}</KeyValue>
+            <KeyValue label="Last decision">{decision.last_decision_at ? dateTime(decision.last_decision_at) : "—"}</KeyValue>
+            <KeyValue label="Data as of">{decision.data_as_of ? dateTime(decision.data_as_of) : "—"}</KeyValue>
+            <KeyValue label="Source cycle" mono>{decision.source_cycle_id || "—"}</KeyValue>
+            <KeyValue label="Last run">{lastDecisionRun.status ? `${title(lastDecisionRun.status)}${lastDecisionRun.started_at ? ` · ${dateTime(lastDecisionRun.started_at)}` : ""}` : "—"}</KeyValue>
+            <KeyValue label="Last error" mono>{lastDecisionRun.error_code || decision.last_error_code || decision.decision_reason || "—"}</KeyValue>
           </dl>
           <dl className="key-value-list">
             <KeyValue label="Evaluations">{String(decision.counts?.evaluations ?? 0)}</KeyValue>
