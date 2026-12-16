@@ -86,8 +86,65 @@ function clearPreview(goal) {
 
 /* ── API / HTTP ───────────────────────────────────────────── */
 
+// ONE credential source for the whole page: localStorage, mirrored into the
+// sidebar field and the Settings → API access card. Every authenticated request
+// (fetch, SSE URL, isometric poll) reads it through apiKey(), so entering the
+// key once unlocks everything — and survives reloads — instead of only the
+// call sites that happened to read #tokenInput this session.
+const API_KEY_STORAGE = "novacontrol.apiKey";
+
+function storedApiKey() {
+  try { return (localStorage.getItem(API_KEY_STORAGE) || "").trim(); } catch (_) { return ""; }
+}
+
+function apiKey() {
+  const input = byId("tokenInput");
+  const typed = input && typeof input.value === "string" ? input.value.trim() : "";
+  return typed || storedApiKey();
+}
+
+// Persist the key and mirror it into both inputs. "" forgets it.
+function rememberApiKey(value) {
+  const key = String(value || "").trim();
+  try {
+    if (key) localStorage.setItem(API_KEY_STORAGE, key);
+    else localStorage.removeItem(API_KEY_STORAGE);
+  } catch (_) { /* storage unavailable — the typed value still works this session */ }
+  ["tokenInput", "apiKeyInput"].forEach((id) => {
+    const input = byId(id);
+    if (input) input.value = key;
+  });
+  return key;
+}
+
+// Loopback pages get a short-lived HttpOnly session cookie (see api/app.py);
+// this non-secret flag says so. The page must not keep an API key when the
+// session already authenticates it — that is what kept the admin key in
+// localStorage on local launches.
+function localSessionActive() {
+  if (typeof document === "undefined") return false;
+  const meta = document.querySelector('meta[name="novacontrol-local-session"]');
+  return Boolean(meta) && String(meta.getAttribute("content") || "").trim() === "1";
+}
+
+// Called once on boot, before the first request. A local session needs no
+// stored key (and any legacy stored key is dropped); otherwise a saved key is
+// applied for a remote page.
+function hydrateApiKey() {
+  if (localSessionActive()) {
+    try { localStorage.removeItem(API_KEY_STORAGE); } catch (_) { /* storage unavailable */ }
+    return;
+  }
+  const key = storedApiKey();
+  if (!key) return;
+  ["tokenInput", "apiKeyInput"].forEach((id) => {
+    const input = byId(id);
+    if (input && !input.value) input.value = key;
+  });
+}
+
 function authHeaders() {
-  const token = byId("tokenInput").value.trim();
+  const token = apiKey();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 

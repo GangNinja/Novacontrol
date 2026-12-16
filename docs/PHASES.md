@@ -169,6 +169,34 @@ Complete in this repository state.
 - Deployment guide
 - Release readiness checker
 
+## Phase 35: Business Opportunity Validation
+
+Complete in this repository state. Source-backed discovery, evidence, market/customer/competitor analysis, feasibility, explainable scoring, validation reports, experiments, lifecycle, audit and read-only API/frontend. Live external Explore research is blocked without an authorized provider; source-backed candidate scan and failure paths are implemented.
+
+## Phase 36: Product Development and Launch Pipeline
+
+Complete in this repository state. Validated-opportunity intake, PRD and architecture approval, plan, isolated workspace, agent task orchestration, QA evidence, defects, release preparation and launch readiness. No deployment, publish, commit or push. Real LLM code generation and non-pytest tool execution need an authorized provider or configured runner; dependency installation is out of scope.
+
+## Phase 37: Customer Acquisition, Sales and Support
+
+Complete in this repository state. One workspace per launch-authorized product, segments/ICPs, leads, qualification, pipeline, consent-aware communication approval, grounded support, feedback, onboarding and explicit-unavailable analytics. No sender is configured; delivery stays `not_configured` and is never claimed.
+
+## Phase 38: Business Operations and Financial Intelligence
+
+Complete in this repository state. Isolated ventures, operations, staged revenue, approved actual expenses, append-only double-entry ledger, statements, reconciliation, period close, budgets, forecasts, health alerts and management reports. Read-only Phase 35/36/37 links. Payments, banking and external financial execution are prohibited.
+
+## Phase 39: Portfolio Manager for Multiple AI-Run Ventures
+
+Implemented and verified with limitations (PASS WITH LIMITATIONS). One portfolio intelligence and coordination layer over existing Phase 38 ventures: evidence-gated lifecycle, consolidated analytics with explicit FX/period/completeness rules, coverage-penalised evaluation, portfolio risk, recommendation-only allocation, deterministic scenarios, advisory decisions, stale-aware alerts and frozen reports. It has 49 authenticated `/portfolio*` routes and a Portfolio workspace; it cannot transfer funds, mutate ledgers, launch products or delete records.
+
+## Post-phase remediation and current gates (2026-12-16)
+
+- **Group 1 (Phases 27–31): NOT CLOSED** — 87 PASS / 2 PARTIAL / 1 BLOCKED of 90. DF-6 containment is PARTIAL: UIA live-verified (23/23 checks), isolated session BLOCKED (`no_session_transport`), interactive keyboard injection BEST_EFFORT. Remaining rows: Phase 29 #16, #20, #29.
+- **Group 2 (Phases 32–34): 52 PASS / 0 PARTIAL / 1 BLOCKED** — 33.C cloud completion remains blocked on external authorization.
+- **Group 3 (Phases 35–38): NOT PASS** — Package A (local source-grounded synthesis and internal READY-task scheduler) is PARTIAL — NOT CLOSED; external/live discovery is untested, the Ollama test flake is unresolved, there is no approval-revoke route, and the Package D subtest gap (4,767 vs 4,769) is open. Packages B/C are not started; live Explore (35.24) is BLOCKED.
+- **Explore:** Phase 2 remediation is PARTIAL — NOT CLOSED (shared latency target met; answer quality and provider limits remain).
+- **Latest recorded full suite:** 7,187 passed, 4 skipped, 0 failed across 193 files (4,767 subtests; 4,769 gap open). API reference in sync at 667 routes.
+
 ## Verification
 
 Each phase ends with passing tests and updated documentation, and the staged

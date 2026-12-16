@@ -48,9 +48,12 @@ Detailed in the two feature reports; the material findings:
 3. **Reference identity**: the brief's `hongkiat/Hairline` is a mislabel; the
    project matching "33 illustrations, ≈63.5 kB compressed" is
    `lucasmarkes/hairline`, MIT © 2026 Lucas Marques. The vendored copy is that
-   package with its licence and attribution intact. Bible Strong Avatar Lab is
+   package with its licence and attribution intact. ~~Bible Strong Avatar Lab is
    AGPL-3.0-only; NovaControl consumes only a user-authored *export definition*,
-   never its code (§A of `EXTRA1_COMPANION_ACCEPTANCE_REPORT.md`).
+   never its code (§A of `EXTRA1_COMPANION_ACCEPTANCE_REPORT.md`).~~
+   **Corrected 2026-12-01:** only the Studio is AGPL-3.0; the three runtime
+   packages are MIT, and both applications now render the exported avatar with
+   that official runtime. See `EXTRA1_AVATAR_LAB_INTEGRATION_REPORT.md`.
 4. **PySide6 deviation stands**: NovaControl's served UI is the FastAPI web
    workspace. The Qt shell (`novacontrol/gui`) is a separate phase-11 dashboard
    and carries neither extra. Adding Qt-only implementations would create a

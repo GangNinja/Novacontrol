@@ -240,3 +240,131 @@ suite and the A–H live run were then repeated. The audit found:
   workflow against a real model.
 - **GPU/NPU placement is unchanged.** Acceleration is reported only when the
   hardware monitor measured it; this machine reported neither.
+
+## Appendix — Independent Group 2 audit (2026-12-08)
+
+This appendix is additive; the historical acceptance text above is unchanged.
+
+**Independent Phase 33 verdict: PARTIAL.** The live catalogue, deterministic
+status path, real qwen3:8b completion (2,015.8 ms), provider disable → honest
+`route: none`, re-enable, local-only cloud refusal, policy 409s and UI controls
+were independently demonstrated. GPU/NPU remain UNKNOWN; no acceleration was
+claimed.
+
+Three defects were found in this phase:
+
+- **D2 (Medium):** a 1 ms latency budget still selected `qwen3:8b` after a
+  recorded 20,049.5 ms timeout, because category-keyed observations were
+  ignored. `_latency_for` now takes the maximum of all measured evidence;
+  regression `test_latency_budget_uses_category_keyed_observations`. Live
+  re-test was blocked by ~2.4 GB free RAM, so the row remains PARTIAL.
+- **D5 (Medium):** the routing preview ignored the fast NLU intent and showed a
+  tool-answerable RAM question as a `qwen3:8b` task. Routing now receives the
+  existing intent; this question previews `deterministic` and `/ask` answers in
+  296 ms. The classifier reuses `IntentName` status values; no second NLU was
+  added.
+- **D6 (Low):** a deterministic preview said “No compatible model is available”;
+  it now says the local deterministic path handles the request.
+
+Open rows: actual adapter-failure fallback, live model lifecycle, learned-policy
+activation/rollback, Phase 27/28/32 integration and the live latency retest are
+**PARTIAL**. Phase 32 preferences are not read by routing (IG-1); cloud
+completion remains **BLOCKED** without authorization. No paid cloud was called.
+
+Verification: Phase 33 **41 passed**; affected suites **201 passed / 712
+subtests**; node check clean. Full audit:
+[GROUP2_ACCEPTANCE_AUDIT_2026-12-08.md](GROUP2_ACCEPTANCE_AUDIT_2026-12-08.md);
+defects:
+[GROUP2_DEFECT_REGISTER_2026-12-08.md](GROUP2_DEFECT_REGISTER_2026-12-08.md).
+No commit or push was made.
+
+## Addendum — IG-1 memory-aware routing (2026-12-08)
+
+The router now accepts an optional bounded `memory_context` from Phase 32. The
+context is explanatory and subordinate: it is applied only after provider,
+capability, context-window, privacy/local-only, cloud-authorization, cost and
+hardware gates. It can add a small score, reject a cloud candidate when an
+explicit `local_only` preference applies, or name a preferred model that is
+*already eligible*; it cannot enable an endpoint, supply a capability, bypass a
+budget or open cloud execution. `RouteDecision.to_dict()` and the adaptive chat
+payload carry `memory_context` and the applied rationale.
+
+Live isolated evidence:
+
+- `execution_location=local_only` → `route: local` and a visible personal
+  rationale.
+- `preferred_model=qwen3-vl:4b` changed selection from **qwen3:8b** to
+  **qwen3-vl:4b** for a text task, without a model load; the endpoint remained
+  eligible and its vision-role penalty was still recorded.
+- Corrected preference version 2 was the only current signal; an inferred cloud
+  conflict was ignored; a restart reapplied the preference.
+- Cloud candidate behavior remains authorization-gated; no paid provider was
+  configured or called.
+
+Focused verification: IG-1 **30 passed**, affected suites **152 passed**; Phase
+34 **47 passed**; web **75 + 79 passed**; mypy clean. Full evidence:
+[GROUP2_IG1_MEMORY_ADAPTIVE_INTELLIGENCE_REMEDIATION_2026-12-08.md](GROUP2_IG1_MEMORY_ADAPTIVE_INTELLIGENCE_REMEDIATION_2026-12-08.md).
+IG-1 is **PASS**; the broader Phase 33 row 33.12 and Group 2 remain PARTIAL.
+
+## Addendum — Group 2 residual closure (2026-12-08)
+
+Two Phase 33 rows were upgraded on direct evidence; the rest are unchanged.
+
+- **33.6 Hardware/resource-aware selection: PARTIAL → PASS.** Real Windows RAM
+  and the real Ollama catalogue were used. The router rejected `qwen3:8b` at
+  3.18/2.92/3.88 GB free with exact byte reasons, selected `qwen3-vl:4b` only
+  when it fit, and recovered when RAM rose without a restart. A preferred
+  `qwen3:8b` did not override eligibility. No model was loaded.
+- **33.12 Phase 29–32 integration: PARTIAL → PASS.** Live app/API audit plus
+  Phase 29–31 suites: approval tokens, rejected-task restart, skill boundaries,
+  preference provenance, provider disable and health consistency all agree.
+  See
+  [GROUP2_PHASE33_12_CROSS_PHASE_VERIFICATION_2026-12-08.md](GROUP2_PHASE33_12_CROSS_PHASE_VERIFICATION_2026-12-08.md).
+
+The router’s resource gate now uses the same estimate and headroom as
+`ModelManager.load` and never calls an adapter after an explicit refusal (D7;
+six regressions). Phase 33 remains **11 PASS / 6 PARTIAL / 1 BLOCKED / 0 NOT
+TESTED / 0 FAIL**: lifecycle (33.7), adapter-crash fallback (33.5), live
+cost/latency (33.8), learned-policy/Phase 27 (33.9/33.10), multi-agent (33.11)
+and cloud completion (33.C) remain open. Final Group 2 command: **304 passed**;
+mypy clean. Group 2 remains **PARTIAL**; no commit, push or deploy.
+
+## Addendum — Complete remediation (2026-12-08)
+
+Phase 33 is **17 PASS + 33.C BLOCKED** (18 rows). The prior residual addendum is
+preserved above.
+
+- **D9 fixed (High):** `AdaptiveModelRouter.complete()` called `begin_activity`
+  after `ModelManager.acquire()` had already opened one. Every completed local
+  request leaked an active reference, so eviction and keep-alive could never
+  unload the model. The duplicate call was removed; the router closes exactly
+  the reference `acquire` owns.
+- **D10 fixed (High):** `acquire` began an activity before `load` but did not end
+  it on a normal `loaded=False` outcome (refusal or runtime failure). It now
+  ends the activity whenever the load did not succeed; a later retry succeeds.
+- **33.5 fallback:** timeout, empty response and authentication-failure paths are
+  covered by real router tests; provider-disable reports `route: none`.
+- **33.7 lifecycle:** real-manager regressions cover load, refusal, failure,
+  retry/recovery, activity release, unload and keep-alive eligibility. A live
+  4B/8B load was not attempted: measured free RAM 2.67 GB; 4B needs 2.58 GB +
+  512 MiB and 8B needs 5.15 GB + 512 MiB, both `fits=False`.
+- **33.8 cost/latency:** category-keyed latency observations, slow-candidate
+  rejection and usage/cost observation tests pass.
+- **33.9/33.10/33.11:** policy support/activation/rollback, Phase 27 evidence
+  adapter and per-agent assignments are verified through the real classes.
+- **33.C remains BLOCKED:** no cloud authorization, key or paid provider. Local
+  only, privacy and denial paths remain verified.
+
+Verification: Group 2 set **180 passed**; cross-phase set **519 passed + 108
+subtests**; security **11 passed**; `mypy src` **560 files clean** (default and
+win32); API reference in sync; `git diff --check` clean. No live model completion,
+paid call, commit, push or deploy. Verdict: **SOFTWARE REMEDIATION COMPLETE —
+ENVIRONMENTAL ACCEPTANCE PENDING**.
+
+### Full repository regression addendum — 2026-12-09
+
+The complete suite ran in eight batches: **7,123 passed, 4 skipped, 0 failed**
+of 7,127. Phase 33 keeps **17 PASS + 33.C BLOCKED**; no new product defect was
+found. Two NovaForge autonomy test waits were corrected (T-01, test-only). No
+cloud or paid call was made.
+[GROUP2_FINAL_FULL_REPOSITORY_REGRESSION_2026-12-09.md](GROUP2_FINAL_FULL_REPOSITORY_REGRESSION_2026-12-09.md).

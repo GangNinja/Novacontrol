@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import time
 import urllib.parse
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
@@ -78,9 +79,20 @@ class NoopPhoneRunner:
 class AdbPhoneRunner:
     """Runs approved Android phone actions through Android Debug Bridge."""
 
+    #: A bridge *status* is a polled read (the System panel and `/system/telemetry`
+    #: build `application.status()` on every poll), so it must not spawn `adb`
+    #: per read: an absent or wedged ADB server cost up to `timeout_seconds` on a
+    #: GET. The device list is cached for this window; `connect()` — the pairing
+    #: button — always clears it and probes for real, so accepting the phone's RSA
+    #: prompt is reflected immediately.
+    DEVICE_CACHE_SECONDS = 2.0
+    #: Class-level default keeps `__new__`-built test runners working.
+    _devices_cache: tuple[float, tuple[PhoneDevice, ...]] | None = None
+
     def __init__(self, *, adb_path: str | None = None, timeout_seconds: float = 10) -> None:
         self.adb_path = adb_path or _discover_adb()
         self.timeout_seconds = timeout_seconds
+        self._devices_cache = None
 
     def status(self) -> PhoneBridgeStatus:
         if not self.adb_path:
@@ -90,7 +102,7 @@ class AdbPhoneRunner:
                 adapter="adb",
                 next_steps=_phone_next_steps("Install Android platform tools and make adb available on PATH."),
             )
-        devices = self._devices()
+        devices = self._cached_devices()
         state = PhoneBridgeState.DEVICE_CONNECTED if devices else PhoneBridgeState.NO_DEVICE
         return PhoneBridgeStatus(
             available=bool(devices),
@@ -126,8 +138,9 @@ class AdbPhoneRunner:
             # authorization prompt; the device only appears once the user
             # accepts it ON THE PHONE. `adb devices` starts the server
             # implicitly, so the explicit `start-server` is best-effort only.
+            self._devices_cache = None  # pairing always probes, never a cached list
             self._run_adb(("start-server",))
-            self._run_adb(("devices", "-l"))
+            self._cached_devices()  # ONE real probe, cached for the status below
         except Exception:
             pass  # status() below reports the true state either way
         return self.status()
@@ -313,6 +326,16 @@ class AdbPhoneRunner:
             "stdout": "" if ok else "screencap failed",
             "stderr": completed.stderr.decode("utf-8", errors="replace"),
         }
+
+    def _cached_devices(self) -> tuple[PhoneDevice, ...]:
+        """The device list, reused for `DEVICE_CACHE_SECONDS` between real probes."""
+        now = time.monotonic()
+        cached = self._devices_cache
+        if cached is not None and now - cached[0] < self.DEVICE_CACHE_SECONDS:
+            return cached[1]
+        devices = self._devices()
+        self._devices_cache = (now, devices)
+        return devices
 
     def _devices(self) -> tuple[PhoneDevice, ...]:
         result = self._run_adb(("devices", "-l"))

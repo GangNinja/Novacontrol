@@ -3,20 +3,42 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import faulthandler
 import hashlib
 import json
+import logging
 import os
+import sys
 import time
 from collections.abc import Mapping, MutableMapping
 from datetime import date, datetime
 from os import PathLike
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
-from novacontrol.api.auth import ApiTokenAuthenticator
-from novacontrol.api.middleware import RateLimitMiddleware, RequestLoggingMiddleware, SecurityHeadersMiddleware
-from novacontrol.api.models import ApiSurface, AskRequest, BrainDecideRequest, CommandPlanRequest, ExploreRequest_
+from fastapi import Request
+
+from novacontrol.api.auth import (
+    LOCAL_SESSION_COOKIE,
+    ApiTokenAuthenticator,
+    AuthenticationResult,
+    LocalSessionTokens,
+)
+from novacontrol.api.middleware import (
+    RateLimitMiddleware,
+    RequestLoggingMiddleware,
+    SecurityHeadersMiddleware,
+)
+from novacontrol.api.models import (
+    ApiSurface,
+    AskRequest,
+    BrainDecideRequest,
+    CommandPlanRequest,
+    ExploreRequest_,
+)
 from novacontrol.application import NovaControlApplication
 from novacontrol.business import (
     BusinessConflict,
@@ -25,6 +47,7 @@ from novacontrol.business import (
     OpportunityNotFound,
     ResearchUnavailable,
 )
+from novacontrol.core.events import Event
 from novacontrol.customer import (
     CommunicationNotConfigured,
     ConsentRequired,
@@ -36,6 +59,8 @@ from novacontrol.customer import (
     CustomerValidationError,
     ProductNotLaunched,
 )
+from novacontrol.explore import ExploreRequest
+from novacontrol.explore.trending import TrendingTopicsProvider
 from novacontrol.finops import (
     FinOpsAuthorizationError,
     FinOpsBudgetExceeded,
@@ -46,8 +71,35 @@ from novacontrol.finops import (
     PeriodClosed,
     VentureNotFound,
 )
+from novacontrol.novaforge import (
+    AutonomyConflictError,
+    BenchmarkConflictError,
+    BenchmarkNotFoundError,
+    BenchmarkValidationError,
+    CoachError,
+    CoachNotFoundError,
+    EvaluationConflictError,
+    EvaluationError,
+    ExperimentConflictError,
+    ExperimentError,
+    ExperimentNotFoundError,
+    GameNotFoundError,
+    MissionValidationError,
+    SessionConflictError,
+    SessionTransitionError,
+    TimelineQueryError,
+)
+from novacontrol.novaforge.knowledge import (
+    KnowledgeEvidence,
+    candidate_from_payload,
+)
+from novacontrol.optimization.models import PrivacyAction
+from novacontrol.perception import DEFERRED_PHASES, PERCEPTION_SCHEMA_VERSION
+from novacontrol.planning import PlanningEngine
 from novacontrol.portfolio import (
     ApprovalRequired as PortfolioApprovalRequired,
+)
+from novacontrol.portfolio import (
     LifecycleGateError,
     PortfolioAuthorizationError,
     PortfolioConflict,
@@ -68,43 +120,17 @@ from novacontrol.product import (
     QualityGateError,
     WorkspaceError,
 )
-from novacontrol.core.events import Event
-from novacontrol.explore import ExploreRequest
-from novacontrol.explore.trending import TrendingTopicsProvider
-from novacontrol.novaforge.knowledge import (
-    KnowledgeEvidence,
-    candidate_from_payload,
-)
-from novacontrol.novaforge import (
-    AutonomyConflictError,
-    BenchmarkConflictError,
-    BenchmarkNotFoundError,
-    BenchmarkValidationError,
-    CoachError,
-    CoachNotFoundError,
-    EvaluationConflictError,
-    EvaluationError,
-    ExperimentConflictError,
-    ExperimentError,
-    ExperimentNotFoundError,
-    GameNotFoundError,
-    MissionValidationError,
-    SessionConflictError,
-    SessionTransitionError,
-    TimelineQueryError,
-)
-from novacontrol.optimization.models import PrivacyAction
-from novacontrol.perception import DEFERRED_PHASES, PERCEPTION_SCHEMA_VERSION
-from novacontrol.planning import PlanningEngine
 from novacontrol.release import ReleaseHardeningChecker, RuntimePackageBuilder, SystemHealthMonitor
 from novacontrol.settings import ApprovalMode
 from novacontrol.telemetry import SystemTelemetry
-
 
 _ASSET_VERSION_MARKER = "__NC_ASSET_VERSION__"
 # Visible UI build stamp in the sidebar footer; same content-derived version,
 # shortened, so a stale cached page is instantly distinguishable from current UI.
 _UI_VERSION_MARKER = "__NC_UI_VERSION__"
+# Local-launch convenience: for a loopback page this non-secret flag is "1"
+# (the page then relies on the HttpOnly local-session cookie and stores no key).
+_LOCAL_SESSION_MARKER = "__NC_LOCAL_SESSION__"
 
 # "Delete All Tasks" undo: wiped records held in memory behind one-shot tokens.
 # Process-scoped (an undo cannot reach across a restart) and time-boxed; the
@@ -122,6 +148,22 @@ def _telemetry_sampler_enabled() -> bool:
     """
     disabled = os.environ.get("NOVACONTROL_DISABLE_TELEMETRY_SAMPLER", "").strip().lower()
     return disabled not in {"1", "true", "yes", "on"}
+
+
+def _is_loopback_request(request: Any) -> bool:
+    """True only for a genuinely local page (client AND Host are loopback).
+
+    The Host check keeps a reverse proxy that forwards a public hostname from
+    being treated as local, so a remote visitor never receives a local session.
+    """
+    client = getattr(request, "client", None)
+    client_host = str(getattr(client, "host", "") or "").strip("[]").lower()
+    if client_host not in {"127.0.0.1", "::1", "localhost"}:
+        return False
+    headers = getattr(request, "headers", {}) or {}
+    host_header = str(headers.get("host") or "").strip()
+    hostname = (urlsplit(f"//{host_header}").hostname or "").strip("[]").lower()
+    return hostname in {"127.0.0.1", "::1", "localhost"}
 
 
 def _static_asset_version(static_dir: Path) -> str:
@@ -247,6 +289,9 @@ def _routing_preview(nova: NovaControlApplication, text: str, intent: str) -> di
 
 def create_app() -> Any:
     """Create the NovaControl API app."""
+    with contextlib.suppress(Exception):  # pragma: no cover - stream may be closed
+        faulthandler.enable(file=sys.stderr)
+    _create_started = time.perf_counter()
     # Daily-updates provider for the Explore panel's topic suggestions: one
     # per app (cached + rotating), edition defaults to India.
     # Phase 14.3: headline topics come from outside the machine, so the pool
@@ -279,6 +324,21 @@ def create_app() -> Any:
         if not value:
             raise HTTPException(status_code=422, detail=f"{key} is required.")
         return value
+
+    def _boolean_field(
+        payload: Mapping[str, Any], key: str, *, default: bool = False
+    ) -> bool:
+        """A consent/control flag must be a real JSON boolean.
+
+        Coercing with ``bool(value)`` treats the strings ``"false"`` and
+        ``"no"``, and the number ``0``'s neighbours, as consent: a caller that
+        sends ``"false"`` would approve a configuration restore. The boundary
+        refuses non-booleans with a 422 instead of guessing what was meant.
+        """
+        raw = payload.get(key, default)
+        if not isinstance(raw, bool):
+            raise HTTPException(status_code=422, detail=f"{key} must be true or false.")
+        return raw
 
     def _is_missing(result: dict[str, Any]) -> bool:
         """Whether a refusal is really a 404 (that thing does not exist)."""
@@ -317,6 +377,7 @@ def create_app() -> Any:
             return response
 
     authenticator = ApiTokenAuthenticator(os.getenv("NOVACONTROL_API_TOKEN"))
+    local_sessions = LocalSessionTokens()
     api_surface = ApiSurface.default()
     nova = NovaControlApplication(data_dir=Path("data"))
     # The self-management health check can report the real surface only when
@@ -354,8 +415,17 @@ def create_app() -> Any:
         telemetry.stop()
         await nova.stop()
 
-    async def require_auth(authorization: str | None = Header(default=None)) -> str:
+    async def require_auth(
+        request: Request,
+        authorization: str | None = Header(default=None),
+    ) -> str:
         result = authenticator.authenticate(authorization)
+        # A loopback page authenticates with its short-lived HttpOnly session
+        # cookie, so no key is ever stored in the page or in localStorage.
+        if not result.authenticated and local_sessions.validate(
+            request.cookies.get(LOCAL_SESSION_COOKIE)
+        ):
+            return "local-session"
         if not result.authenticated:
             raise HTTPException(status_code=401, detail=result.reason)
         return result.principal
@@ -370,7 +440,7 @@ def create_app() -> Any:
         return {"status": "ok", "ui_version": _static_asset_version(static_dir)}
 
     @app.get("/")
-    async def web_app() -> Any:
+    async def web_app(request: Request) -> Any:
         # Never store index.html, and inject the content-derived asset version
         # into every script/link URL so edits rekey assets without a manual bump.
         html = (static_dir / "index.html").read_text(encoding="utf-8")
@@ -379,8 +449,25 @@ def create_app() -> Any:
         # that /health reports, so a stale cached page is recognizable at a
         # glance and self-detecting: the page polls /health and says so.
         # Never hand-write a date token here — the hash is the stamp.
+        # Loopback launches receive a short-lived local session as an HttpOnly
+        # cookie; the admin key itself is never written into the page. ?forget=1
+        # drops the cookie so an explicit "Clear key" really locks the page.
+        forget = request.query_params.get("forget") == "1"
+        issued = not forget and authenticator.enabled and _is_loopback_request(request)
         html = html.replace(_ASSET_VERSION_MARKER, version).replace(_UI_VERSION_MARKER, version[:8])
-        return HTMLResponse(content=html, headers=_never_cache_headers())
+        html = html.replace(_LOCAL_SESSION_MARKER, "1" if issued else "")
+        response = HTMLResponse(content=html, headers=_never_cache_headers())
+        if forget:
+            response.delete_cookie(LOCAL_SESSION_COOKIE, path="/")
+        elif issued:
+            response.set_cookie(
+                LOCAL_SESSION_COOKIE,
+                local_sessions.mint(),
+                httponly=True,
+                samesite="strict",
+                path="/",
+            )
+        return response
 
     @app.get("/status")
     async def status() -> dict[str, Any]:
@@ -513,7 +600,7 @@ def create_app() -> Any:
         action_id = str(payload.get("action_id", "")).strip()
         if not action_id:
             raise HTTPException(status_code=422, detail="action_id is required.")
-        approved = bool(payload.get("approved", False))
+        approved = _boolean_field(payload, "approved")
         try:
             return await nova.self_management.recover(
                 incident_id, action_id, approved=approved, approved_by=principal
@@ -569,7 +656,7 @@ def create_app() -> Any:
     ) -> dict[str, Any]:
         try:
             return await nova.self_management.maintenance_run(
-                approved=bool(payload.get("approved", False)), approved_by=principal
+                approved=_boolean_field(payload, "approved"), approved_by=principal
             )
         except PermissionError as exc:
             raise _self_management_exception(exc) from exc
@@ -604,7 +691,7 @@ def create_app() -> Any:
         try:
             return await nova.self_management.restore_configuration(
                 version,
-                approved=bool(payload.get("approved", False)),
+                approved=_boolean_field(payload, "approved"),
                 approved_by=principal,
             )
         except (KeyError, PermissionError, ValueError) as exc:
@@ -1173,6 +1260,43 @@ def create_app() -> Any:
                 product_id, task_id, actor=principal
             )
         except ProductError as exc:
+            raise _product_exception(exc) from exc
+
+    @app.post("/product/projects/{product_id}/tasks/{task_id}/sensitive-approval")
+    async def product_sensitive_task_approval(
+        product_id: str,
+        task_id: str,
+        payload: dict[str, Any],
+        principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        try:
+            return nova.product_pipeline.approve_sensitive_task(
+                product_id,
+                task_id,
+                actor=principal,
+                expires_at=str(payload.get("expires_at", "")),
+                note=str(payload.get("note", "")),
+            )
+        except (ProductError, ValueError, TypeError) as exc:
+            raise _product_exception(exc) from exc
+
+    @app.post("/product/projects/{product_id}/tasks/{task_id}/sensitive-approval/revoke")
+    async def product_sensitive_task_revocation(
+        product_id: str,
+        task_id: str,
+        payload: dict[str, Any] | None = None,
+        principal: str = Depends(require_auth),
+    ) -> dict[str, Any]:
+        data = payload or {}
+        try:
+            return nova.product_pipeline.revoke_sensitive_task(
+                product_id,
+                task_id,
+                actor=principal,
+                approval_id=str(data.get("approval_id", "")),
+                note=str(data.get("note", "")),
+            )
+        except (ProductError, ValueError, TypeError) as exc:
             raise _product_exception(exc) from exc
 
     @app.post("/product/projects/{product_id}/tasks/{task_id}/result")
@@ -4113,7 +4237,7 @@ def create_app() -> Any:
         try:
             return await nova.personal_resolve(
                 record_id,
-                keep=bool(payload.get("keep", True)),
+                keep=_boolean_field(payload, "keep", default=True),
                 reason=str(payload.get("reason", "") or ""),
             )
         except ValueError as exc:
@@ -9188,6 +9312,7 @@ def create_app() -> Any:
 
     @app.get("/events/stream")
     async def events_stream(
+        request: Request,
         token: str | None = None,
         authorization: str | None = Header(default=None),
     ) -> Any:
@@ -9200,13 +9325,17 @@ def create_app() -> Any:
         as a query parameter (`?token=`) as well as via the header for non-browser
         clients.
         """
-        from fastapi.responses import StreamingResponse
         import asyncio
-        import json
+
+        from fastapi.responses import StreamingResponse
 
         result = authenticator.authenticate(authorization)
         if not result.authenticated and token:
             result = authenticator.authenticate(f"Bearer {token}")
+        if not result.authenticated and local_sessions.validate(
+            request.cookies.get(LOCAL_SESSION_COOKIE)
+        ):
+            result = AuthenticationResult(True, principal="local-session")
         if not result.authenticated:
             raise HTTPException(status_code=401, detail=result.reason)
 
@@ -9224,7 +9353,7 @@ def create_app() -> Any:
                 while True:
                     try:
                         event = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         yield ": keep-alive\n\n"  # comment frame; ignored by EventSource
                         continue
                     yield sse_frame(event)
@@ -9255,6 +9384,9 @@ def create_app() -> Any:
         except WebSocketDisconnect:
             return
 
+    logging.getLogger(__name__).info(
+        "create_app ready in %.2fs", time.perf_counter() - _create_started
+    )
     return app
 
 

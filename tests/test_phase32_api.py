@@ -189,6 +189,37 @@ class PersonalKnowledgeApiTests(unittest.TestCase):
         self.assertEqual(inspected.status_code, 200, inspected.text)
         self.assertEqual(inspected.json()["record"]["status"], "current")
 
+    def test_conflict_resolution_requires_a_real_boolean(self) -> None:
+        first = self._client.post(
+            "/memory/personal",
+            json={
+                "content": "The deployment window is Tuesday",
+                "subject": "deployment",
+                "predicate": "window",
+                "category": "decision",
+            },
+        )
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self._client.post(
+            "/memory/personal",
+            json={
+                "content": "The deployment window is Thursday",
+                "subject": "deployment",
+                "predicate": "window",
+                "category": "decision",
+            },
+        )
+        self.assertEqual(second.status_code, 409, second.text)
+        incoming_id = second.json()["detail"]["result"]["record"]["id"]
+        for bad in ("false", "true", 0, 1, None):
+            response = self._client.post(
+                f"/memory/personal/{incoming_id}/resolve",
+                json={"keep": bad, "reason": "audit"},
+            )
+            self.assertEqual(response.status_code, 422, (bad, response.text))
+        inspected = self._client.get(f"/memory/personal/{incoming_id}")
+        self.assertEqual(inspected.json()["record"]["status"], "contradicted")
+
     def test_search_filters_and_invalid_fields_are_explicit(self) -> None:
         preference = self._client.post(
             "/memory/personal",

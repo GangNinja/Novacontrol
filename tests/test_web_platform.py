@@ -37,6 +37,61 @@ class WebPlatformTests(unittest.TestCase):
         self.assertTrue((static / "js" / "dom.js").exists())
         self.assertTrue((static / "js" / "state.js").exists())
 
+    def test_api_key_section_persists_one_shared_credential(self) -> None:
+        """Settings → API access is the way in, and the key is stored once.
+
+        The sidebar field, Settings card, fetch helper, SSE URL and isometric
+        poll must all read the SAME stored credential: the locked-out bug was a
+        key that lived only in #tokenInput for the current page session.
+        """
+        for marker in (
+            'id="apiKeyInput"',
+            'id="apiKeySaveButton"',
+            'id="apiKeyForgetButton"',
+            'id="apiKeyStatus"',
+        ):
+            self.assertIn(marker, self.html)
+        static = Path("src/novacontrol/web/static")
+        state = (static / "js" / "state.js").read_text(encoding="utf-8")
+        self.assertIn('const API_KEY_STORAGE = "novacontrol.apiKey";', state)
+        self.assertIn("function rememberApiKey(", state)
+        self.assertIn("function hydrateApiKey(", state)
+        self.assertIn("const token = apiKey();", state)
+        # Local launch: the / route issues a short-lived HttpOnly session cookie
+        # and tells the page (non-secret flag) not to store any API key.
+        self.assertIn('name="novacontrol-local-session"', self.html)
+        self.assertIn("function localSessionActive(", state)
+        self.assertNotIn("__NC_LOCAL_API_KEY__", self.html)
+        render_utils = (static / "js" / "render-utils.js").read_text(encoding="utf-8")
+        self.assertIn("const token = apiKey();", render_utils)
+        self.assertNotIn('byId("tokenInput").value.trim()', render_utils)
+        isometric = (static / "js" / "isometric.js").read_text(encoding="utf-8")
+        self.assertNotIn('document.getElementById("tokenInput")', isometric)
+        app = (static / "app.js").read_text(encoding="utf-8")
+        self.assertIn("setupApiAccess();", app)
+        self.assertIn("reloadAfterApiKeyChange();", app)
+
+    def test_routing_preview_survives_the_catalogue_refresh(self) -> None:
+        """The preview result must be rendered AFTER the card is rebuilt.
+
+        Live defect: clicking Preview rendered the result and then
+        refreshModelRouting() replaced #modelRoutingStatus, so the operator saw
+        an empty box. The refresh must happen first.
+        """
+        app = (Path("src/novacontrol/web/static") / "app.js").read_text(encoding="utf-8")
+        block = app.split('if (target.id === "modelRoutingPreviewButton")', 1)[1]
+        block = block.split('if (target.id === "modelRoutingApplyButton")', 1)[0]
+        self.assertIn("await refreshModelRouting();", block)
+        self.assertIn("showRoutingPreview(data);", block)
+        self.assertLess(
+            block.index("await refreshModelRouting();"),
+            block.index("showRoutingPreview(data);"),
+            "the preview must be rendered after the catalogue refresh",
+        )
+        # A deterministic route has no model by design; saying "no compatible
+        # model" made a working local answer look unavailable.
+        self.assertIn("local deterministic path", app)
+
     def test_all_panels_have_ids(self) -> None:
         for panel in ("homePanel", "chatPanel", "explorePanel", "buildPanel",
                        "learnPanel", "systemPanel", "settingsPanel", "cliPanel"):
@@ -85,6 +140,15 @@ class WebPlatformTests(unittest.TestCase):
         for cls in ("app-shell", "sidebar", "workspace", "panel", "ai-answer-layout",
                      "source-rail", "answer-card", "structured-section"):
             self.assertIn(cls, self.css, f"Missing CSS class: {cls}")
+
+    def test_phone_deck_keeps_workspace_usable_and_wraps_long_evidence(self) -> None:
+        # On a 390x844 phone the wrapped navigation is taller than the viewport.
+        # Bound the deck and let it scroll, or the workspace gets only ~147 px.
+        self.assertIn("max-height: 40dvh", self.css)
+        self.assertIn("overflow-wrap: anywhere", self.css)
+        # These selectors must outrank the later `.sidebar .nav` rule.
+        self.assertIn(".app-shell .sidebar", self.css)
+        self.assertIn(".app-shell .sidebar .nav", self.css)
 
     def test_every_interactive_element_maps_to_a_focus_visible_rule(self) -> None:
         """Freeze the keyboard ring coverage verified live: each interactive
@@ -1487,3 +1551,657 @@ console.log(JSON.stringify({{
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExecutionStatusBannerDomTests(unittest.TestCase):
+    """DOM-level pins for renderCommand's execution verdict (defect A).
+
+    The banner and the summary line used to be written independently: the banner
+    said "Approved & Executed / All planned actions completed" whenever the
+    approval token had been consumed, while the summary counted real results. A
+    refused discovery therefore read as a completed run. These tests drive the
+    real render-panels.js in Node against the shared DOM shim and require ONE
+    authoritative verdict for both, covering success, partial, failure, refusal,
+    zero-action workflows and read-only discovery.
+    """
+
+    NODE = shutil.which("node")
+    STATIC = Path("src/novacontrol/web/static")
+    SCRIPTS = RenderGeneralAiPageDomTests.SCRIPTS
+    OLD_CLAIM = "All planned actions completed"
+
+    def _render_command(self, data: dict) -> dict:
+        if self.NODE is None:
+            self.skipTest("node is not installed")
+        shim = RenderGeneralAiPageDomTests.SHIM.format()
+        driver = f"""
+const data = {json.dumps(data)};
+const out = makeNode("div");
+renderCommand(out, data);
+console.log(JSON.stringify({{
+  summaries: qsa(out, ".summary").map(n => n.textContent),
+  banners: qsa(out, ".approval-banner").map(n => ({{ cls: n.className, text: n.textContent }})),
+  cards: qsa(out, ".info-card").map(n => n.textContent),
+  buttons: flatten(out).filter(n => n.tagName === "BUTTON").map(n => n.textContent),
+}}));
+"""
+        # ONE eval: the shim's const bindings and the scripts' function
+        # declarations must share scope (the harness rule from
+        # RenderGeneralAiPageDomTests).
+        source = (
+            "const fs = require('fs');"
+            + shim
+            + "eval(fs.readFileSync('src/novacontrol/web/static/js/dom.js','utf8') + '\\n'"
+            " + fs.readFileSync('src/novacontrol/web/static/js/state.js','utf8') + '\\n'"
+            " + fs.readFileSync('src/novacontrol/web/static/js/render-utils.js','utf8') + '\\n'"
+            " + fs.readFileSync('src/novacontrol/web/static/js/render-panels.js','utf8') + '\\n'"
+            " + " + json.dumps(driver) + ");"
+        )
+        proc = subprocess.run([self.NODE, "-e", source], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, f"renderCommand crashed under the shim: {proc.stderr}")
+        return json.loads(proc.stdout)
+
+    # ── payload builders ────────────────────────────────────
+
+    def _payload(self, actions, results, *, approved=True, summary=None):
+        return {
+            "route": "desktop_automation",
+            "family": "desktop",
+            "status": "executed" if approved else "waiting_for_approval",
+            "command": "find the Include subfolders checkbox in the Export dialog",
+            "target": "Include subfolders",
+            "summary": summary,
+            "approval": {
+                "required": True,
+                "approved": approved,
+                "token": None if approved else "approval-token-123",
+                "message": "Review the actions before running them on your computer.",
+            },
+            "workflow": {"id": "wf", "name": "command", "actions": actions},
+            "execution_results": results,
+        }
+
+    @staticmethod
+    def _action(action_id: str, action_type: str) -> dict:
+        return {"id": action_id, "type": action_type, "target": "Include subfolders", "parameters": {}}
+
+    @staticmethod
+    def _result(action_id: str, status: str, discovery: dict | None = None) -> dict:
+        output = {"keyboard_events": 0}
+        if discovery is not None:
+            output.update({"discovery": discovery, "binding_source": "observed_foreground"})
+        return {"action_id": action_id, "status": status, "output": output, "error": None}
+
+    def _banner(self, data: dict) -> dict:
+        out = self._render_command(data)
+        self.assertTrue(out["banners"], f"no banner rendered for {data.get('status')}: {out}")
+        return {"banner": out["banners"][0], "summary": out["summaries"][0], "raw": out}
+
+    # ── 1. approved + executed successfully ─────────────────
+
+    def test_successful_execution_reports_completion(self) -> None:
+        data = self._payload(
+            [self._action("a1", "uia_toggle")],
+            [self._result("a1", "completed")],
+        )
+        out = self._banner(data)
+        self.assertIn("Completed successfully", out["banner"]["text"])
+        self.assertIn("all 1 required action(s) completed", out["banner"]["text"])
+        self.assertEqual(out["summary"], "Executed 1/1 action(s) successfully.")
+        self.assertIn("approved", out["banner"]["cls"], "a full success keeps the green skin")
+
+    def test_approval_alone_is_never_reported_as_completion(self) -> None:
+        """Consuming the token must not be enough to claim success."""
+        data = self._payload(
+            [self._action("a1", "uia_toggle")],
+            [self._result("a1", "failed")],
+        )
+        out = self._banner(data)
+        self.assertTrue(data["approval"]["approved"], "precondition: the token was consumed")
+        self.assertNotIn(self.OLD_CLAIM, out["banner"]["text"])
+        self.assertNotIn("Completed successfully", out["banner"]["text"])
+        self.assertIn("Failed", out["banner"]["text"])
+
+    # ── 2. zero successful actions ──────────────────────────
+
+    def test_zero_success_never_claims_all_actions_completed(self) -> None:
+        data = self._payload(
+            [self._action("a1", "uia_toggle"), self._action("a2", "uia_invoke")],
+            [self._result("a1", "failed"), self._result("a2", "failed")],
+        )
+        out = self._banner(data)
+        joined = out["banner"]["text"] + " " + out["summary"]
+        self.assertNotIn(self.OLD_CLAIM, joined)
+        self.assertIn("Failed", out["banner"]["text"])
+        self.assertIn("No action completed", out["banner"]["text"])
+        self.assertEqual(out["summary"], "Executed 0/2 action(s) successfully.")
+        self.assertIn("failed", out["banner"]["cls"], "a failure must not wear the success skin")
+
+    # ── 3. partial ──────────────────────────────────────────
+
+    def test_partial_execution_is_named_partial(self) -> None:
+        data = self._payload(
+            [self._action("a1", "uia_invoke"), self._action("a2", "uia_toggle")],
+            [self._result("a1", "completed"), self._result("a2", "failed")],
+        )
+        out = self._banner(data)
+        self.assertIn("Partially completed", out["banner"]["text"])
+        self.assertIn("1 of 2 action(s) completed; 1 did not", out["banner"]["text"])
+        self.assertEqual(
+            out["summary"], "Executed 1/2 action(s) successfully; 1 did not complete."
+        )
+        self.assertNotIn(self.OLD_CLAIM, out["banner"]["text"])
+
+    # ── 4. refusal ──────────────────────────────────────────
+
+    def test_refused_execution_is_reported_as_refused(self) -> None:
+        data = self._payload(
+            [self._action("a1", "uia_toggle")],
+            [self._result("a1", "denied")],
+        )
+        out = self._banner(data)
+        self.assertIn("Refused", out["banner"]["text"])
+        self.assertIn("denied; nothing ran", out["banner"]["text"])
+        self.assertEqual(out["summary"], "Executed 0/1 action(s): denied.")
+        self.assertNotIn(self.OLD_CLAIM, out["banner"]["text"])
+
+    # ── 5. read-only discovery ──────────────────────────────
+
+    def test_discovery_unique_match_is_an_inspection_not_a_completed_action(self) -> None:
+        data = self._payload(
+            [self._action("a1", "uia_discover")],
+            [
+                self._result(
+                    "a1",
+                    "completed",
+                    {
+                        "outcome": "unique_match",
+                        "ok": True,
+                        "detail": "One control matches: 'Include subfolders' (CheckBox).",
+                        "chosen": {
+                            "element": {
+                                "name": "Include subfolders",
+                                "automation_id": "chkInclude",
+                                "control_type": "CheckBox",
+                            }
+                        },
+                        "candidates": [{"element": {"name": "Include subfolders"}}],
+                        "inspected": 9,
+                    },
+                )
+            ],
+        )
+        out = self._banner(data)
+        text = out["banner"]["text"]
+        self.assertIn("Inspection complete", text)
+        self.assertIn("nothing was activated", text)
+        self.assertIn("Located 'Include subfolders' (CheckBox).", text)
+        self.assertIn("read-only", text)
+        self.assertNotIn("Action completed successfully", text)
+        self.assertNotIn("desktop action", text.lower())
+        self.assertEqual(out["summary"], "Discovery completed: unique match. Nothing was activated.")
+        # The typed result card is still rendered from the same payload.
+        self.assertTrue(any("Include subfolders" in card for card in out["raw"]["cards"]))
+
+    def test_discovery_no_match_is_a_refusal(self) -> None:
+        data = self._payload(
+            [self._action("a1", "uia_discover")],
+            [
+                self._result(
+                    "a1",
+                    "failed",
+                    {
+                        "outcome": "no_match",
+                        "ok": False,
+                        "detail": "No control in the bound window matches the description.",
+                        "chosen": None,
+                        "candidates": [],
+                        "inspected": 8,
+                    },
+                )
+            ],
+        )
+        out = self._banner(data)
+        self.assertIn("Inspection refused", out["banner"]["text"])
+        self.assertIn("nothing was activated", out["banner"]["text"])
+        self.assertIn("No Match", out["banner"]["text"])
+        self.assertIn("No control in the bound window matches", out["banner"]["text"])
+        self.assertEqual(out["summary"], "Discovery completed: no match. Nothing was activated.")
+        self.assertNotIn(self.OLD_CLAIM, out["banner"]["text"])
+
+    def test_discovery_ambiguity_is_a_refusal_with_its_detail(self) -> None:
+        data = self._payload(
+            [self._action("a1", "uia_discover")],
+            [
+                self._result(
+                    "a1",
+                    "failed",
+                    {
+                        "outcome": "ambiguous",
+                        "ok": False,
+                        "detail": "2 controls match equally well ('Duplicate A', 'Duplicate B'); a caller must choose one. Nothing was selected.",
+                        "chosen": None,
+                        "candidates": [{"element": {"name": "Duplicate A"}}, {"element": {"name": "Duplicate B"}}],
+                        "inspected": 9,
+                    },
+                )
+            ],
+        )
+        out = self._banner(data)
+        self.assertIn("Inspection refused", out["banner"]["text"])
+        self.assertIn("nothing was activated", out["banner"]["text"])
+        self.assertIn("Ambiguous:", out["banner"]["text"])
+        self.assertIn("Nothing was selected", out["banner"]["text"])
+        self.assertEqual(out["summary"], "Discovery completed: ambiguous. Nothing was activated.")
+
+    # ── 6. zero-action workflow ─────────────────────────────
+
+    def test_zero_action_workflow_never_claims_completion(self) -> None:
+        data = self._payload([], [])
+        out = self._banner(data)
+        self.assertIn("Approved", out["banner"]["text"])
+        self.assertIn("nothing was dispatched", out["banner"]["text"])
+        self.assertEqual(out["summary"], "No action was dispatched.")
+        self.assertNotIn(self.OLD_CLAIM, out["banner"]["text"])
+        self.assertNotIn("Completed successfully", out["banner"]["text"])
+
+    # ── 7. banner/summary agreement ─────────────────────────
+
+    def test_summary_and_banner_agree_on_the_same_counts(self) -> None:
+        cases = [
+            ([self._action("a1", "uia_toggle")], [self._result("a1", "completed")], "1/1"),
+            (
+                [self._action("a1", "uia_toggle"), self._action("a2", "uia_toggle")],
+                [self._result("a1", "completed"), self._result("a2", "failed")],
+                "1/2",
+            ),
+            (
+                [self._action("a1", "uia_toggle"), self._action("a2", "uia_toggle")],
+                [self._result("a1", "failed"), self._result("a2", "failed")],
+                "0/2",
+            ),
+        ]
+        for actions, results, expected in cases:
+            with self.subTest(expected=expected):
+                out = self._banner(self._payload(actions, results))
+                completed = sum(1 for item in results if item["status"] == "completed")
+                self.assertIn(f"{completed}/{len(results)}", out["summary"])
+                self.assertIn(expected, out["summary"])
+                # The banner sentence about counts must agree with the summary.
+                if completed and completed < len(results):
+                    self.assertIn(
+                        f"{completed} of {len(results)} action(s) completed",
+                        out["banner"]["text"],
+                    )
+
+    # ── 8. plan stage unchanged ─────────────────────────────
+
+    def test_an_answered_browser_search_keeps_the_servers_composed_summary(self) -> None:
+        """A successful run's summary can BE the answer; the banner still decides.
+
+        A browser search composes its answer into the server summary ("Top 6 web
+        results: …"), so replacing that line with the generic count silently
+        deleted the answer from the panel.
+        """
+        data = self._payload(
+            [self._action("a1", "browser_navigate"), self._action("a2", "browser_extract")],
+            [self._result("a1", "completed"), self._result("a2", "completed")],
+            summary="Top 6 web results: quantum computing - Wikipedia; What is quantum computing? - IBM",
+        )
+        out = self._banner(data)
+        self.assertEqual(out["summary"], data["summary"], "the composed answer must survive")
+        self.assertIn("Completed successfully", out["banner"]["text"])
+        self.assertNotIn(self.OLD_CLAIM, out["banner"]["text"])
+
+    def test_discovery_ignores_a_server_summary_that_sounds_like_an_action(self) -> None:
+        """The server words a discovery as "Executed 1/1 …"; the page must not."""
+        data = self._payload(
+            [self._action("a1", "uia_discover")],
+            [
+                self._result(
+                    "a1",
+                    "completed",
+                    {
+                        "outcome": "unique_match",
+                        "ok": True,
+                        "detail": "One control matches: 'Include subfolders' (CheckBox).",
+                        "chosen": {"element": {"name": "Include subfolders", "control_type": "CheckBox"}},
+                    },
+                )
+            ],
+            summary="Executed 1/1 action(s) successfully.",
+        )
+        out = self._banner(data)
+        self.assertEqual(out["summary"], "Discovery completed: unique match. Nothing was activated.")
+        self.assertIn("nothing was activated", out["banner"]["text"].lower())
+
+    def test_plan_stage_still_asks_for_approval(self) -> None:
+        data = self._payload(
+            [self._action("a1", "uia_discover")],
+            [],
+            approved=False,
+            summary="Planned: Find 'Include subfolders' (CheckBox) - inspection only; no input is sent",
+        )
+        out = self._banner(data)
+        self.assertIn("Approval needed", out["banner"]["text"])
+        self.assertEqual(out["summary"], data["summary"], "the plan summary is untouched")
+        self.assertTrue(
+            any("Approve And Run" == text for text in out["raw"]["buttons"]),
+            "a tokened plan still offers execution",
+        )
+
+
+class ActivityEventScopingDomTests(unittest.TestCase):
+    """SSE routing pins for the companion (defect B).
+
+    The activity channel is app-wide, so a CLI run, another tab or an out-of-band
+    API call also reaches this page. Feed such a frame to the companion and the
+    face pins \"WORKING / Running action 1/1\" forever, because nothing on this
+    page can ever complete that run. These tests drive the real render-utils.js
+    with a fake EventSource and a recording NovaCompanion: only a frame this
+    page's own run owns may set progress, and app-wide completion still notifies.
+    """
+
+    NODE = shutil.which("node")
+
+    def _run(self) -> dict:
+        if self.NODE is None:
+            self.skipTest("node is not installed")
+        shim = RenderGeneralAiPageDomTests.SHIM.format()
+        driver = r'''
+var companion = [];
+var steps = [];
+// apiKey() reads byId('tokenInput'); the shim has no getElementById, and the
+// throw would make connectActivitySource swallow the constructor call.
+document.getElementById = function () { return null; };
+var window = {
+  NovaCompanion: {
+    onProgress: function (data) { companion.push("progress:" + (data && data.detail)); },
+    onCompleted: function (family) { companion.push("completed:" + family); },
+  },
+};
+// FakeEventSource is built OUTSIDE this eval and passed in as the EventSource
+// parameter (see the source assembly below): Node 24 declares EventSource as a
+// lexical global, which no globalThis assignment can shadow.
+
+appendLiveStep = function (targetId, text) { steps.push([targetId, text]); };
+connectActivitySource();
+connectActivitySource();
+connectActivitySource(); // extra calls must neither stack listeners nor open a second source
+const src = FakeEventSource.last;
+
+function fire(type, payload) {
+  (src.handlers[type] || []).forEach(function (fn) {
+    fn({ type: type, data: JSON.stringify(payload) });
+  });
+}
+
+const out = {
+  progressListeners: (src.handlers["command.progress"] || []).length,
+  sources: FakeEventSource.constructed,
+};
+
+// 1. A run this page does not own: no companion WORKING, no live step.
+fire("command.progress", { detail: "Running action 1/1: Locate btnDuplicate", correlation_id: "run-remote" });
+out.unrelated = { companion: companion.slice(), steps: steps.slice() };
+
+// 2. This page's own run: both the step and the companion update.
+registerActivitySlot("run-local", "command", "jarvisOutput");
+fire("command.progress", { detail: "Running action 1/1: Locate Include subfolders", correlation_id: "run-local" });
+out.local = { companion: companion.slice(), steps: steps.slice() };
+
+// 3. A late frame for a run that already finished is ignored.
+finishActivitySlot("run-local");
+fire("command.progress", { detail: "late frame for a finished run", correlation_id: "run-local" });
+out.afterRelease = { companion: companion.slice(), steps: steps.slice() };
+
+// 4. Two open runs: an older run's frame never lands on the newer one.
+registerActivitySlot("run-old", "command", "jarvisOutput");
+registerActivitySlot("run-new", "command", "jarvisOutput2");
+fire("command.progress", { detail: "old run step", correlation_id: "run-old" });
+fire("command.progress", { detail: "new run step", correlation_id: "run-new" });
+out.twoRuns = { companion: companion.slice(), steps: steps.slice() };
+
+// 5. Completion stays app-wide: it is a notice, not an active operation.
+fire("command.completed", { detail: "done", correlation_id: "run-remote" });
+out.completed = companion.slice();
+
+// 6. Reconnecting must not resurrect a stale WORKING state.
+if (typeof src.onerror === "function") src.onerror({});
+finishActivitySlot("run-old");
+finishActivitySlot("run-new");
+fire("command.progress", { detail: "replayed stale step", correlation_id: "run-old" });
+out.reconnected = { companion: companion.slice(), steps: steps.slice(), transportUrl: src.url };
+
+// 7. A finished run's late frame must not be adopted by another open run.
+registerActivitySlot("run-live", "command", "jarvisOutput3");
+finishActivitySlot("run-done");
+fire("command.progress", { detail: "late frame while another run is open", correlation_id: "run-done" });
+out.notAdopted = { companion: companion.slice(), steps: steps.slice() };
+
+console.log(JSON.stringify(out));
+'''
+        # Node 24 installs EventSource as a LEXICAL global, so setting it on
+        # globalThis changes nothing and connectActivitySource would build the
+        # real undici client. Passing it as an IIFE parameter is the only way to
+        # shadow it, and one eval keeps the shim's consts and the scripts'
+        # function declarations in the same scope (the harness rule).
+        source = (
+            "const fs = require('fs');"
+            "function FakeEventSource(url) { this.url = url; this.handlers = {}; FakeEventSource.last = this; FakeEventSource.constructed = (FakeEventSource.constructed || 0) + 1; }"
+            "FakeEventSource.prototype.addEventListener = function (type, fn) {"
+            " (this.handlers[type] = this.handlers[type] || []).push(fn); };"
+            "(function (EventSource) {"
+            + shim
+            + "eval(fs.readFileSync('src/novacontrol/web/static/js/dom.js','utf8') + '\\n'"
+            " + fs.readFileSync('src/novacontrol/web/static/js/state.js','utf8') + '\\n'"
+            " + fs.readFileSync('src/novacontrol/web/static/js/render-utils.js','utf8') + '\\n'"
+            " + " + json.dumps(driver) + ");"
+            "})(FakeEventSource);"
+        )
+        proc = subprocess.run([self.NODE, "-e", source], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, f"render-utils crashed under the shim: {proc.stderr}")
+        return json.loads(proc.stdout)
+
+    def test_only_the_pages_own_run_sets_companion_progress(self) -> None:
+        out = self._run()
+        self.assertEqual(out["unrelated"]["companion"], [], "another client's frame must not set WORKING")
+        self.assertEqual(out["unrelated"]["steps"], [], "nor may it append a live step")
+        self.assertEqual(out["local"]["companion"], ["progress:Running action 1/1: Locate Include subfolders"])
+        self.assertEqual(out["local"]["steps"], [["jarvisOutput", "Running action 1/1: Locate Include subfolders"]])
+
+    def test_a_finished_run_cannot_be_revived_by_a_late_frame(self) -> None:
+        out = self._run()
+        self.assertEqual(out["afterRelease"], out["local"], "a released run takes no more frames")
+
+    def test_two_open_runs_never_cross_talk(self) -> None:
+        out = self._run()
+        self.assertEqual(
+            out["twoRuns"]["steps"][-2:],
+            [["jarvisOutput", "old run step"], ["jarvisOutput2", "new run step"]],
+            "each frame lands on the slot of the run that sent it",
+        )
+        self.assertEqual(out["twoRuns"]["companion"][-2:], ["progress:old run step", "progress:new run step"])
+
+    def test_app_wide_completion_still_notifies(self) -> None:
+        out = self._run()
+        self.assertEqual(out["completed"][-1], "completed:command", "completion stays a global notice")
+
+    def test_reconnection_does_not_restore_a_stale_working_state(self) -> None:
+        out = self._run()
+        self.assertEqual(out["reconnected"]["companion"], out["completed"])
+        self.assertEqual(out["reconnected"]["steps"], out["twoRuns"]["steps"],
+                         "no replayed frame appends a step after reconnecting")
+        self.assertEqual(out["reconnected"]["transportUrl"], "/events/stream")
+
+    def test_the_channel_is_subscribed_once(self) -> None:
+        out = self._run()
+        self.assertEqual(out["sources"], 1, "three connects must open one EventSource")
+        # Two listeners by design: onActivityEvent (the run-scoped router) and
+        # onOrbActivityEvent (the Thinking Orbs adapter), both on this channel.
+        self.assertEqual(out["progressListeners"], 2, "connectActivitySource must not stack listeners")
+
+    def test_a_finished_run_cannot_be_adopted_by_another_open_run(self) -> None:
+        """The ordering rule: the response closes the run, matching frames included."""
+        out = self._run()
+        late = "late frame while another run is open"
+        self.assertNotIn(["jarvisOutput3", late], out["notAdopted"]["steps"])
+        self.assertNotIn(f"progress:{late}", out["notAdopted"]["companion"])
+        self.assertEqual(out["notAdopted"]["steps"], out["reconnected"]["steps"])
+
+    def test_source_guards_companion_progress_behind_the_slot(self) -> None:
+        source = (Path("src/novacontrol/web/static/js/render-utils.js")).read_text(encoding="utf-8")
+        block = source[source.index("function onActivityEvent(event)"):source.index("// Show one live line")]
+        self.assertLess(
+            block.index("if (!slot) return;"),
+            block.index("window.NovaCompanion.onProgress(data)"),
+            "the companion call must sit behind the run-slot guard",
+        )
+
+
+class CompanionFaceIdleDomTests(unittest.TestCase):
+    """The companion face must stop describing work once the work is over.
+
+    The face is driven both by this page's runs and by the app-wide activity
+    adapter. An adapter frame that arrived just before a run's result used to set
+    "Executing / Running action 1/1: ..." and nothing could ever clear it: the
+    idle view was ignored, and the finished run cannot report again. These tests
+    drive the real companion.js and require the idle view to clear exactly the
+    working faces, while a gate, an error and a live listen survive it.
+    """
+
+    NODE = shutil.which("node")
+
+    def _trace(self, prelude: str) -> dict:
+        if self.NODE is None:
+            self.skipTest("node is not installed")
+        shim = RenderGeneralAiPageDomTests.SHIM.format()
+        driver = prelude + (
+            "\nconsole.log(JSON.stringify({ state: companionRuntime.state, detail: companionRuntime.detail }));\n"
+        )
+        # window/localStorage must exist BEFORE companion.js loads: it publishes
+        # window.NovaCompanion at load time, and `var window` in the driver would
+        # only be assigned after the scripts had already run.
+        prelude_js = (
+            "var window = {};\n"
+            "var localStorage = { getItem: function () { return null; }, setItem: function () {}, removeItem: function () {} };\n"
+            "var sessionStorage = localStorage;\n"
+        )
+        source = (
+            "const fs = require('fs');"
+            + shim
+            + "eval(" + json.dumps(prelude_js) + " + '\\n'"
+            " + fs.readFileSync('src/novacontrol/web/static/js/dom.js','utf8') + '\\n'"
+            " + fs.readFileSync('src/novacontrol/web/static/js/state.js','utf8') + '\\n'"
+            " + fs.readFileSync('src/novacontrol/web/static/js/companion.js','utf8') + '\\n' + "
+            + json.dumps(driver)
+            + ");"
+        )
+        proc = subprocess.run([self.NODE, "-e", source], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, f"companion.js crashed under the shim: {proc.stderr}")
+        return json.loads(proc.stdout)
+
+    def test_an_idle_view_clears_a_stale_executing_face(self) -> None:
+        out = self._trace(
+            'window.NovaCompanion.onActivity({ state: "working", description: "Running action 1/1: Locate chkInclude" });\n'
+            'const during = companionRuntime.state;\n'
+            'window.NovaCompanion.onActivity({ state: "idle" });\n'
+            'if (during !== "executing") throw new Error("expected executing, got " + during);'
+        )
+        self.assertEqual(out["state"], "idle")
+        self.assertEqual(out["detail"], "")
+
+    def test_an_idle_view_does_not_clear_a_gate_or_a_live_listen(self) -> None:
+        waiting = self._trace(
+            'window.NovaCompanion.setState("waiting_for_approval", "Waiting for your approval");\n'
+            'window.NovaCompanion.onActivity({ state: "idle" });'
+        )
+        self.assertEqual(waiting["state"], "waiting_for_approval", "an approval gate is not work in progress")
+        # The adapter never reports "listening"; the voice layer owns that face.
+        listening = self._trace(
+            'window.NovaCompanion.setState("listening", "Listening");\n'
+            'window.NovaCompanion.onActivity({ state: "idle" });'
+        )
+        self.assertEqual(listening["state"], "listening", "a live microphone outlives an idle view")
+
+    def test_an_idle_view_waits_for_a_local_run_that_is_still_in_flight(self) -> None:
+        out = self._trace(
+            'window.NovaCompanion.onRunStart("command", "Working");\n'
+            'window.NovaCompanion.onActivity({ state: "idle" });'
+        )
+        self.assertEqual(out["state"], "executing", "this page is still working")
+
+
+class ActivitySupersedeDomTests(unittest.TestCase):
+    """A plan's waiting activity must not outlive the execution of that plan.
+
+    `runResult(waiting)` is a real stop, so the activity stays non-terminal. Once
+    the operator approves and runs the same command, a newer activity of the same
+    family starts; if the older waiting one is left open it outlives the newer
+    result (terminal activities fade, waiting ones do not) and the view falls back
+    to a plan that no longer exists - the companion then says "Waiting for
+    approval" after a refusal. These tests drive the real activity-state.js.
+    """
+
+    NODE = shutil.which("node")
+
+    def _run(self, prelude: str) -> dict:
+        if self.NODE is None:
+            self.skipTest("node is not installed")
+        driver = (
+            "var api = window.NovaActivity;\n"
+            "var out = {};\n"
+            + prelude
+            + "\nconsole.log(JSON.stringify(out));\nprocess.exit(0);\n"
+        )
+        prelude_js = (
+            "var window = {};\n"
+            "var document = { hidden: false, addEventListener: function () {}, removeEventListener: function () {},"
+            " querySelectorAll: function () { return []; } };\n"
+        )
+        script = (
+            "const fs = require('fs');"
+            + "eval(" + json.dumps(prelude_js) + " + '\\n'"
+            + " + fs.readFileSync('src/novacontrol/web/static/js/activity-state.js','utf8') + '\\n' + "
+            + json.dumps(driver)
+            + ");"
+        )
+        proc = subprocess.run([self.NODE, "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, f"activity-state.js crashed: {proc.stderr}")
+        return json.loads(proc.stdout)
+
+    def test_an_execution_closes_its_plans_waiting_activity(self) -> None:
+        out = self._run(
+            'api.runStart("command", { correlationId: "run-plan" });\n'
+            'api.runResult("command", { waiting: true });\n'
+            'out.afterPlan = api.getState("main").state;\n'
+            'api.runStart("command", { correlationId: "run-exec" });\n'
+            'out.afterStart = api.getState("main").state;\n'
+            'var waitingLeft = api.snapshot().filter(function (e) { return !e.terminal && e.state === "waiting"; });\n'
+            'out.waitingLeft = waitingLeft.length;\n'
+            'api.runResult("command", {});\n'
+            'out.afterResult = api.getState("main").state;\n'
+        )
+        self.assertEqual(out["afterPlan"], "waiting", "a plan awaiting approval is a real stop")
+        self.assertEqual(out["waitingLeft"], 0, "the executed plan's gate is closed, not left open")
+        self.assertIn(out["afterStart"], ("working", "executing"))
+        self.assertEqual(out["afterResult"], "completed")
+
+    def test_a_plan_left_unexecuted_keeps_its_gate(self) -> None:
+        out = self._run(
+            'api.runStart("command", { correlationId: "run-plan" });\n'
+            'api.runResult("command", { waiting: true });\n'
+            'out.state = api.getState("main").state;\n'
+        )
+        self.assertEqual(out["state"], "waiting", "nothing superseded it, so the gate stands")
+
+    def test_an_unrelated_family_survives_the_supersede(self) -> None:
+        out = self._run(
+            'api.runStart("explore", { correlationId: "run-explore" });\n'
+            'api.runStart("command", { correlationId: "run-a" });\n'
+            'api.runResult("command", { waiting: true });\n'
+            'api.runStart("command", { correlationId: "run-b" });\n'
+            'var explore = api.snapshot().filter(function (e) { return e.id === "run-explore"; })[0];\n'
+            'out.exploreOpen = Boolean(explore) && !explore.terminal;\n'
+        )
+        self.assertTrue(out["exploreOpen"], "only the same family is superseded")

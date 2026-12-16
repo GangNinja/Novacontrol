@@ -6,6 +6,15 @@
 **Branch:** `main` (HEAD `afa5ff6`; the workspace already contained uncommitted Phase 27–34 work)  
 **Commit/push:** none performed.
 
+> **Addendum 2026-12-10:** Group 3 closure revalidated this phase. The business
+detail click-freeze was fixed by separating `loadBusinessOpportunityDetail` from
+the window wrapper, with a regression. The workspace was clicked at 1440×900 and
+390×844, including filter-empty, loading and error paths; screenshots are in
+`tmp/group3_complete_remediation_2026-12-09/`. Requirement 35.15 is PASS; 35.22
+remains PARTIAL by the deliberate anti-fabrication constraint; live Explore is
+the one BLOCKED row. See
+[`GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md`](GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md).
+
 ## 1. Repository reconnaissance findings
 
 The existing repository is an event-driven, local-first FastAPI + static-web
@@ -442,6 +451,13 @@ Phase 36 was not started.
 | Full autonomous idea generation | **PARTIAL (deliberate)** | Sourced candidates only; operator brief required to avoid fabricated opportunities. |
 | Application-wide type check | **BLOCKED by pre-existing error** | `application.py:6121` `VisionProvider.see(..., structured=True)`; business package mypy is clean. |
 
+### Group 3 audit note (2026-12-09)
+
+The historical application-wide type-check block is obsolete: `python -m mypy src`
+now succeeds on 563 files, and the Group 3 packages are clean. The other
+limitations above remain accurate; live Explore research is still blocked by the
+absence of an authorized provider.
+
 **Overall:** Phase 35's mandated evidence-backed validation path is implemented,
 integrated, exercised through the real FastAPI application, and now has a
 completed acceptance audit. The audit found and repaired real defects in
@@ -453,3 +469,24 @@ manufacture an unsourced business idea. The workspace was not visually
 clicked through, no live external Explore research was performed in this audit, and
 the full repository suite was not run; these are stated as limitations rather
 than claimed as passes.
+
+## Group 3 Package A addendum (2026-12-15)
+
+Row 22 (autonomous synthesis): **PARTIAL**. Deterministic source-grounded synthesis
+in `business/synthesis.py` (`synthesise_source_draft`); 17 named tests in
+`tests/test_group3_package_a_autonomy.py` pass. Limits: reads injected sources only;
+live discovery is not in this package. Details: `docs/GROUP3_PACKAGE_A_IMPLEMENTATION_AND_ACCEPTANCE_2026-12-15.md`.
+Row 24 (live Explore) remains out of scope and not closed.
+
+## Closure pass correction (2026-12-15)
+
+- Row 22 (autonomous synthesis): PARTIAL. Synthesis bridge added in `research()`. `tests/test_phase35_business_opportunity.py`: 58 passed, exit 0.
+- Live discovery and external providers were NOT tested (no credentials; not allowed). No live-discovery acceptance is claimed.
+- Evidence: `tmp/group3_package_a_2026-12-15/`.
+
+## Final closure pass (2026-12-15)
+
+- Synthesis is now proven at the real application boundary: `ApplicationResearchIntegrationTests` (4 tests in `tests/test_phase35_business_opportunity.py`) use a real `NovaControlApplication`, `create_app()` + `TestClient`, the real Explore pipeline via `research()`, local deterministic search/wiki providers and `OfflinePageReader`. Tests: draft from acquired evidence with citations and metadata only (no new evidence, no stage change), weak source refused, conflicting sources flagged, provider failure gives no fabrication. All 4 pass (included in the focused run: 177 passed, exit 0; `focused_final.log`, `app_path_tests.log`).
+- Phase 35 file: **62 passed** in the focused run, exit 0.
+- Limit kept: external/live search and page providers were not exercised (no credentials, network not allowed). Row 35.24 (live Explore) stays out of scope and open; row 35.22 stays PARTIAL because external providers are untested.
+- Evidence: `tmp/group3_package_a_2026-12-15/` (`focused_final.log`, `app_path_tests.log`, `integration_acceptance_run3.log`).

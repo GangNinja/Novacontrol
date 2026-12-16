@@ -310,6 +310,148 @@ class ActionEngine:
         )
         return ActionOutcome(result.success, "type", window_title or "active window", detail=result.detail, output=result.output)
 
+    async def discover_element(
+        self,
+        description: str,
+        *,
+        window_handle: int,
+        window_pid: int,
+        automation_id: str = "",
+        control_type: str = "",
+        context: tuple[str, ...] | list[str] = (),
+        operation: str = "",
+    ) -> ActionOutcome:
+        """Resolve ONE control to a validated UI Automation target. Read-only.
+
+        ``description`` is the accessible name; every other field is additional
+        evidence. This is a TYPED interface — nothing here parses a sentence, so
+        no caller may hand it a phrase and expect it to be split into a name and
+        a dialog context. The planner/interpreter owns that translation.
+
+        The bound window is mandatory: discovery is scoped to one authorized
+        window, never to "the desktop".
+        """
+        if self._desktop is None and self._desktop_controller is None:
+            return ActionOutcome(
+                False, "uia_discover", description, detail="No desktop runner configured"
+            )
+        if not (int(window_handle) and int(window_pid)):
+            return ActionOutcome(
+                False,
+                "uia_discover",
+                description,
+                detail=(
+                    "Refusing to discover a control without the bound window's "
+                    "handle and pid: discovery is scoped to one authorized window."
+                ),
+            )
+        parameters: dict[str, Any] = {
+            "window_handle": int(window_handle),
+            "window_pid": int(window_pid),
+            "name": description,
+            "automation_id": automation_id,
+            "control_type": control_type,
+            "context": [str(item) for item in context],
+            "operation": operation,
+        }
+        result = await self._run_desktop(
+            "uia_discover",
+            description,
+            parameters,
+            f"Discover {description!r} in the bound window",
+        )
+        output = dict(result.output or {})
+        discovery = output.get("discovery")
+        outcome = str(discovery.get("outcome", "")) if isinstance(discovery, dict) else ""
+        detail = result.detail
+        if isinstance(discovery, dict):
+            detail = str(discovery.get("detail") or detail)
+        return ActionOutcome(
+            success=result.success and outcome == "unique_match",
+            action="uia_discover",
+            target=description,
+            detail=detail,
+            output=output,
+        )
+
+    async def uia_action(
+        self,
+        description: str,
+        *,
+        operation: str,
+        window_handle: int,
+        window_pid: int,
+        text: str = "",
+        automation_id: str = "",
+        control_type: str = "",
+        context: tuple[str, ...] | list[str] = (),
+    ) -> ActionOutcome:
+        """Discover one control, then act through the EXISTING UIA actions.
+
+        The discovery result contributes addressing parameters only. The
+        controller re-derives the target, re-checks ownership and freshness and
+        re-checks the required pattern immediately before dispatch, so a stale
+        or foreign element cannot ride in on a valid discovery. A discovery
+        that is not a unique match stops here: no action is even attempted.
+        """
+        action_names = {
+            "set_value": "uia_set_value",
+            "invoke": "uia_invoke",
+            "select": "uia_select",
+            "toggle": "uia_toggle",
+        }
+        requested = str(operation or "").strip().lower()
+        action_name = action_names.get(requested, "")
+        if not action_name:
+            return ActionOutcome(
+                False,
+                "uia_action",
+                description,
+                detail=(
+                    f"Unsupported UI Automation operation {operation!r}; "
+                    f"supported: {sorted(action_names)}."
+                ),
+            )
+        found = await self.discover_element(
+            description,
+            window_handle=window_handle,
+            window_pid=window_pid,
+            automation_id=automation_id,
+            control_type=control_type,
+            context=context,
+            operation=requested,
+        )
+        if not found.success:
+            return ActionOutcome(
+                False,
+                action_name,
+                description,
+                detail=f"Discovery did not resolve one control: {found.detail}",
+                output=found.output,
+            )
+        parameters = found.output.get("action_parameters")
+        if not isinstance(parameters, dict) or not parameters:
+            return ActionOutcome(
+                False,
+                action_name,
+                description,
+                detail="Discovery returned no addressing parameters; refusing to act.",
+                output=found.output,
+            )
+        payload = dict(parameters)
+        if action_name == "uia_set_value":
+            payload["text"] = text
+        result = await self._run_desktop(
+            action_name, description, payload, f"{action_name} on {description!r}"
+        )
+        return ActionOutcome(
+            result.success,
+            action_name,
+            description,
+            detail=result.detail,
+            output=result.output,
+        )
+
     async def save_document(
         self, path: str, *, window_title: str = "", direct: bool = False
     ) -> ActionOutcome:

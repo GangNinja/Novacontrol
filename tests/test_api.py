@@ -2,9 +2,57 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from types import SimpleNamespace
 
 from novacontrol.api import ApiSurface, ApiTokenAuthenticator
+from novacontrol.api.app import _is_loopback_request
+from novacontrol.api.auth import LocalSessionTokens
 from novacontrol.api.middleware import RateLimitMiddleware
+
+
+class LocalSessionTokenTests(unittest.TestCase):
+    """Short-lived loopback sessions replace putting the admin key in a page."""
+
+    def test_minted_session_validates_and_expires(self) -> None:
+        now = [100.0]
+        sessions = LocalSessionTokens(ttl_seconds=60, clock=lambda: now[0])
+        token = sessions.mint()
+
+        self.assertTrue(sessions.validate(token))
+        now[0] += 61
+        self.assertFalse(sessions.validate(token))
+
+    def test_unknown_or_missing_session_is_refused(self) -> None:
+        sessions = LocalSessionTokens(ttl_seconds=60, clock=lambda: 0.0)
+
+        self.assertFalse(sessions.validate(None))
+        self.assertFalse(sessions.validate("not-a-session"))
+
+    def test_sessions_are_random_and_revocable(self) -> None:
+        sessions = LocalSessionTokens(ttl_seconds=60, clock=lambda: 0.0)
+        first, second = sessions.mint(), sessions.mint()
+
+        self.assertNotEqual(first, second)
+        sessions.revoke(first)
+        self.assertFalse(sessions.validate(first))
+        self.assertTrue(sessions.validate(second))
+
+
+class LoopbackDetectionTests(unittest.TestCase):
+    """Only a genuinely local page is offered a local session."""
+
+    @staticmethod
+    def _request(client_host: str = "127.0.0.1", host: str = "127.0.0.1:8011") -> SimpleNamespace:
+        return SimpleNamespace(client=SimpleNamespace(host=client_host), headers={"host": host})
+
+    def test_loopback_client_and_host_are_local(self) -> None:
+        self.assertTrue(_is_loopback_request(self._request()))
+        self.assertTrue(_is_loopback_request(self._request(host="[::1]:8011")))
+        self.assertTrue(_is_loopback_request(self._request(host="localhost:8011")))
+
+    def test_remote_client_or_proxied_host_is_not_local(self) -> None:
+        self.assertFalse(_is_loopback_request(self._request(client_host="10.0.0.5")))
+        self.assertFalse(_is_loopback_request(self._request(host="example.com")))
 
 
 class ApiTests(unittest.TestCase):

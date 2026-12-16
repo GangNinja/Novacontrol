@@ -19,6 +19,7 @@ import asyncio
 import inspect
 import math
 import re
+import time
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -29,6 +30,7 @@ from uuid import uuid4
 
 from novacontrol.memory.manager import MemoryManager
 from novacontrol.memory.models import MemoryNamespace
+from novacontrol.memory.routing import build_routing_context, unavailable_context
 
 SCHEMA_VERSION = "phase32.personal_knowledge.1"
 RECORD_PREFIX = "pk:"
@@ -703,6 +705,49 @@ class PersonalKnowledgeService:
     async def status(self) -> dict[str, Any]:
         await self.load()
         return {**self.snapshot(), "store": type(self.memory).__name__}
+
+    def routing_preferences(
+        self,
+        query: str = "",
+        *,
+        limit: int = 6,
+    ) -> dict[str, Any]:
+        """Return the bounded Phase 33 view of current explicit preferences.
+
+        This is a synchronous, read-only projection over the records already
+        loaded by the application. It deliberately does not call ``load()``:
+        routing is a synchronous path and a slow/unavailable memory store must
+        degrade to an empty context rather than block or raise. No cache is
+        kept here, so corrections and deletions are reflected on the next call.
+        """
+
+        started = time.perf_counter()
+        try:
+            if not self._loaded:
+                return unavailable_context(
+                    query,
+                    reason="personal knowledge index is not loaded",
+                    retrieval_ms=(time.perf_counter() - started) * 1000.0,
+                ).to_dict()
+            context = build_routing_context(
+                self.records.values(),
+                query=query,
+                limit=limit,
+                retrieval_ms=(time.perf_counter() - started) * 1000.0,
+            )
+            result = context.to_dict()
+            result["retrieval_ms"] = round((time.perf_counter() - started) * 1000.0, 3)
+            if self.last_error:
+                # Persistence trouble is surfaced, but the in-memory records are
+                # still usable and routing must not be taken down by it.
+                result["warning"] = self.last_error
+            return result
+        except Exception as exc:  # malformed memory must never break routing
+            return unavailable_context(
+                query,
+                reason=f"personal knowledge read failed: {type(exc).__name__}",
+                retrieval_ms=(time.perf_counter() - started) * 1000.0,
+            ).to_dict()
 
     # -- acquisition ----------------------------------------------------------
 
@@ -1488,6 +1533,9 @@ class PersonalKnowledgeService:
                     if await self._store(archived):
                         self.records[archived.id] = archived
                         merged.append(archived.id)
+                        reasons.extend(
+                            await self._redirect_relations(archived.id, updated.id)
+                        )
                     else:
                         reasons.append(self.last_error)
                 await self._emit(
@@ -1781,6 +1829,38 @@ class PersonalKnowledgeService:
         except Exception as exc:  # persistence must be reported, never fabricated
             self.last_error = f"persistence failed: {type(exc).__name__}: {exc}"
             return False
+
+    async def _redirect_relations(self, from_id: str, to_id: str) -> list[str]:
+        """Point relations at the record that survived a consolidation.
+
+        A merged duplicate remains in the store for undo and history, but a
+        relation whose endpoint is still the archived id is invisible from the
+        canonical record's graph. Redirect the endpoint in place (same relation
+        id and provenance) so consolidation cannot orphan evidence. A relation
+        that becomes a self-loop described two records that are now the same
+        one and carries no edge information; it is left archived with them.
+        """
+        errors: list[str] = []
+        for relation in list(self.relations.values()):
+            source_id = relation.source_id
+            target_id = relation.target_id
+            if from_id not in {source_id, target_id}:
+                continue
+            new_source = to_id if source_id == from_id else source_id
+            new_target = to_id if target_id == from_id else target_id
+            if new_source == new_target:
+                continue
+            redirected = replace(
+                relation,
+                source_id=new_source,
+                target_id=new_target,
+                updated_at=utcnow(),
+            )
+            if await self._store_relation(redirected):
+                self.relations[redirected.id] = redirected
+            else:
+                errors.append(self.last_error)
+        return errors
 
     async def _store_relation(self, relation: KnowledgeRelation) -> bool:
         try:

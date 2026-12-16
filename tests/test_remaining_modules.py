@@ -142,6 +142,39 @@ class RemainingModuleTests(unittest.IsolatedAsyncioTestCase):
         finally:
             llm_mod._ollama_cache = old_cache
 
+    def test_ollama_miss_lives_in_the_cache_slot_the_tests_reset(self) -> None:
+        """Regression for the 2026-12-15 flake: a short miss must share _ollama_cache.
+
+        The first miss cache was a second module global. The ``*_when_running``
+        tests below only clear ``_ollama_cache``, so a miss from a preceding
+        ``*_not_running`` probe stayed fresh and returned None in the same process.
+        """
+        from urllib.error import URLError
+
+        import novacontrol.integrations.llm as llm_mod
+
+        old_cache = llm_mod._ollama_cache
+        llm_mod._ollama_cache = None
+        try:
+            with patch(
+                "novacontrol.integrations.llm.urlopen", side_effect=URLError("refused")
+            ):
+                self.assertIsNone(detect_ollama("http://127.0.0.1:19999"))
+            self.assertIsInstance(llm_mod._ollama_cache, dict)
+            self.assertIn("_miss_at", llm_mod._ollama_cache)
+            # The cold reset every Ollama test uses must also clear the miss.
+            llm_mod._ollama_cache = None
+            fake_response = {"models": [{"name": "llama3.2:3b"}]}
+            with patch("novacontrol.integrations.llm.urlopen") as mock_open:
+                mock_open.return_value.__enter__ = lambda s: s
+                mock_open.return_value.__exit__ = lambda *a: None
+                mock_open.return_value.read.return_value = json.dumps(fake_response).encode()
+                result = detect_ollama("http://127.0.0.1:11434")
+            self.assertIsNotNone(result)
+            self.assertEqual(result["models"], ["llama3.2:3b"])
+        finally:
+            llm_mod._ollama_cache = old_cache
+
     def test_detect_ollama_returns_models_when_running(self) -> None:
         import novacontrol.integrations.llm as llm_mod
 

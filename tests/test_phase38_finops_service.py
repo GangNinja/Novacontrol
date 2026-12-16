@@ -653,6 +653,33 @@ def test_phase37_customer_reader_supplies_profitability_and_health_but_is_not_co
     assert revenue["source"] == "operator_entry"
 
 
+def test_phase35_opportunity_reader_is_read_only_and_linked_through_the_product() -> None:
+    product = {
+        "summary": {"name": "Invoice assistant", "state": "APPROVED_FOR_LAUNCH"},
+        "opportunity_id": "opp-1",
+    }
+    opportunity = {
+        "id": "opp-1",
+        "title": "Invoice follow-up",
+        "stage": "validated",
+        "report": {"verdict": "VALIDATED"},
+    }
+    service = make_service(
+        products=lambda _product_id: product,
+        opportunities=lambda _opportunity_id: opportunity,
+    )
+    row = venture(service)
+    detail = service.detail(row["id"], actor="owner")
+    link = detail["links"]["opportunities"][0]
+    assert link["opportunity_id"] == "opp-1"
+    assert link["available"] is True
+    assert link["title"] == "Invoice follow-up"
+    assert link["stage"] == "validated"
+    assert link["verdict"] == "VALIDATED"
+    # The opportunity is read for context, never copied into the venture.
+    assert all(record["source"] != "phase35_opportunity" for record in service.list_revenue(row["id"], actor="owner"))
+
+
 def test_async_customer_reader_is_reported_unavailable_not_blocking() -> None:
     async def reader(_ref: str) -> dict:
         return {"analytics": {}}

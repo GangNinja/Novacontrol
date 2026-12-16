@@ -63,6 +63,8 @@ The Phase 12 API subsystem provides REST and WebSocket entrypoints through FastA
 - `POST /product/projects/{product_id}/tasks/{task_id}/run`: Execute one dependency-ready task through the existing agent registry or configured executor. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /product/projects/{product_id}/tasks/{task_id}/result`: Record an externally verified task result with evidence; body: `verified`, `summary`, `evidence`, optional `files`. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /product/projects/{product_id}/tasks/{task_id}/retry`: Retry a failed, blocked, cancelled or needs-review task within its attempt budget. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /product/projects/{product_id}/tasks/{task_id}/sensitive-approval`: Record a named, time-limited operator approval for one sensitive-role task (browser or desktop automation); body: `expires_at` (ISO 8601 with timezone), optional `note`. The approver is the authenticated principal. Without a valid, unexpired approval the task is refused and parked for review. *(frontend: no web panel - API/CLI or infrastructure)*
+- `POST /product/projects/{product_id}/tasks/{task_id}/sensitive-approval/revoke`: Revoke a stored sensitive-task approval; body: optional `approval_id`, optional `note`. The revoker is the authenticated principal. A revoked approval cannot authorize execution, and a repeated revoke is idempotent. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /product/projects/{product_id}/environment/validate`: Validate the isolated workspace and runtime; dependencies and builds are separate evidence. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /product/projects/{product_id}/workspace/files`: Write a reviewed file inside the isolated product workspace; body: `path`, `content`, optional `expected_sha256`, `overwrite`. *(frontend: no web panel - API/CLI or infrastructure)*
 - `POST /product/projects/{product_id}/workspace/cleanup`: Delete only this product's isolated workspace; body: `approved`. *(frontend: no web panel - API/CLI or infrastructure)*
@@ -464,7 +466,7 @@ The Phase 12 API subsystem provides REST and WebSocket entrypoints through FastA
 - `POST /agent/run`: Run the full agentic loop for a natural-language goal. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /agent/metrics`: Agentic evaluation metrics (success, recovery, verification rates). *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /agent/knowledge`: Application knowledge graph: workflows, confidence, freshness. *(frontend: no web panel - API/CLI or infrastructure)*
-- `POST /explore`: Research a topic and return an Explore report. *(frontend: web panel `renderExplore`)*
+- `POST /explore`: Research a topic and return an Explore report. Source objects include additive source_class, publisher, published_at and retrieved_at provenance fields. *(frontend: web panel `renderExplore`)*
 - `GET /explore/trending`: Current daily research topics from live top-story news (rotating window). *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /activity`: Recent completed actions (commands, research, learning) for the web timeline. *(frontend: no web panel - API/CLI or infrastructure)*
 - `GET /events/stream`: Live activity channel: the application EventBus as SSE. *(frontend: no web panel - API/CLI or infrastructure)*

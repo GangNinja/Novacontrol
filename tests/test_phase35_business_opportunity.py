@@ -749,6 +749,57 @@ class ResearchTests(ServiceCase):
         self.assertEqual(result["opportunity"]["evidence"][-1]["quality"], "secondary")
         self.assertTrue(result["opportunity"]["evidence"][-1]["source"]["url"].startswith("https://"))
 
+    async def test_research_runs_synthesis_on_acquired_sources(self) -> None:
+        opportunity_id = discover(self.service)
+        problem = (
+            "Small agencies lose money because invoices go unchased. "
+            "The problem is that unpaid invoices go unchased for weeks. "
+            "The proposed solution is an automatic reminder after 7 days."
+        )
+
+        async def explore(query: str, limit: int) -> list[dict[str, Any]]:
+            return [
+                {
+                    "title": "Invoice study",
+                    "url": "https://example.com/invoice-study",
+                    "snippet": problem,
+                    "retrieved_at": "2026-12-14T00:00:00+00:00",
+                }
+            ]
+
+        self.service._research_callable = explore
+        result = await self.service.research(opportunity_id)
+        synthesis = result["synthesis"]
+        self.assertEqual(synthesis["status"], "draft")
+        self.assertFalse(synthesis["opportunity_created"])
+        claim = synthesis["claims"][0]
+        self.assertEqual(claim["source_url"], "https://example.com/invoice-study")
+        self.assertEqual(claim["retrieved_at"], "2026-12-14T00:00:00+00:00")
+        stored = self.service.detail(opportunity_id)["metadata"]["last_research_synthesis"]
+        self.assertEqual(stored["status"], "draft")
+        self.assertEqual(
+            result["opportunity"]["evidence"][-1]["source"]["url"], claim["source_url"]
+        )
+
+    async def test_research_synthesis_refuses_weak_sources(self) -> None:
+        opportunity_id = discover(self.service)
+
+        async def explore(query: str, limit: int) -> list[dict[str, Any]]:
+            return [
+                {
+                    "title": "Market note",
+                    "url": "https://example.com/note",
+                    "snippet": "Invoice software is popular this year.",
+                    "retrieved_at": "2026-12-14T00:00:00+00:00",
+                }
+            ]
+
+        self.service._research_callable = explore
+        result = await self.service.research(opportunity_id)
+        self.assertEqual(result["synthesis"]["status"], "refused")
+        self.assertEqual(result["synthesis"]["claims"], [])
+        self.assertEqual(result["sources_added"], 1)
+
     async def test_research_provider_failure_does_not_create_evidence(self) -> None:
         opportunity_id = discover(self.service)
 
@@ -994,6 +1045,15 @@ class FrontendContractTests(unittest.TestCase):
         self.assertIn("/business/discovery/scan", app)
         self.assertIn("renderBusinessScan(", renderer)
 
+    def test_business_detail_wrapper_cannot_call_itself(self) -> None:
+        app = (Path("src/novacontrol/web/static") / "app.js").read_text(encoding="utf-8")
+        # A function declaration and window.<name> share one binding. The
+        # wrapper must call a distinct implementation, or it recurses until
+        # the browser freezes when an operator opens an opportunity.
+        self.assertIn("async function loadBusinessOpportunityDetail(", app)
+        self.assertIn("() => loadBusinessOpportunityDetail(id)", app)
+        self.assertNotIn("() => loadBusinessOpportunity(id)", app)
+
 
 @unittest.skipIf(TestClient is None, "FastAPI TestClient is unavailable")
 class ApiTests(unittest.TestCase):
@@ -1084,9 +1144,211 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(rejected.json()["stage"], "rejected")
 
 
+@unittest.skipIf(TestClient is None, "FastAPI TestClient is unavailable")
+class ApplicationResearchIntegrationTests(unittest.TestCase):
+    """Acquisition -> evidence validation -> synthesis on the isolated app path.
+
+    The application, HTTP route, Explore pipeline, evidence validation and
+    deterministic synthesis are the real code. Only the search, wiki and page
+    reader boundaries are local deterministic fixtures, so no network is used.
+    """
+
+    PROBLEM = (
+        "The problem is that unpaid invoices go unchased for weeks in small agencies. "
+        "The proposed solution is an automatic invoice reminder for small agencies."
+    )
+    URL = "https://example.com/invoice-reminder-study"
+
+    def setUp(self) -> None:
+        from unittest import mock
+
+        from fastapi.testclient import TestClient
+
+        from conftest import OfflinePageReader
+        from novacontrol.api.app import create_app
+        from novacontrol.application import NovaControlApplication
+        from novacontrol.browser import NoopBrowserRunner
+        from novacontrol.desktop import NoopDesktopRunner
+
+        self._mock = mock
+        self._tmp = TemporaryDirectory()
+        holder: dict[str, Any] = {}
+
+        def build(**kwargs: object) -> Any:
+            kwargs["data_dir"] = self._tmp.name
+            app = NovaControlApplication(**kwargs)  # type: ignore[arg-type]
+            holder["app"] = app
+            return app
+
+        self._patchers = [
+            mock.patch("novacontrol.api.app.NovaControlApplication", side_effect=build),
+            mock.patch("novacontrol.application.LocalDesktopRunner", NoopDesktopRunner),
+            mock.patch("novacontrol.application.PlaywrightBrowserRunner", NoopBrowserRunner),
+        ]
+        for patcher in self._patchers:
+            patcher.start()
+        self._api_app = create_app()
+        self._nova = holder["app"]
+        self._nova.explore.page_reader = OfflinePageReader()
+        self._use_sources()
+        self._client = TestClient(self._api_app)
+        self._client.__enter__()
+
+    def tearDown(self) -> None:
+        self._client.__exit__(None, None, None)
+        for patcher in reversed(self._patchers):
+            patcher.stop()
+        self._tmp.cleanup()
+
+    def _use_sources(self, *rows: Any) -> None:
+        class _Empty:
+            async def search(self, query: str, *, limit: int = 6) -> tuple[Any, ...]:
+                return ()
+
+        class _Local:
+            async def search(self, query: str, *, limit: int = 6) -> tuple[Any, ...]:
+                return tuple(rows)[:limit]
+
+        self._nova.explore.search_provider = _Local()
+        self._nova.explore._wiki_provider = _Empty()
+
+    def _discover(self) -> str:
+        created = self._client.post(
+            "/business/opportunities",
+            json={
+                "title": "Invoice reminder automation",
+                "customer_problem": "Unpaid invoices go unchased for weeks",
+                "proposed_solution": "An automatic invoice reminder for small agencies",
+                "target_audience": "small agencies",
+                "industry": "SaaS",
+                "source_reference": "operator brief for application-path test",
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        return str(created.json()["id"])
+
+    def _research(self, opportunity_id: str) -> dict[str, Any]:
+        response = self._client.post(f"/business/opportunities/{opportunity_id}/research")
+        self.assertEqual(response.status_code, 200, response.text)
+        return dict(response.json())
+
+    def test_research_through_the_app_drafts_from_acquired_evidence(self) -> None:
+        from novacontrol.explore import ResearchSource
+
+        self._use_sources(
+            ResearchSource(
+                "Invoice reminder automation for small agencies", self.URL, self.PROBLEM
+            )
+        )
+        opportunity_id = self._discover()
+        body = self._research(opportunity_id)
+        self.assertEqual(body["provider"], "explore")
+        self.assertEqual(body["sources_added"], 1)
+        synthesis = body["synthesis"]
+        self.assertEqual(synthesis["status"], "draft")
+        self.assertIs(synthesis["external_call"], False)
+        self.assertIs(synthesis["opportunity_created"], False)
+        claim = synthesis["claims"][0]
+        self.assertEqual(claim["source_url"], self.URL)
+        self.assertEqual(claim["basis"], "explicit_statement")
+        self.assertEqual(claim["freshness"], "current")
+        self.assertIn("unpaid invoices go unchased", claim["problem_quote"])
+        self.assertIn("automatic invoice reminder", claim["solution_quote"])
+        self.assertIsNotNone(datetime.fromisoformat(claim["retrieved_at"]).tzinfo)
+        detail = self._client.get(f"/business/opportunities/{opportunity_id}").json()
+        self.assertEqual(detail["stage"], "evidence_collection")
+        self.assertFalse(detail.get("verdict"))
+        stored = detail["metadata"]["last_research_synthesis"]
+        self.assertEqual(stored["status"], "draft")
+        self.assertEqual(stored["claims"], 1)
+        evidence = detail["evidence"]
+        references = [row for row in evidence if (row.get("source") or {}).get("url") == self.URL]
+        self.assertEqual(len(references), 1)
+        self.assertEqual(references[0]["kind"], "other")
+        self.assertEqual(references[0]["quality"], "secondary")
+        self.assertEqual(references[0]["supplied_by"], "Explore")
+        self.assertIn("unpaid invoices go unchased", references[0]["claim"])
+        # The draft stays in metadata: it never becomes synthesis-quality evidence.
+        self.assertNotIn("synthesis", {row.get("quality") for row in evidence})
+        self.assertEqual(self._client.get("/business/status").json()["opportunities"], 1)
+
+    def test_research_through_the_app_refuses_weak_evidence(self) -> None:
+        from novacontrol.explore import ResearchSource
+
+        self._use_sources(
+            ResearchSource(
+                "Invoice reminder automation market note",
+                self.URL,
+                "Invoice reminder automation software is popular this year for small agencies.",
+            )
+        )
+        opportunity_id = self._discover()
+        body = self._research(opportunity_id)
+        self.assertEqual(body["synthesis"]["status"], "refused")
+        self.assertEqual(body["synthesis"]["claims"], [])
+        detail = self._client.get(f"/business/opportunities/{opportunity_id}").json()
+        self.assertEqual(detail["stage"], "evidence_collection")
+        self.assertFalse(detail.get("verdict"))
+        self.assertEqual(detail["metadata"]["last_research_synthesis"]["status"], "refused")
+        self.assertNotIn("synthesis", {row.get("quality") for row in detail["evidence"]})
+
+    def test_research_through_the_app_flags_conflicting_sources(self) -> None:
+        from novacontrol.explore import ResearchSource
+
+        self._use_sources(
+            ResearchSource(
+                "Invoice reminder automation for small agencies",
+                "https://example.com/invoice-study-a",
+                self.PROBLEM,
+            ),
+            ResearchSource(
+                "Invoice reminder automation alternatives for small agencies",
+                "https://example.com/invoice-study-b",
+                "The problem is that unpaid invoices go unchased for weeks in small agencies. "
+                "The proposed solution is a paid phone call service for small agencies.",
+            ),
+        )
+        opportunity_id = self._discover()
+        body = self._research(opportunity_id)
+        synthesis = body["synthesis"]
+        self.assertEqual(synthesis["status"], "conflicting")
+        urls = {claim["source_url"] for claim in synthesis["claims"]}
+        self.assertEqual(
+            urls, {"https://example.com/invoice-study-a", "https://example.com/invoice-study-b"}
+        )
+        detail = self._client.get(f"/business/opportunities/{opportunity_id}").json()
+        self.assertEqual(detail["stage"], "evidence_collection")
+        self.assertFalse(detail.get("verdict"))
+        self.assertNotIn("synthesis", {row.get("quality") for row in detail["evidence"]})
+
+    def test_research_through_the_app_does_not_fabricate_on_provider_failure(self) -> None:
+        class _Failing:
+            async def search(self, query: str, *, limit: int = 6) -> tuple[Any, ...]:
+                raise RuntimeError("search backend unavailable")
+
+        self._nova.explore.search_provider = _Failing()
+        opportunity_id = self._discover()
+        body = self._research(opportunity_id)
+        self.assertEqual(body["sources_added"], 0)
+        self.assertTrue(body["warnings"])
+        synthesis = body["synthesis"]
+        self.assertNotEqual(synthesis["status"], "draft")
+        self.assertEqual(synthesis["claims"], [])
+        detail = self._client.get(f"/business/opportunities/{opportunity_id}").json()
+        self.assertEqual(detail["stage"], "evidence_collection")
+        self.assertFalse(detail.get("verdict"))
+        self.assertEqual(
+            detail["metadata"]["last_research_synthesis"]["status"], synthesis["status"]
+        )
+        self.assertEqual(
+            [row for row in detail["evidence"] if row.get("supplied_by") == "Explore"], []
+        )
+
+
 __all__ = [
     "AgentIntegrationTests",
     "ApiTests",
+    "ApplicationResearchIntegrationTests",
     "DiscoveryAndEvidenceTests",
     "ExperimentTests",
     "FinancialTests",

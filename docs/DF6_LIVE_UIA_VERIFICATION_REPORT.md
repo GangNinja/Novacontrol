@@ -217,3 +217,88 @@ Not established, and unchanged by this pass:
 | Dedicated-session transport | **BLOCKED — `no_session_transport`** |
 | DF-6 | **PARTIAL** — UIA live-verification subcriterion met; the arbitrary-application requirement still needs the session milestone |
 | Group 1 | **NOT CLOSED** |
+
+## 10. Independent audit of commit `dc01bca` (2026-11-28, second pass)
+
+This section re-derives the milestone from the **committed** tree and the archived
+evidence, not from the previous report.
+
+### 10.1 Repository state
+
+| Item | Measured |
+| --- | --- |
+| branch / HEAD | `main` / `dc01bca` |
+| `origin/main` | `dc01bca` (`git branch -r --contains` lists `origin/main`; ahead/behind `0 0`) |
+| working tree | clean before the audit (no uncommitted changes) |
+| concurrent session | another session ran `tests/test_novamarket_*` in this tree (PIDs 12484, 8336) plus two `8011` preview servers; it finished before any test was run here. NovaMarket was not modified |
+
+### 10.2 Implementation audit (`src/novacontrol/desktop/uia.py`, 681 lines)
+
+| Requirement | Where | Status |
+| --- | --- | --- |
+| COM transport construction | `ComtypesUiaBackend._connect` — `comtypes.client.CreateObject(GUID, interface=IUIAutomation)` | present, typed, error recorded |
+| `verified_live` management | class attribute `verified_live = True` (line 473); `UiaAdapter.availability()` reads `getattr(backend, "verified_live", False)` | **correct**: the adapter never assumes liveness, it reports the backend's claim |
+| element resolution | `resolve()` — `ElementFromHandle` + `CreatePropertyCondition` on AutomationId or Name, `TreeScope_Descendants`, optional control-type filter | present |
+| process ownership | `_ownership_problem` — pid comparison first, with the real pids in the message | present |
+| top-level window ownership | `UiaElement.top_level_handle` (default 0) + `_ownership_problem` comparing `top_level_handle or window_handle` | present |
+| runtime-id revalidation | `UiaAdapter._perform` re-resolves immediately before the call and compares `runtime_id`; `_element` re-finds by runtime id | present |
+| `ValuePattern` | `read_value` / `set_value` + read-back comparison in the adapter | present |
+| `InvokePattern` | `invoke()`; note the adapter invokes **once** per call and there is no retry loop | present |
+| null COM pointer handling | `_patterns` `if pattern:`; `_pattern` `if not raw:` | present |
+| pattern capability detection | four pattern ids, exception per id, truthiness | present |
+| unsupported / disabled / missing / ambiguous / foreign refusals | `_perform` (`unsupported_capability`, `element_unavailable`, `stale_element`, `ambiguous_element`, `ownership_mismatch`) | present, kind-consistent |
+| no keyboard fallback | `UiaAdapter` has no input call at all; the controller path raises `PasteContainmentError` (probe check 14) | present by construction |
+| cleanup | probe-side: harness posts `WM_CLOSE` to its own window, waits, then terminates; `ComtypesUiaBackend` holds no global state | verified live (check C1) |
+
+### 10.3 The four reported corrections (plus the fifth found with them)
+
+| # | Correction | Verification |
+| --- | --- | --- |
+| 1 | child HWND vs top-level HWND | `top_level_handle` exists and is compared; `_describe` populates it via `_top_level_handle`; live check 3 passes with `element_hwnd 656540`, `top_level_handle 917814 == hwnd` |
+| 2 | null `GetCurrentPattern` pointer in `_patterns` | `if pattern:` (line 545); live check 4 reports `['ValuePattern']` only, check 13 reports `pnlCanvas` as `[]` |
+| 3 | null pointer in `_pattern` | `if not raw:` (line 663) with `RuntimeError` |
+| 4 | ancestry walk stopping at the desktop | `_top_level_handle` stops on `parent_handle == GetDesktopWindow()` (line 564) and on a 0 handle |
+| 5 | (found with them) re-acquisition searched from the element's own handle | `_element` uses `element.top_level_handle or element.window_handle` (line 639) |
+
+### 10.4 Regression coverage (7 tests, assertions read individually)
+
+`tests/test_df6_uia_live_defects.py`:
+
+1. `test_a_null_pattern_pointer_is_not_a_pattern` — a `ctypes.POINTER(c_void_p)()` (falsy, not `None`) yields `frozenset()`.
+2. `test_only_a_genuinely_acquired_pattern_is_reported` — one supplied pattern yields exactly `{"ValuePattern"}`.
+3. `test_a_null_pattern_makes_the_operation_refused` — `_pattern` raises `RuntimeError("… no longer exposes ValuePattern")`; asserts the message and fails if no raise.
+4. `test_an_element_inside_the_bound_window_is_not_foreign` — child `window_handle` 393522 with `top_level_handle` = bound window → `""`.
+5. `test_an_element_in_another_window_is_foreign_even_in_the_same_process` — same pid, different top-level → "not the bound window".
+6. `test_a_backend_that_models_whole_windows_still_checks_ownership` — `top_level_handle == 0` falls back to `window_handle` (the simulated backend's contract), and a mismatched one is refused.
+7. `test_reacquisition_searches_the_top_level_window` — `_element` calls `ElementFromHandle(999)`, not the child handle `555`, and returns the found element.
+
+These are unit tests over the transport seam with a fake module/collection; the live
+behaviour they pin is evidenced by the archived run (mock vs live is stated, not
+blurred).
+
+### 10.5 Archived evidence, re-hashed
+
+| Artifact | sha256 | Content check |
+| --- | --- | --- |
+| `docs/evidence/df6_uia_live_20261128/evidence_final.json` | `015db0bccb42fcd6f770f6e2b29bea6433ab97156bb7787ee7a580db2ce0d0ee` | `passed: 23`, `failed: 0`; 3 INFO rows (K0/R0/R3); `keyboard` = `{probe_keys 0, probe_mouse 0, tick_before == tick_after 29105109}`; `cleanup` = `{process_exited true, window_still_open false}`; `adapter_availability.verified_live = true` |
+| `…/evidence_run4_first_all_pass.json` | `e67e3e9f8bc83484497738cb1c7e1a680bae52566e874bbeb58466bc10c7b713` | first all-pass run |
+| `…/probe_state_final.jsonl` | `301152352ef72ffde8a8495cb5fe2b8b063afc049b8cb891d3874a9c238fd8d6` | `ready` → `text` (`hello from the UIA transport`) → `apply` (`clicks 1`, `applied` set) → `closed`; `keys 0`/`mouse 0` on every row |
+| preserved crash evidence | `2dfb0a4e18ecf0c50916e107e75fd91c8d3c47bb2d46413719f2e58d0e31cf34` | unchanged |
+
+Nothing in the archive was regenerated or rewritten during this audit.
+
+### 10.6 Per-component conclusion
+
+| Component | Result | Basis |
+| --- | --- | --- |
+| UIA live COM construction | **PASS** | archived `availability.available = true` + `R3a` |
+| Standard-control live operation | **PASS** | checks 1–5, 8a |
+| `ValuePattern` | **PASS** | check 6 + read-back |
+| `InvokePattern` | **PASS** | checks 7, 8b, 8c |
+| Refusal behaviour | **PASS (6/6)** | checks 9–14 |
+| Input containment | **PASS** | K1/K2/K3 + probe JSONL |
+| Cleanup | **PASS** | C1 + `closed` event |
+| Regression coverage | **PASS (7 tests), unit-level** | §10.4 |
+
+This does not extend to arbitrary applications or to a dedicated session, and the
+audit did not create any new live evidence.

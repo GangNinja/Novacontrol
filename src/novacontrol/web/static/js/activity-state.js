@@ -476,7 +476,11 @@
         local: true,
         priority: meta.priority || 2,
         taskId: meta.taskId || "",
+        correlationId: meta.correlationId || "",
       });
+      // Which family this local activity belongs to, so a later run of the same
+      // family can supersede it (and never a sibling family's).
+      activity.family = meta.family || "";
       activities.set(id, activity);
       publish();
       return activity;
@@ -498,12 +502,33 @@
 
   function runStart(type, options = {}) {
     const family = String(type || "request");
-    const id = `local:${family}:${++localSeq}`;
+    // A run that knows its correlation id IS that activity. The server echoes the
+    // id on every progress frame, so keying the local activity by it lets this
+    // page's own frames update — and later settle — the entry it already shows.
+    // Minting a private id instead made each frame create a second, FOREIGN
+    // "working" activity that no local result could ever close, so the face kept
+    // reporting an operation that had already finished.
+    const supplied = typeof options.correlationId === "string" ? options.correlationId.trim() : "";
+    const id = supplied || `local:${family}:${++localSeq}`;
     localRuns.set(id, { type: family, startedAt: now() });
     const label = family === "explore" ? "Starting research" : family === "command" ? "Preparing action" : "Thinking";
     const description = clampText(options.loadingText || "The request is being processed.", 220);
     const scopes = family === "explore" ? ["main", "explore"] : ["main", "task"];
-    upsertLocal(id, family === "explore" ? "searching" : family === "command" ? "working" : "thinking", label, description, scopes, { local: true });
+    // A new run of the same family supersedes an older local activity of that
+    // family that never reached a terminal state — typically a plan left
+    // "waiting" once the operator approved and executed it. It has already left
+    // localRuns (its result was reported), so the scan is over the ACTIVITIES:
+    // left open, a waiting activity outlives the newer result (terminal ones
+    // fade, waiting ones do not) and the view falls back to it, showing a plan
+    // that no longer exists. Genuine gates survive: this only fires when a newer
+    // run of the same family actually starts.
+    for (const [otherId, other] of Array.from(activities)) {
+      if (otherId === id) continue;
+      if (!other || !other.local || other.terminal) continue;
+      if (other.family !== family) continue;
+      finishLocal(otherId, "completed", "Replaced", "A newer request replaced this one.", Array.from(other.scopes || ["main"]));
+    }
+    upsertLocal(id, family === "explore" ? "searching" : family === "command" ? "working" : "thinking", label, description, scopes, { local: true, family, correlationId: id });
     lastPublished.delete("main");
     lastPublished.delete(scopes[1]);
     publish(true);
@@ -666,6 +691,32 @@
     if (changed) publish(true);
   }
 
+  /* A read-only, ordered view of the REAL activities this adapter has seen.
+   * The companion workspace renders this; it is not a second activity store
+   * and it never invents an entry. Terminal/idle defaults are excluded. */
+  function snapshot() {
+    return [...activities.values()]
+      .filter((activity) => activity && activity.state !== "idle")
+      .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0))
+      .slice(0, MAX_ACTIVITIES)
+      .map((activity) => ({
+        id: activity.id,
+        state: activity.state,
+        label: activity.label,
+        description: activity.description,
+        source: activity.source,
+        status: activity.status,
+        taskId: activity.taskId,
+        sessionId: activity.sessionId,
+        correlationId: activity.correlationId,
+        local: activity.local,
+        terminal: activity.terminal,
+        stale: activity.stale,
+        startedAt: activity.startedAt,
+        updatedAt: activity.updatedAt,
+      }));
+  }
+
   function reset() {
     activities.clear();
     localRuns.clear();
@@ -703,6 +754,7 @@
       const view = viewFor(scope);
       return { ...view, scopes: view.scopes instanceof Set ? [...view.scopes] : view.scopes };
     },
+    snapshot,
     getScopes() {
       return SCOPES.reduce((acc, scope) => {
         acc[scope] = this.getState(scope);

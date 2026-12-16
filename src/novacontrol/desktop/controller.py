@@ -5,11 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import ctypes
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import UTC, datetime
 import os
-from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -17,6 +13,10 @@ import sys
 import time
 import urllib.parse
 import webbrowser
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PureWindowsPath
 from typing import Any, Protocol, runtime_checkable
 
 from novacontrol.core.audit import AutomationAuditLog, InMemoryAutomationAuditLog
@@ -33,15 +33,6 @@ from novacontrol.desktop.capture import (
     looks_like_png,
     oneshot_capture_script,
 )
-from novacontrol.desktop.input import (
-    InputGuard,
-    InputStop,
-    MouseButton,
-    WindowGeometry,
-    mouse_flags,
-    validate_input_target,
-    vk_for_key,
-)
 from novacontrol.desktop.clipboard import (
     ClipboardSnapshot,
     ClipboardStatus,
@@ -56,13 +47,15 @@ from novacontrol.desktop.containment import (
     compare_integrity,
     residual_risk_notes,
 )
-from novacontrol.desktop.uia import (
-    ComtypesUiaBackend,
-    UiaAdapter,
-    UiaBackend,
-    UiaTarget,
+from novacontrol.desktop.input import (
+    InputGuard,
+    InputStop,
+    MouseButton,
+    WindowGeometry,
+    mouse_flags,
+    validate_input_target,
+    vk_for_key,
 )
-from novacontrol.intelligence.messaging import parse_message_request
 from novacontrol.desktop.models import (
     DesktopAction,
     DesktopActionResult,
@@ -70,7 +63,19 @@ from novacontrol.desktop.models import (
     DesktopActionType,
     DesktopWorkflow,
 )
-
+from novacontrol.desktop.uia import (
+    ComtypesUiaBackend,
+    UiaAdapter,
+    UiaBackend,
+    UiaDiscoveryRequest,
+    UiaOperation,
+    UiaTarget,
+)
+from novacontrol.intelligence.control_target import (
+    ControlRequest,
+    parse_control_request,
+)
+from novacontrol.intelligence.messaging import parse_message_request
 
 #: Wall-clock slack for the freshness window. A filesystem may record a write a
 #: fraction of a millisecond BEHIND the clock the request was stamped with
@@ -118,6 +123,10 @@ class DesktopStep:
     app: str = ""
     # Mail only: the subject line, when the sentence named one.
     subject: str = ""
+    # The typed discovery request this step carries (None for every other
+    # kind). It holds NO window identity on purpose: which window may be
+    # inspected is decided at execution from what the runner observes.
+    control: ControlRequest | None = None
 
     def describe(self) -> str:
         if self.kind == "open":
@@ -146,6 +155,8 @@ class DesktopStep:
             app = self.app or _DEFAULT_MESSAGE_APP
             subject = f" with subject '{self.subject}'" if self.subject else ""
             return f"Send a {app} message to '{self.target}'{subject} (sends immediately)"
+        if self.kind == "discover":
+            return _describe_control_request(self.control)
         if self.kind == "execute":
             return f"Execute: {self.target}"
         return f"Run {self.kind}"
@@ -178,6 +189,8 @@ class DesktopStep:
             return controller.plan_compose_message(
                 self.target, self.text, app=self.app or _DEFAULT_MESSAGE_APP, subject=self.subject
             )
+        if self.kind == "discover":
+            return controller.plan_uia_discover(self.control)
         if self.kind == "execute":
             return controller.plan_execute_script(self.target)
         raise ValueError(f"Unknown desktop step kind: {self.kind}")
@@ -291,6 +304,46 @@ def _strip_command_punctuation(text: str) -> str:
     return re.sub(r"^[\s.,!?;:]+", "", re.sub(r"[\s.,!?;:]+$", "", text.strip()))
 
 
+def _describe_control_request(request: ControlRequest | None) -> str:
+    """One human line for a discovery step — inspection, never an action."""
+    if request is None:
+        return "Find a control (inspection only; no input is sent)"
+    label = request.name or request.automation_id or request.control_type or "control"
+    typed = f" ({request.control_type})" if request.control_type else ""
+    where = f" in the {request.context[0]} dialog" if request.context else ""
+    note = (
+        "inspection only; the requested action is a separate, separately approved step"
+        if request.action_requested
+        else "inspection only; no input is sent"
+    )
+    return f"Find '{label}'{typed}{where} — {note}"
+
+
+def _parse_discovery_step(fragment: str) -> DesktopStep | None:
+    """Read a "find THIS control" clause, or None.
+
+    The sentence reader is the shared language layer's
+    (``intelligence.control_target``); this function only adds the two
+    JARVIS-specific boundaries: a search phrasal ("search for ...") always
+    keeps its existing search path, and a discovery must NAME a control
+    (a selector) to be claimed here. A vague "find a button" without a
+    name stays a search rather than becoming an inspection of the whole
+    foreground window.
+    """
+    text = fragment.strip()
+    if not text or re.match(r"^(?:search|google|look up|browse)\b", text, re.IGNORECASE):
+        return None
+    request = parse_control_request(text)
+    if request is None or not request.has_selector:
+        return None
+    return DesktopStep(
+        kind="discover",
+        target=request.name or request.automation_id,
+        text=text,
+        control=request,
+    )
+
+
 def parse_desktop_command(command: str) -> list[DesktopStep]:
     """Parse a natural language JARVIS command into typed steps.
 
@@ -309,6 +362,10 @@ def parse_desktop_command(command: str) -> list[DesktopStep]:
         "close chrome" -> [stop 'chrome']  (a named app to close)
     """
     lower = _strip_command_punctuation(command).lower()
+    # The ORIGINAL-case text travels beside the lowered text: a control's
+    # accessible name is case-sensitive evidence ("Save" is the label), and
+    # the discovery reader must see the words as the user typed them.
+    original = _strip_command_punctuation(command)
     steps: list[DesktopStep] = []
 
     # 'stop that' / 'stop' / 'close it' — cancel the last launched app. Handled
@@ -326,17 +383,28 @@ def parse_desktop_command(command: str) -> list[DesktopStep]:
     # is re-merged into the previous fragment, so payloads containing 'and'
     # survive while real chains ('type hello world and press enter') split.
     fragments = re.split(r"\s+and\s+", lower)
+    original_fragments = re.split(r"\s+and\s+", original, flags=re.IGNORECASE)
     merged: list[str] = []
+    merged_original: list[str] = []
     verb_prefix = re.compile(
         r"^(?:type|write|enter|input|put|text|message|dm|send|post|msg|mail|email|compose|draft|press|hit|click|tap|search|google|look up|find|browse|open|launch|start|run|go|stop|switch|take|capture|screenshot)\b"
     )
-    for fragment in fragments:
+    for index, fragment in enumerate(fragments):
+        source = (
+            original_fragments[index].strip()
+            if index < len(original_fragments)
+            else fragment.strip()
+        )
         if merged and not verb_prefix.match(fragment.strip()):
             merged[-1] = f"{merged[-1]} and {fragment}"
+            merged_original[-1] = f"{merged_original[-1]} and {source}"
         else:
             merged.append(fragment.strip())
+            merged_original.append(source)
     main_part = merged[0] if merged else lower
     rest_parts = merged[1:]
+    main_original = merged_original[0] if merged_original else original
+    rest_originals = merged_original[1:]
 
     # --- Main action ---
     folder_match = re.match(r"(?:open|show|go to|explore)\s+(?:folder|directory|dir|file explorer)\s+(.+)", main_part)
@@ -385,10 +453,15 @@ def parse_desktop_command(command: str) -> list[DesktopStep]:
     elif loose_folder:
         steps.append(DesktopStep(kind="open_folder", target=loose_folder))
     else:
+        # A request to FIND one control is an inspection, not a search: it is
+        # claimed BEFORE the search branch below reads "find ..." as a query.
+        main_discovery = _parse_discovery_step(main_original)
         # Standalone screenshot: 'take a screenshot', 'capture my screen',
         # bare 'screenshot'.
         main_message = _parse_message_step(main_part)
-        if main_message is not None:
+        if main_discovery is not None:
+            steps.append(main_discovery)
+        elif main_message is not None:
             steps.append(main_message)
         elif re.search(
             r"(?:\bscreenshot\b|\b(?:take|capture|grab|snip)\b.*\bscreen\b|\bscreen(?:shot|capture|cap)\b)",
@@ -431,7 +504,12 @@ def parse_desktop_command(command: str) -> list[DesktopStep]:
     for prior in steps:
         if prior.kind == "open":
             last_app = prior.target
-    for second_part in rest_parts:
+    for second_index, second_part in enumerate(rest_parts):
+        second_original = (
+            rest_originals[second_index]
+            if second_index < len(rest_originals)
+            else second_part
+        )
         press_match = re.match(r"(?:press|hit|click|tap)\s+(.+)", second_part)
         type_match = re.match(r"(?:type|write|enter|input|put)\s+[\"']?(.+?)[\"']?\s*$", second_part)
         # The fragment drafts in the app this chain already opened (or the one
@@ -495,10 +573,13 @@ def parse_desktop_command(command: str) -> list[DesktopStep]:
                 else:
                     steps.append(DesktopStep(kind="click", text=f"play {game}".strip()))
         else:
+            second_discovery = _parse_discovery_step(second_original)
             search_match = re.match(
                 r"(?:search|google|look up|find|browse)\s+(?:for\s+)?(.+)", second_part
             )
-            if search_match:
+            if second_discovery is not None:
+                steps.append(second_discovery)
+            elif search_match:
                 query = search_match.group(1).strip()
                 if last_app and last_app.strip().lower() not in _BROWSER_LAUNCH_NAMES:
                     # The chain already opened an app: "search X" is that app's
@@ -541,6 +622,20 @@ class VerificationError(RuntimeError):
     """
 
 
+class TargetingError(VerificationError):
+    """An input step refused because its bound window was not the destination.
+
+    Carries the structured record (expected/observed identity, zero input
+    events) so a caller reports WHY nothing was typed or pressed instead of a
+    bare error string. Deliberately a :class:`VerificationError`: an action
+    whose target could not be confirmed did not complete.
+    """
+
+    def __init__(self, message: str, record: Mapping[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.dispatch_record = dict(record or {})
+
+
 class PasteContainmentError(VerificationError, ContainmentError):
     """A paste that was refused or aborted, carrying where its events went.
 
@@ -549,6 +644,22 @@ class PasteContainmentError(VerificationError, ContainmentError):
     record). Both matter: callers catch the first, M2.8 reads the second, and a
     failed attempt that reported no destination is exactly the evidence gap
     DF-6 was failed on.
+    """
+
+    def __init__(self, message: str, record: Mapping[str, Any] | None = None) -> None:
+        ContainmentError.__init__(self, message, record)
+
+
+class UiaContainmentError(VerificationError, ContainmentError):
+    """An element-scoped UIA operation that was refused, with its evidence.
+
+    Carries the two bases :class:`PasteContainmentError` carries, for the same
+    reasons: an action whose effect was not confirmed is a
+    :class:`VerificationError`, and the refusal record (``containment: uia``,
+    the bound element, the refusal code) must survive for the ledger. It is a
+    separate class because it is not a paste: ``UIA_*`` actions never touch the
+    keyboard or the clipboard, so a caller must not read this as a paste that
+    went out (or could have).
     """
 
     def __init__(self, message: str, record: Mapping[str, Any] | None = None) -> None:
@@ -1327,7 +1438,11 @@ class LocalDesktopRunner:
         if action.type is DesktopActionType.SYSTEM_INFO:
             return await self._system_info()
         if action.type is DesktopActionType.KEYBOARD_SHORTCUT:
-            return await self._keyboard_shortcut(action.target)
+            return await self._keyboard_shortcut(
+                action.target,
+                expect_handle=int(action.parameters.get("expect_handle", 0) or 0),
+                expect_pid=int(action.parameters.get("expect_pid", 0) or 0),
+            )
         if action.type is DesktopActionType.TYPE_TEXT:
             return await self._type_text(
                 action.target,
@@ -1337,6 +1452,30 @@ class LocalDesktopRunner:
                 expect_pid=int(action.parameters.get("expect_pid", 0) or 0),
                 profile=_containment_profile(action.parameters.get("containment")),
                 uia_target=_uia_target_from(action.parameters),
+            )
+        # Element-scoped UI Automation (DF-6). These name ONE control and use its
+        # own automation pattern, so there is no keyboard or mouse event in the
+        # step at all. The refusal path is the whole point: an unsupported
+        # control is reported by name, never typed into.
+        if action.type is DesktopActionType.UIA_DISCOVER:
+            return await self._uia_discover(action.parameters)
+        if action.type is DesktopActionType.UIA_SET_VALUE:
+            return await self._uia_action(
+                UiaOperation.SET_VALUE,
+                _uia_target_from(action.parameters),
+                text=str(action.parameters.get("text", action.target)),
+            )
+        if action.type is DesktopActionType.UIA_INVOKE:
+            return await self._uia_action(
+                UiaOperation.INVOKE, _uia_target_from(action.parameters)
+            )
+        if action.type is DesktopActionType.UIA_SELECT:
+            return await self._uia_action(
+                UiaOperation.SELECT, _uia_target_from(action.parameters)
+            )
+        if action.type is DesktopActionType.UIA_TOGGLE:
+            return await self._uia_action(
+                UiaOperation.TOGGLE, _uia_target_from(action.parameters)
             )
         if action.type is DesktopActionType.OPEN_FOLDER:
             return await self._open_folder(action.target)
@@ -1354,10 +1493,16 @@ class LocalDesktopRunner:
         # A launch must be verified as a NEW window. Matching any pre-existing
         # window whose title contains the app name is how "open notepad" once
         # typed into an unrelated document that was already open.
-        baseline = set(await self._window_lines() or [])
+        records = await self._window_records()
+        baseline_handles = {record["handle"] for record in records} if records is not None else set()
+        baseline_lines = set() if records is not None else set(await self._window_lines() or [])
         pid = await self._launch_open(target)
         verified = await self._wait_for_window(
-            target, resolved=resolved, exclude_lines=baseline
+            target,
+            resolved=resolved,
+            exclude_lines=baseline_lines,
+            identify=True,
+            exclude_handles=baseline_handles,
         )
         output: dict[str, Any] = {"adapter": "local-desktop", "pid": pid, "target": target, "resolved": resolved}
         if verified is None:
@@ -1368,6 +1513,12 @@ class LocalDesktopRunner:
         elif verified:
             output["verified"] = True
             output["window"] = verified["window"]
+            identity = Identity.of(verified.get("handle"), verified.get("pid"))
+            if identity is not None:
+                # The launched window's identity travels with the result so the
+                # workflow can bind every later input step to THIS window.
+                output["window_handle"] = identity.handle
+                output["window_pid"] = identity.pid
             output["verification"] = f"Window appeared: {verified['window']}"
         else:
             raise VerificationError(
@@ -1505,6 +1656,41 @@ class LocalDesktopRunner:
             return [line for line in out.splitlines() if "|" in line]
         except Exception:
             return None
+
+    async def _window_records(self) -> list[dict[str, Any]] | None:
+        """Visible windows with pid/handle/title from ONE coherent probe.
+
+        The title-only seam above cannot tell a new window from a pre-existing
+        one with the same title (two Git CMD windows are identical as strings),
+        and cannot bind input to a live window. This identity-bearing view is a
+        single call so the snapshot cannot mix two moments.
+        """
+        if not sys.platform.startswith("win"):
+            return None
+        script = (
+            "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } "
+            "| ForEach-Object { $_.ProcessName + '|' + $_.Id + '|' "
+            "+ $_.MainWindowHandle + '|' + $_.MainWindowTitle }"
+        )
+        try:
+            out = await self._powershell(script, timeout=5)
+        except Exception:
+            return None
+        records: list[dict[str, Any]] = []
+        for line in out.splitlines():
+            name, pid_text, handle_text, title = (line.split("|", 3) + [""] * 4)[:4]
+            identity = Identity.of(handle_text.strip(), pid_text.strip())
+            if identity is None:
+                continue
+            records.append(
+                {
+                    "name": name.strip(),
+                    "title": title.strip(),
+                    "handle": identity.handle,
+                    "pid": identity.pid,
+                }
+            )
+        return records
 
     async def capture_screen(
         self, save_path: str = "screenshot.png", *, thumbnail: bool = False
@@ -1921,24 +2107,45 @@ class LocalDesktopRunner:
         resolved: str | None = None,
         timeout_seconds: float = 8.0,
         exclude_lines: set[str] | None = None,
+        identify: bool = False,
+        exclude_handles: set[int] | None = None,
     ) -> dict[str, Any] | None:
         """Poll for a visible window matching the target (or its resolved form).
 
         Returns a dict with the matched title when found, an empty dict when the probe ran
-        but nothing appeared, and None when the probe is unavailable.
+        but nothing appeared, and None when the probe is unavailable. With
+        ``identify`` the match also carries the live handle/pid, and pre-existing
+        windows are excluded by HANDLE (a reused title cannot hide a new window).
         """
         stems = _window_stems(target, resolved)
         deadline = time.monotonic() + timeout_seconds
         while True:
-            lines = await self._window_lines()
-            if lines is None:
-                return None
-            for line in lines:
-                if exclude_lines and line in exclude_lines:
-                    continue
-                name, sep, title = line.partition("|")
-                if any(_window_matches(name, title if sep else "", stem) for stem in stems):
-                    return {"window": (title if sep else name).strip()}
+            if identify:
+                records = await self._window_records()
+                if records is None:
+                    return None
+                for record in records:
+                    if exclude_handles and record["handle"] in exclude_handles:
+                        continue
+                    if any(
+                        _window_matches(record["name"], record["title"], stem)
+                        for stem in stems
+                    ):
+                        return {
+                            "window": record["title"],
+                            "handle": record["handle"],
+                            "pid": record["pid"],
+                        }
+            else:
+                lines = await self._window_lines()
+                if lines is None:
+                    return None
+                for line in lines:
+                    if exclude_lines and line in exclude_lines:
+                        continue
+                    name, sep, title = line.partition("|")
+                    if any(_window_matches(name, title if sep else "", stem) for stem in stems):
+                        return {"window": (title if sep else name).strip()}
             if time.monotonic() >= deadline:
                 return {}
             await asyncio.sleep(0.5)
@@ -2048,6 +2255,21 @@ class LocalDesktopRunner:
             return await self._type_text_uia(text, target=uia_target)
         if self._uses_windows_type_paste():
             bound = Identity.of(expect_handle, expect_pid)
+            if bound is not None:
+                # Give the bound window its focus back before the guarded paste;
+                # if it cannot be confirmed, GatedChord refuses below. A probe
+                # that cannot answer is left to the guard, not treated as a match.
+                try:
+                    misplaced = await self._foreground_identity() != bound
+                except Exception:
+                    # A probe that cannot answer is not a match: try to focus the
+                    # bound window, and let the guarded chord refuse if it fails.
+                    misplaced = True
+                if misplaced:
+                    try:
+                        await self._focus_identity(bound)
+                    except Exception:
+                        pass
             try:
                 staged_attempt = await self._stage_and_paste_windows(text, bound=bound)
             except PasteContainmentError as exc:
@@ -2309,6 +2531,179 @@ class LocalDesktopRunner:
             },
         }
 
+    async def _discovery_scope(
+        self, parameters: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], str, Identity | None]:
+        """The window a discovery may inspect, from OBSERVATION, not a plan.
+
+        ``resolve_window=observed`` is the door an approved JARVIS plan uses:
+        its criteria travel, but any handle/pid it carries is DROPPED and the
+        inspected window is the one this runner observes as focused now. The
+        other door (an engine that already holds an observed binding) keeps
+        its own pair — that caller is responsible for having observed it.
+
+        No binding means a refusal: discovery is scoped to ONE window, never
+        to "the desktop", and an unobserved window would be a guess.
+        """
+        requested = str(parameters.get("resolve_window") or "").strip().lower()
+        if requested != "observed":
+            return dict(parameters), "caller", None
+        scoped = {
+            key: value
+            for key, value in parameters.items()
+            if key not in {"window_handle", "window_pid", "expect_handle", "expect_pid"}
+        }
+        try:
+            binding = await self._foreground_identity()
+        except Exception as exc:  # an unreadable observer is not a window
+            binding = None
+            detail = f"The focused window could not be observed ({type(exc).__name__})."
+        else:
+            detail = "No window is observed as focused, so nothing may be inspected."
+        if binding is None:
+            raise UiaContainmentError(
+                f"UI Automation discovery was not attempted: {detail}",
+                {
+                    "action": "discover",
+                    "containment": ContainmentProfile.UIA.value,
+                    "guaranteed": True,
+                    "keyboard_events": 0,
+                    "bound_identity": None,
+                    "binding_source": "observed_foreground",
+                    "discovery": {
+                        "outcome": "unavailable",
+                        "detail": detail,
+                        "keyboard_events": 0,
+                    },
+                },
+            )
+        scoped["window_handle"] = binding.handle
+        scoped["window_pid"] = binding.pid
+        return scoped, "observed_foreground", binding
+
+    async def _uia_discover(self, parameters: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Resolve one control from a typed description, or refuse.
+
+        Read-only, and still an action: it travels through the approval,
+        permission and audit layers like every other desktop action. A result
+        that is not a unique match RAISES — a caller must never receive a
+        payload it could mistake for a usable target, and an ambiguous match
+        must not be silently narrowed.
+        """
+        adapter = self._uia_adapter()
+        scoped, binding_source, observed = await self._discovery_scope(parameters)
+        request = UiaDiscoveryRequest.from_parameters(scoped)
+        discovery = await adapter.discover(request)
+        payload = discovery.to_dict()
+        payload["binding_source"] = binding_source
+        payload["observed_binding"] = observed.to_list() if observed is not None else None
+        if not discovery.ok:
+            raise UiaContainmentError(
+                f"UI Automation discovery did not resolve one control "
+                f"({discovery.outcome.value}): {discovery.detail}",
+                {
+                    "action": "discover",
+                    "containment": ContainmentProfile.UIA.value,
+                    "guaranteed": True,
+                    "keyboard_events": 0,
+                    "bound_identity": [request.window_handle, request.window_pid],
+                    "binding_source": binding_source,
+                    "discovery": payload,
+                },
+            )
+        chosen = discovery.chosen.element if discovery.chosen is not None else None
+        return {
+            "adapter": "local-desktop",
+            "action": "uia_discover",
+            "containment": ContainmentProfile.UIA.value,
+            "guaranteed": True,
+            "keyboard_events": 0,
+            "bound_identity": [request.window_handle, request.window_pid],
+            "binding_source": binding_source,
+            "verified": True,
+            "discovery": payload,
+            "action_parameters": discovery.action_parameters(),
+            "uia": {
+                "operation": "discover",
+                "element": chosen.to_dict() if chosen is not None else None,
+            },
+        }
+
+    async def _uia_action(
+        self,
+        operation: UiaOperation,
+        target: UiaTarget | None,
+        *,
+        text: str = "",
+    ) -> Mapping[str, Any]:
+        """Run one element-scoped UIA operation — never a keyboard fallback.
+
+        This is the action-layer door into the live-verified UIA transport. A
+        target that names no control, an unavailable backend and a control that
+        does not expose the required pattern are all refusals: a caller that
+        asked for ``uia_*`` asked for guaranteed containment, so it is told when
+        that is not available instead of being silently handed a paste.
+        """
+        adapter = self._uia_adapter()
+        availability = adapter.availability()
+        bound = [target.window_handle, target.window_pid] if target is not None else None
+        if target is None or not availability.get("available"):
+            detail = (
+                "the target names no automation element"
+                if target is None
+                else str(availability.get("detail") or "UI Automation is unavailable")
+            )
+            raise UiaContainmentError(
+                f"UI Automation {operation.value} was not attempted: {detail}.",
+                {
+                    "action": operation.value,
+                    "containment": ContainmentProfile.UIA.value,
+                    "guaranteed": True,
+                    "keyboard_events": 0,
+                    "bound_identity": bound,
+                    "uia": availability,
+                },
+            )
+        if operation is UiaOperation.SET_VALUE:
+            result = await adapter.set_text(target, text)
+        elif operation is UiaOperation.INVOKE:
+            result = await adapter.invoke(target)
+        elif operation is UiaOperation.SELECT:
+            result = await adapter.select(target)
+        else:
+            result = await adapter.toggle(target)
+        payload = result.to_dict()
+        observed = (
+            [result.element.get("window_handle"), result.element.get("pid")]
+            if result.element is not None
+            else None
+        )
+        if not result.ok:
+            raise UiaContainmentError(
+                f"UI Automation refused {operation.value} "
+                f"({payload.get('refusal')}): {result.detail}",
+                {
+                    "action": operation.value,
+                    "containment": ContainmentProfile.UIA.value,
+                    "guaranteed": True,
+                    "keyboard_events": result.keyboard_events,
+                    "bound_identity": bound,
+                    "destination_identity": observed,
+                    "uia": payload,
+                },
+            )
+        return {
+            "adapter": "local-desktop",
+            "action": operation.value,
+            "containment": ContainmentProfile.UIA.value,
+            "guaranteed": True,
+            "keyboard_events": 0,
+            "bound_identity": bound,
+            "destination_identity": observed,
+            "verified": True,
+            "uia": payload,
+        }
+
     async def _stage_and_paste_windows(
         self, text: str, *, bound: Identity | None = None
     ) -> dict[str, Any]:
@@ -2371,6 +2766,45 @@ class LocalDesktopRunner:
         if geometry is None:
             return None
         return Identity.of(geometry.handle, geometry.pid)
+
+    async def _focus_identity(self, bound: Identity) -> bool:
+        """Bring the BOUND window forward by handle, then confirm it got there.
+
+        A launch normally puts its window in front, but another window can take
+        focus in between (observed live on 2026-12-06: the freshly opened Git
+        CMD lost the foreground to an older window before the paste). Focusing
+        the bound handle is not a fallback to "whatever is in front": it targets
+        exactly the identity the workflow resolved, and the caller still refuses
+        when the confirmation afterwards fails.
+        """
+        if not sys.platform.startswith("win"):
+            return False
+        user32 = _windows_user32()
+        if user32 is None:
+            return False
+        try:
+            handle = int(bound.handle)
+            if not user32.IsWindow(handle):
+                return False
+            # A handle can be reused after its window closed; focus only when the
+            # window still belongs to the bound process, never a recycled handle.
+            owner = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+            if int(owner.value) != int(bound.pid):
+                return False
+            if user32.IsIconic(handle):
+                user32.ShowWindow(handle, 9)  # SW_RESTORE
+            # The shell's own "bring this forward" entry point is accepted from
+            # a background process, which is what a plan run from the server is;
+            # SetForegroundWindow alone is refused by the foreground lock.
+            user32.SwitchToThisWindow(handle, True)
+            if int(user32.GetForegroundWindow()) == handle:
+                return True
+            user32.SetForegroundWindow(handle)
+        except Exception:
+            return False
+        await asyncio.sleep(0.15)
+        return await self._foreground_identity() == bound
 
     def _integrity_gate(
         self, bound: Identity | None
@@ -2581,7 +3015,17 @@ class LocalDesktopRunner:
         focus = await self._focus_window(app)
         if not focus.get("focused"):
             return False, f"could not confirm {app.title()} in the foreground, so nothing was sent"
-        await self._keyboard_shortcut(shortcut)
+        # The title check above proves WHICH app; the foreground identity that
+        # _focus_window read proves WHICH window, so the send shortcut cannot
+        # land in a same-titled window owned by another process.
+        bound_handle = int(focus.get("handle") or 0)
+        bound_pid = int(focus.get("pid") or 0)
+        if bound_handle and bound_pid:
+            await self._keyboard_shortcut(
+                shortcut, expect_handle=bound_handle, expect_pid=bound_pid
+            )
+        else:
+            await self._keyboard_shortcut(shortcut)
         await asyncio.sleep(0.4)
         return True, f"pressed {shortcut} to send"
 
@@ -2711,7 +3155,14 @@ class LocalDesktopRunner:
         for attempt in range(3):
             title = _activate_window(stem)
             if title:
-                return {"focused": True, "target": target, "window": title}
+                identity = await self._foreground_identity()
+                return {
+                    "focused": True,
+                    "target": target,
+                    "window": title,
+                    "handle": identity.handle if identity is not None else 0,
+                    "pid": identity.pid if identity is not None else 0,
+                }
             if attempt < 2:
                 await asyncio.sleep(0.35)
         # Fallback: the shell's AppActivate, verified the same way.
@@ -2732,7 +3183,14 @@ class LocalDesktopRunner:
             out = ""
         foreground = _foreground_title()
         focused = "FOCUSED" in out and bool(foreground) and stem.lower() in foreground.lower()
-        return {"focused": focused, "target": target, "window": foreground}
+        identity = await self._foreground_identity() if focused else None
+        return {
+            "focused": focused,
+            "target": target,
+            "window": foreground,
+            "handle": identity.handle if identity is not None else 0,
+            "pid": identity.pid if identity is not None else 0,
+        }
 
     @staticmethod
     def _recipient_for(app: str, recipient: str) -> str:
@@ -3599,19 +4057,51 @@ class LocalDesktopRunner:
             info["note"] = "psutil not installed; limited system info available"
         return info
 
-    async def _keyboard_shortcut(self, shortcut: str) -> Mapping[str, Any]:
+    async def _keyboard_shortcut(
+        self,
+        shortcut: str,
+        *,
+        expect_handle: int = 0,
+        expect_pid: int = 0,
+    ) -> Mapping[str, Any]:
         """Press a key combination through the guarded input path.
 
         Modifiers are pressed first and released last. The guard's context
         manager releases every still-held key on an exception or a concurrent
         stop, which is what prevents a failed ``ctrl+shift+s`` from leaving
         Ctrl and Shift down forever.
+
+        A bound identity is re-checked against the foreground immediately
+        before the first key goes out: a keystroke aimed at a window that is no
+        longer in front would otherwise land wherever focus moved — including
+        the Enter that submits a half-typed command elsewhere.
         """
         keys = [k.strip().lower() for k in shortcut.split("+") if k.strip()]
         if not keys:
             raise ValueError("A keyboard shortcut requires at least one key.")
 
+        bound = Identity.of(expect_handle, expect_pid)
         if sys.platform.startswith("win"):
+            if bound is not None:
+                observed = await self._foreground_identity()
+                if observed != bound and await self._focus_identity(bound):
+                    observed = await self._foreground_identity()
+                if observed != bound:
+                    raise TargetingError(
+                        f"Refused to press {shortcut!r}: the bound window is not "
+                        "in the foreground, so nothing was sent.",
+                        {
+                            "action": "keyboard_shortcut",
+                            "shortcut": shortcut,
+                            "targeting": "rejected",
+                            "expected_identity": bound.to_list(),
+                            "observed_identity": (
+                                observed.to_list() if observed is not None else None
+                            ),
+                            "input_events": 0,
+                            "events_dispatched": 0,
+                        },
+                    )
             guard = self._guard()
             async with guard:
                 for key in keys[:-1]:
@@ -3636,6 +4126,8 @@ class LocalDesktopRunner:
             "shortcut": shortcut,
             "keys": keys,
             "released": True,
+            "bound_identity": bound.to_list() if bound is not None else None,
+            "identity_match": True if bound is not None else None,
         }
 
 
@@ -3923,6 +4415,62 @@ def _resolve_navigation_destination(app: str, destination: str) -> str:
     return _APP_NAVIGATION_WORDS.get(value, value.replace(" ", "-"))
 
 
+#: Actions that put real input into whichever window owns focus. Inside a
+#: workflow that opened a target, these must be bound to that window's identity.
+_TARGETED_INPUT_ACTIONS = (
+    DesktopActionType.TYPE_TEXT,
+    DesktopActionType.KEYBOARD_SHORTCUT,
+)
+
+
+def _action_bound_to(action: DesktopAction, bound: Identity) -> DesktopAction:
+    """The same action, carrying the workflow target's identity.
+
+    The identity is added to ``parameters`` — the one place the runner reads it
+    from — so a bound step is indistinguishable from an explicitly targeted one.
+    """
+    parameters = {
+        **dict(action.parameters),
+        "expect_handle": bound.handle,
+        "expect_pid": bound.pid,
+    }
+    return DesktopAction(
+        type=action.type,
+        target=action.target,
+        description=action.description,
+        parameters=parameters,
+        id=action.id,
+    )
+
+
+def _plan_scoped_action(action: DesktopAction) -> DesktopAction:
+    """Strip a stored plan's authority over WHICH window is inspected.
+
+    An approved plan carries criteria. It may not carry a window handle or
+    pid: those identify a live window that only observation can establish,
+    and a serialized plan can name one that is stale, foreign or was typed
+    by a sentence. Every planned discovery is therefore re-scoped to the
+    window the runner observes at execution time, and any identity fields
+    in the plan are DROPPED rather than trusted (or even merely ignored at
+    one call site).
+    """
+    if action.type is not DesktopActionType.UIA_DISCOVER:
+        return action
+    parameters = {
+        key: value
+        for key, value in action.parameters.items()
+        if key not in {"window_handle", "window_pid", "expect_handle", "expect_pid"}
+    }
+    parameters["resolve_window"] = "observed"
+    return DesktopAction(
+        type=action.type,
+        target=action.target,
+        description=action.description,
+        parameters=parameters,
+        id=action.id,
+    )
+
+
 def _single_action_workflow(
     name: str,
     action_type: DesktopActionType,
@@ -4199,6 +4747,31 @@ class DesktopAutomationController:
             {"browser": browser} if browser else {},
         )
 
+    def plan_uia_discover(self, request: ControlRequest | None) -> DesktopWorkflow:
+        """Plan locating ONE control — read-only, and still an action.
+
+        The request contributes criteria only. ``resolve_window=observed``
+        tells the runner to scope the inspection to the window it observes
+        at execution time; no handle or pid is stored anywhere in the plan.
+        """
+        if request is None:
+            raise ValueError("A discovery plan needs a control request.")
+        label = request.name or request.automation_id or request.control_type or "control"
+        typed = f" ({request.control_type})" if request.control_type else ""
+        where = f" in the {request.context[0]} dialog" if request.context else ""
+        parameters: dict[str, object] = dict(request.to_parameters())
+        parameters["resolve_window"] = "observed"
+        parameters["inspection_only"] = request.inspection_only
+        parameters["action_requested"] = request.action_requested
+        return _single_action_workflow(
+            f"Find {label}",
+            DesktopActionType.UIA_DISCOVER,
+            label,
+            f"Locate '{label}'{typed}{where} in the observed window "
+            "(inspection only — no input is sent).",
+            parameters,
+        )
+
     def plan_command(self, command: str) -> tuple[DesktopWorkflow, list[str], str]:
         """Parse a JARVIS command into steps and plan each through this seam.
 
@@ -4239,11 +4812,49 @@ class DesktopAutomationController:
         """
         results = []
         total = len(workflow.actions)
+        bound: Identity | None = None
+        launched: str | None = None
         for index, action in enumerate(workflow.actions, start=1):
+            if action.type is DesktopActionType.OPEN_APPLICATION:
+                launched = action.target
+            elif action.type in _TARGETED_INPUT_ACTIONS and launched is not None:
+                # The workflow itself opened a target: input may only go to THAT
+                # window. Without a bound identity the step is refused instead of
+                # landing in whatever happens to be in front (the 2026-12-05
+                # wrong-app paste).
+                if bound is None:
+                    results.append(
+                        DesktopActionResult(
+                            action_id=action.id,
+                            status=DesktopActionStatus.FAILED,
+                            output={
+                                "targeting": "unverified",
+                                "target": launched,
+                                "input_events": 0,
+                                "events_dispatched": 0,
+                            },
+                            error=(
+                                "Refused to send input: the window opened for "
+                                f"'{launched}' was never identified, so this step "
+                                "could not be bound to it."
+                            ),
+                        )
+                    )
+                    break
+                action = _action_bound_to(action, bound)
             if progress is not None:
                 await progress(f"Running action {index}/{total}: {action.description}")
-            result = await self.execute_action(action)
+            result = await self.execute_action(_plan_scoped_action(action))
             results.append(result)
+            if action.type is DesktopActionType.OPEN_APPLICATION:
+                bound = (
+                    Identity.of(
+                        result.output.get("window_handle"),
+                        result.output.get("window_pid"),
+                    )
+                    if result.status is DesktopActionStatus.COMPLETED
+                    else None
+                )
             if result.status is not DesktopActionStatus.COMPLETED:
                 break
         return tuple(results)
@@ -4293,10 +4904,16 @@ class DesktopAutomationController:
                 approval_id=approval.request_id,
             )
         except Exception as exc:
+            # A containment failure carries the record of what was (not)
+            # dispatched. Keeping it in the result is what lets a caller
+            # show the typed discovery outcome instead of only an error
+            # string; an empty record stays empty.
+            record = getattr(exc, "dispatch_record", None)
+            output = dict(record) if isinstance(record, Mapping) else {}
             result = DesktopActionResult(
                 action_id=action.id,
                 status=DesktopActionStatus.FAILED,
-                output={},
+                output=output,
                 error=f"{type(exc).__name__}: {exc}",
                 approval_id=approval.request_id,
             )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from novacontrol.application import NovaControlApplication
 from novacontrol.browser import NoopBrowserRunner
@@ -360,6 +361,38 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(executed["route"], "desktop_automation")
         self.assertEqual(executed["status"], "executed")
         self.assertTrue(executed["approval"]["approved"])
+
+    async def test_execute_command_honours_the_approved_plan_over_intent_routing(self) -> None:
+        """A valid token must execute ITS plan even when the router disagrees.
+
+        The inline Approve And Run button posts /command/execute for a plan that
+        any /plan endpoint minted. That route used to dispatch by brain intent
+        and, for a phrase the router did not classify as a device action, return
+        a 200 "not_an_action" envelope - the approved plan never ran and the
+        report said nothing had been detected. A discovery phrase such as "find
+        automation id btnApply" plans on /desktop/plan and hit exactly that path.
+        """
+        app = await self._desktop_app()
+        token = app.plan_desktop_command("open calculator")["approval"]["token"]
+
+        with mock.patch.object(app, "_dispatch_device_command", return_value={"status": "not_an_action"}):
+            executed = await app.execute_command("open calculator", approval_token=token)
+
+        self.assertEqual(executed["route"], "desktop_automation")
+        self.assertEqual(executed["status"], "executed", "the stored plan wins over intent routing")
+
+    async def test_execute_command_reports_an_unusable_token_instead_of_a_non_action_plan(self) -> None:
+        """A token that cannot execute says why; it is not silently re-routed to nothing."""
+        app = await self._desktop_app()
+
+        with self.assertRaises(ValueError) as unknown:
+            await app.execute_command("read the release notes", approval_token="forged-token")
+        self.assertIn("unknown", str(unknown.exception).lower())
+
+        token = app.plan_desktop_command("open calculator")["approval"]["token"]
+        with self.assertRaises(ValueError) as mismatched:
+            await app.execute_command("read the release notes", approval_token=token)
+        self.assertIn("does not match", str(mismatched.exception).lower())
 
     async def test_application_routes_browser_requests_to_approval_preview(self) -> None:
         app = NovaControlApplication()

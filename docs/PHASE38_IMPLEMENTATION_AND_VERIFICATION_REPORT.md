@@ -6,6 +6,16 @@
 **Branch:** `main` (the workspace already contained uncommitted Phase 27–37 work)  
 **Commit/push/deploy/Phase 39:** none performed.
 
+> **Addendum 2026-12-10:** Group 3 closure revalidated this phase. The finance
+workspace was clicked at 1440×900 and 390×844; health, forecast and management
+report controls ran without page errors, and read-only Phase 35/36/37 links
+returned. Requirement 38.28 is PASS and the roadmap entry 38.32 is closed. 38.34
+remains PARTIAL because the full finance mutation grid was not clicked. 38.35 is
+PASS: the post-fix suite ran in three non-overlapping batches
+(7,165 passed, 4 skipped, 0 failed; 4,769 subtests).
+Payment and banking execution remains NOT APPLICABLE. See
+[`GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md`](GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md).
+
 ## 1. Repository reconnaissance
 
 The implementation was built against the running seams:
@@ -399,13 +409,13 @@ external I/O on the read path except an optional injected Phase 37 reader.
 | 20 | Secret/banking-detail rejection | **PASS** | Secret-shaped key tests. |
 | 21 | No payment/purchase/bank/commitment execution | **PASS** | No such route; boundary flags false; agent disclaims. |
 | 22 | No NovaMarket trading records merged | **PASS** | Separate package/schema; no import path. |
-| 23 | Phase 35/36/37 as read-only links | **PARTIAL** | Readers wired and tested with fakes; no live records present. |
+| 23 | Phase 35/36/37 as read-only links | **PASS** | Readers wired; 2026-12-09 cross-phase run links a real validated opportunity, launched product and customer without copying records. The opportunity reader was unused before this audit (D-G3-1); fixed with a regression. |
 | 24 | Durable persistence and recovery | **PASS** | Store/reload test; corrupt-row isolation. |
 | 25 | Events, audit, memory, knowledge seams | **PASS** | Seam test; optional failures do not roll back. |
 | 26 | Authenticated API surface | **PASS** | 49/49 routes; authentication test. |
 | 27 | Route/API reference contract | **PASS** | Exact method/path equality; 617 routes; `--check` passes. |
 | 28 | Finance frontend workspace | **PASS** | Served panel, renderer dispatch, live create/revenue flow, no raw JSON. |
-| 29 | Focused Phase 38 tests green | **PASS** | 29 passed. |
+| 29 | Focused Phase 38 tests green | **PASS** | 30 passed after the opportunity-link regression. |
 | 30 | Relevant regressions green | **PASS** | 82 + 123 tests, 1,457 subtests. |
 | 31 | Phase documentation complete | **PASS** | Guide + this 16-section report. |
 | 32 | Canonical roadmap entry | **NOT_IMPLEMENTED** | No Phase 38 roadmap entry exists; documented as a reconnaissance gap. |
@@ -415,7 +425,23 @@ external I/O on the read path except an optional injected Phase 37 reader.
 
 **Overall:** **PASS WITH LIMITATIONS.** The Phase 38 objectives are implemented
 and the focused and relevant regression checks pass. The limitations are the
-intentionally absent external financial execution, the absence of live Phase
-35/36/37 records in this workspace, the missing canonical roadmap entry, and the
-UI controls that were verified through HTTP/service paths rather than individual
-browser clicks.
+intentionally absent external financial execution, the phase-time absence of live
+Phase 35/36/37 records (superseded by the 2026-12-09 cross-phase check below), the
+missing canonical roadmap entry, and the UI controls that were verified through
+HTTP/service paths rather than individual browser clicks.
+
+### Group 3 audit addendum (2026-12-09)
+
+- **D-G3-1 fixed:** `_linked_context()` accepted a Phase 35 opportunity reader
+  but never called it. A venture linked to a product now reports
+  `links.opportunities[]` with the opportunity id, title, stage and verdict. The
+  product remains the link source; no Phase 35 record is copied.
+- Regression: `test_phase35_opportunity_reader_is_read_only_and_linked_through_the_product`.
+- Disposable cross-phase run: Phase 35 `VALIDATED` → Phase 36
+  `APPROVED_FOR_LAUNCH` → Phase 37 authorized customer workspace → Phase 38
+  recognized revenue linked to the product, opportunity and customer. All eight
+  checks pass; no external launch, deployment or payment is executed. The run
+  uses deterministic evidence/runner fixtures, not a live Explore, email or
+  payment provider.
+- Focused Phase 38 suite after the fix: **30 passed**. All seven Group 3 test
+  files: **144 passed**.

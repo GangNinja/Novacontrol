@@ -792,6 +792,9 @@ class ApplicationIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(rows)
                 recommendation = app.self_management.recommend(rows[0].id)
                 self.assertTrue(recommendation["actions"])
+                self.assertEqual(
+                    recommendation["incident"]["state"], "recovery_pending"
+                )
                 recovered = await app.self_management.recover(
                     rows[0].id,
                     "restart-scheduler",
@@ -807,6 +810,33 @@ class ApplicationIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         "self_management_recovery", 0
                     ),
                     1,
+                )
+            finally:
+                await app.stop()
+
+    async def test_recommend_without_an_action_does_not_mark_pending(self) -> None:
+        """No registered action means no recovery_pending state."""
+        from novacontrol.application import NovaControlApplication
+
+        with TemporaryDirectory() as directory:
+            app = NovaControlApplication(data_dir=directory)
+            await app.start()
+            try:
+                health = await app.self_management_health()
+                snapshot = app.self_management.health.last
+                self.assertIsNotNone(snapshot)
+                opened = app.self_management.incidents.observe(
+                    (diagnosis(component="Unregistered component",
+                               fingerprint="fp-unregistered-audit"),),
+                    snapshot,  # type: ignore[arg-type]
+                )
+                self.assertTrue(opened)
+                incident = opened[0]
+                result = app.self_management.recommend(incident.id)
+                self.assertEqual(result["actions"], [])
+                self.assertNotEqual(
+                    app.self_management.incidents.get(incident.id).state.value,
+                    "recovery_pending",
                 )
             finally:
                 await app.stop()
@@ -1168,6 +1198,57 @@ class ApiTests(unittest.TestCase):
             self.assertTrue(paused.json()["paused"])
             resumed = client.post("/self-management/resume", json={})
             self.assertFalse(resumed.json()["paused"])
+
+    def test_non_boolean_approval_is_rejected_without_execution(self) -> None:
+        """A truthy string must never be treated as an explicit approval."""
+        from novacontrol.api.app import create_app
+        from novacontrol.application import NovaControlApplication
+        from novacontrol.browser import NoopBrowserRunner
+        from novacontrol.desktop import NoopDesktopRunner
+
+        with TemporaryDirectory() as tmp:
+            def isolated(**kwargs: Any) -> NovaControlApplication:
+                kwargs["data_dir"] = tmp
+                return NovaControlApplication(**kwargs)  # type: ignore[arg-type]
+
+            with patch("novacontrol.api.app.NovaControlApplication", side_effect=isolated), patch(
+                "novacontrol.application.LocalDesktopRunner", NoopDesktopRunner
+            ), patch(
+                "novacontrol.application.PlaywrightBrowserRunner", NoopBrowserRunner
+            ):
+                app = create_app()
+                with TestClient(app) as client:
+                    before = client.get("/self-management/configuration").json()
+                    version = before["active_version"]
+                    versions_before = len(before["versions"])
+
+                    for bad in ("false", "true", 0, 1, None):
+                        refused = client.post(
+                            "/self-management/configuration/restore",
+                            json={"version": version, "approved": bad},
+                        )
+                        self.assertEqual(refused.status_code, 422, (bad, refused.text))
+                    unchanged = client.get("/self-management/configuration").json()
+                    self.assertEqual(len(unchanged["versions"]), versions_before)
+
+                    for bad in ("false", "true", 0, 1, None):
+                        refused = client.post(
+                            "/self-management/maintenance/run",
+                            json={"approved": bad},
+                        )
+                        self.assertEqual(refused.status_code, 422, (bad, refused.text))
+                        refused = client.post(
+                            "/self-management/incidents/anything/recover",
+                            json={"action_id": "restart-scheduler", "approved": bad},
+                        )
+                        self.assertEqual(refused.status_code, 422, (bad, refused.text))
+
+                    explicit = client.post(
+                        "/self-management/configuration/restore",
+                        json={"version": version, "approved": True},
+                    )
+                    self.assertEqual(explicit.status_code, 200, explicit.text)
+                    self.assertEqual(explicit.json()["ok"], True)
 
 
 __all__ = ["HealthTests", "DiagnosisTests", "IncidentTests", "RecoveryTests", "MaintenanceTests", "ConfigurationTests", "ApplicationIntegrationTests", "ApiTests"]

@@ -6,6 +6,14 @@
 **Branch:** `main` (the workspace already contained uncommitted Phase 27–36 work)  
 **Commit/push/deploy/Phase 38:** none performed.
 
+> **Addendum 2026-12-10:** Group 3 closure revalidated this phase. The customer
+workspace was clicked at 1440×900 and 390×844; the stage editor advanced a deal
+from `qualified` to `discovery`, and the detail loaded product context, segments,
+pipeline and support sections without page errors. Requirement 37.18 is PASS.
+37.10 remains PARTIAL because no live email/SMS sender is configured; consent,
+approval, policy, audit and `not_configured` behavior pass. See
+[`GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md`](GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md).
+
 ## 1. Repository reconnaissance
 
 The implementation was built against the running seams:
@@ -40,7 +48,7 @@ was used as authority.
 | `KnowledgeManager.ingest_text` | Approved support knowledge under project `customer`. |
 | `AgentRegistry` | One advisory `customer-growth-agent`. |
 | `RuntimeModule` / capability registry | `customer_growth` module and capabilities. |
-| FastAPI auth/models/router | 41 authenticated `/customer*` routes. |
+| FastAPI auth/models/router | 45 authenticated `/customer*` routes (the phase-time count of 41 was stale; corrected by the Group 3 audit). |
 | `ApiSurface` / `ROUTE_CONSUMERS` generator | Route contract and 568-route API reference. |
 | Existing static shell/CSS/renderers | Customer & Growth workspace. |
 
@@ -99,7 +107,7 @@ external database, table, migration runner or vector store was added.
 
 ## 6. API and frontend integration
 
-41 authenticated `/customer*` routes cover workspace, segment/ICP/research,
+45 authenticated `/customer*` routes cover workspace, segment/ICP/research,
 customer, customer/lead consent updates, lead qualification, conversion,
 interaction, deal, proposal, decision, sales brief, policy, communication
 approval/send, knowledge, ticket, triage, message, status, assistance, feedback,
@@ -357,13 +365,20 @@ honestly partial rather than pretended complete:
 | 15 | Sales and support analytics without fabrication | **PASS** | Explicit unavailable CAC/satisfaction/revenue tests. |
 | 16 | Integration with NovaControl seams | **PASS** | Application, events/audit/memory, capability module, agent tests. |
 | 17 | Persistent customer/business data model | **PASS** | Workspace serialization/reload/isolation tests. |
-| 18 | API and Customer & Growth frontend | **PARTIAL** | 41 routes and panel wired/tested; no stage editor or visual click-through. |
+| 18 | API and Customer & Growth frontend | **PARTIAL** | 45 routes and panel wired/tested; no stage editor or visual click-through. |
 | 19 | Security, privacy and operational safety | **PASS** | Auth 401, isolation 404, consent blocks, erasure, budgets, no spending. |
 | 20 | Reliability and comprehensive tests | **PASS** | 24 focused + 101 dependency (583 subtests) + 255 API/web/reference (1,357 subtests); failures reported honestly. |
-| 21 | Documentation and API references | **PASS** | Guide + report + 568-route reference in sync, including the acceptance audit. |
+| 21 | Documentation and API references | **PASS** | Guide + report + 568-route reference; current tree has 45 customer routes and 666 total routes. |
 | 22 | No Phase 38 / no commit / no push / no deployment | **PASS** | None performed. |
 
 **Overall: PASS WITH LIMITATIONS.** The lifecycle is implemented and integrated
 with evidence. The two partial rows are the absence of a live communication
 provider and the intentionally limited visual/stage-editor frontend pass, not
 missing backend lifecycle behavior.
+
+### Group 3 audit note (2026-12-09)
+
+The current `ROUTE_CONSUMERS` table has **45** `/customer*` method/path pairs, not
+41. The 523 + 45 = 568 total at phase closure confirms the 45 count. This is a
+stale documentation count (D-G3-2); the extra routes already existed in the
+phase implementation and all require authentication.

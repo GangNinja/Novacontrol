@@ -38,6 +38,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 from novacontrol.automation.models import (
     AutomationCondition,
@@ -56,6 +57,16 @@ from novacontrol.reliability.permissions import PermissionDecision, PermissionMa
 #: application beside the code that carries runs out, so the verdict a task was
 #: refused under is a named, auditable thing rather than a bare boolean.
 AUTOMATION_RUN_SCOPE = "automation.run"
+
+#: Policy A — automatic schedule adaptation (operator-approved 2026-12-04).
+#: Learning may retune an interval from what the runs actually did, but only
+#: inside these bounds: the interval stays a real interval, a single task cannot
+#: be retuned more than once per cooldown, and the history is a bounded record a
+#: person can read and roll back.
+SCHEDULE_BACKOFF_CAP_SECONDS = 6 * 60 * 60.0
+SCHEDULE_GROWTH_FACTOR = 2.0
+SCHEDULE_ADAPTATION_COOLDOWN_SECONDS = 60.0
+SCHEDULE_HISTORY_LIMIT = 20
 
 #: Runs kept per task. Bounded because a recurring task's history would
 #: otherwise grow without limit inside the persisted state.
@@ -522,8 +533,216 @@ class AutomationEngine:
             last_outcome=stored_record.status.value,
             runs=(task.runs + (stored_record,))[-self.run_history :],
         )
+        if (
+            record.status is AutomationRunStatus.FAILED
+            and not once
+            and updated.enabled
+            and updated.schedule.kind is ScheduleKind.INTERVAL
+        ):
+            # Policy A: a task that failed but is still under the failure limit
+            # backs itself off instead of repeating at the interval that is not
+            # working. The change is recorded and reversible; the task's own
+            # failure limit still decides when it stops entirely.
+            updated = self._back_off(updated, failures=failures, now=now)
         self._tasks[updated.id] = updated
         return stored_record
+
+    # -- Policy A: automatic schedule adaptation -------------------------------
+
+    def _clamp_interval(self, every_seconds: float) -> float:
+        """Keep an adapted interval inside the boundaries a schedule must obey."""
+        from novacontrol.automation.schedule import MIN_INTERVAL_SECONDS
+
+        return min(
+            SCHEDULE_BACKOFF_CAP_SECONDS,
+            max(MIN_INTERVAL_SECONDS, float(every_seconds)),
+        )
+
+    def adapt_schedule(
+        self,
+        automation_id: str,
+        *,
+        every_seconds: float,
+        reason: str,
+        evidence: Sequence[str] = (),
+        actor: str = "autonomy",
+        now: datetime | None = None,
+    ) -> AutomationTask:
+        """Change a recurring interval, recording what it replaced and why.
+
+        Only an INTERVAL schedule is adaptable: a calendar schedule states the
+        hour it means, and moving it would silently change the promise the
+        operator made. The change is refused inside the cooldown so a loop of
+        evidence cannot retune the same task on every tick, and the previous
+        interval is kept in ``schedule_history`` so ``rollback_schedule`` has
+        something real to restore.
+        """
+        clock = now or datetime.now(UTC)
+        task = self.get(automation_id)
+        schedule = task.schedule
+        if schedule.kind is not ScheduleKind.INTERVAL:
+            raise ValueError(
+                "only an interval schedule can be adapted; a calendar schedule "
+                "states the time it means"
+            )
+        if not str(reason).strip():
+            raise ValueError("a schedule adaptation must record its reason")
+        current = float(schedule.every_seconds or 0.0)
+        new_seconds = self._clamp_interval(every_seconds)
+        last = task.schedule_history[-1] if task.schedule_history else None
+        if last is not None:
+            try:
+                previous_at = datetime.fromisoformat(str(last.get("at", "")))
+            except ValueError:
+                previous_at = None
+            if previous_at is not None:
+                age = (clock - previous_at).total_seconds()
+                if age < SCHEDULE_ADAPTATION_COOLDOWN_SECONDS:
+                    raise ValueError(
+                        "this automation's schedule was adapted "
+                        f"{age:.1f}s ago; the {SCHEDULE_ADAPTATION_COOLDOWN_SECONDS:g}s "
+                        "cooldown prevents an uncontrolled series of changes"
+                    )
+        if abs(new_seconds - current) < 1e-9:
+            return task
+        adapted = replace(schedule, every_seconds=new_seconds)
+        history = (
+            *task.schedule_history,
+            {
+                "change_id": uuid4().hex,
+                "previous_seconds": current,
+                "new_seconds": new_seconds,
+                "reason": str(reason),
+                "evidence": [str(item) for item in evidence],
+                "actor": str(actor),
+                "at": clock.isoformat(),
+            },
+        )[-SCHEDULE_HISTORY_LIMIT:]
+        updated = task.with_(
+            schedule=adapted,
+            schedule_history=history,
+            next_run_at=adapted.next_after(clock) if task.enabled else task.next_run_at,
+        )
+        return self._store(
+            updated,
+            EventType.AUTOMATION_SCHEDULE_ADAPTED,
+            detail=f"{current:g}s -> {new_seconds:g}s: {reason}",
+        )
+
+    def rollback_schedule(
+        self,
+        automation_id: str,
+        change_id: str = "",
+        *,
+        reason: str = "operator rollback",
+        now: datetime | None = None,
+    ) -> AutomationTask:
+        """Restore the interval an earlier adaptation replaced.
+
+        With no ``change_id`` the most recent change is undone. The rollback is
+        itself an entry in the history, so the record shows both the change and
+        its reversal instead of erasing one of them.
+        """
+        clock = now or datetime.now(UTC)
+        task = self.get(automation_id)
+        if not task.schedule_history:
+            raise ValueError("this automation's schedule was never adapted")
+        entry = None
+        if not str(change_id).strip():
+            entry = task.schedule_history[-1]
+        else:
+            entry = next(
+                (item for item in task.schedule_history if item.get("change_id") == change_id),
+                None,
+            )
+        if entry is None:
+            raise ValueError(f"no schedule change {change_id!r} is recorded")
+        previous = float(entry.get("previous_seconds") or 0.0)
+        restored = replace(task.schedule, every_seconds=self._clamp_interval(previous))
+        history = (
+            *task.schedule_history,
+            {
+                "change_id": uuid4().hex,
+                "previous_seconds": float(task.schedule.every_seconds or 0.0),
+                "new_seconds": restored.every_seconds,
+                "reason": str(reason),
+                "evidence": [f"rollback of {entry.get('change_id', '')}"],
+                "actor": "operator",
+                "at": clock.isoformat(),
+            },
+        )[-SCHEDULE_HISTORY_LIMIT:]
+        updated = task.with_(
+            schedule=restored,
+            schedule_history=history,
+            next_run_at=restored.next_after(clock) if task.enabled else task.next_run_at,
+        )
+        return self._store(
+            updated,
+            EventType.AUTOMATION_SCHEDULE_ADAPTED,
+            detail=f"restored {restored.every_seconds:g}s",
+        )
+
+    def _back_off(
+        self, task: AutomationTask, *, failures: int, now: datetime
+    ) -> AutomationTask:
+        """The automatic half of Policy A: back a failing interval off.
+
+        Silent no-ops are deliberate: the cooldown, the cap and a non-interval
+        schedule all mean "this run does not change the schedule", and a failure
+        is still recorded either way.
+        """
+        schedule = task.schedule
+        current = float(schedule.every_seconds or 0.0)
+        if current <= 0 or current >= SCHEDULE_BACKOFF_CAP_SECONDS:
+            return task
+        raise_to = self._clamp_interval(current * SCHEDULE_GROWTH_FACTOR)
+        if raise_to <= current:
+            return task
+        last = task.schedule_history[-1] if task.schedule_history else None
+        if last is not None:
+            try:
+                previous_at = datetime.fromisoformat(str(last.get("at", "")))
+            except ValueError:
+                previous_at = None
+            if (
+                previous_at is not None
+                and (now - previous_at).total_seconds()
+                < SCHEDULE_ADAPTATION_COOLDOWN_SECONDS
+            ):
+                return task
+        adapted = replace(schedule, every_seconds=raise_to)
+        reason = (
+            f"run {failures} failed, so the interval was widened to give the "
+            "failing work more room"
+        )
+        history = (
+            *task.schedule_history,
+            {
+                "change_id": uuid4().hex,
+                "previous_seconds": current,
+                "new_seconds": raise_to,
+                "reason": reason,
+                "evidence": [
+                    f"failure_count={failures}",
+                    f"previous_interval={current:g}",
+                ],
+                "actor": "autonomy",
+                "at": now.isoformat(),
+            },
+        )[-SCHEDULE_HISTORY_LIMIT:]
+        self._emit(
+            EventType.AUTOMATION_SCHEDULE_ADAPTED,
+            automation_id=task.id,
+            status=task.status.value,
+            enabled=task.enabled,
+            next_run_at=_iso(adapted.next_after(now)),
+            detail=f"{current:g}s -> {raise_to:g}s: {reason}",
+        )
+        return task.with_(
+            schedule=adapted,
+            schedule_history=history,
+            next_run_at=adapted.next_after(now) if task.enabled else task.next_run_at,
+        )
 
     def _store(
         self, task: AutomationTask, type_: EventType, *, detail: str = ""

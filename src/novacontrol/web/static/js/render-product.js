@@ -56,7 +56,7 @@ async function refreshProductList() {
   return data;
 }
 
-async function loadProductProject(id) {
+async function loadProductProjectDetail(id) {
   if (!id) return null;
   productSelectedId = id;
   const data = await requestJson(`/product/projects/${encodeURIComponent(id)}`);
@@ -81,7 +81,7 @@ async function loadProductProject(id) {
 }
 
 window.loadProductProject = (id) =>
-  run("productDetail", "product", () => loadProductProject(id), null, {
+  run("productDetail", "product", () => loadProductProjectDetail(id), null, {
     loadingText: "Loading product requirements and evidence…",
   });
 
@@ -250,9 +250,20 @@ function renderProductProject(target, data) {
       rowHead.appendChild(el("span", `pill ${task.status === "completed" ? "ok" : ["failed", "blocked", "needs_review"].includes(task.status) ? "warn" : ""}`, productLabel(task.status)));
       row.appendChild(rowHead);
       row.appendChild(el("p", "muted", `${task.role} · ${task.priority} · ${task.assigned_agent || "no registered agent"} · dependencies ${(task.dependencies || []).join(", ") || "none"} · attempts ${task.attempts || 0}`));
+      const auth = task.authorization;
+      if (auth) {
+        const authLabel = { approved: "Approved", expired: "Expired", revoked: "Revoked", never_approved: "Never approved", invalid: "Invalid" }[auth.state] || productLabel(auth.state);
+        const authParts = [];
+        if (auth.approved_by) authParts.push(`by ${auth.approved_by}`);
+        if (auth.approval_id) authParts.push(`id ${auth.approval_id}`);
+        if (auth.expires_at && auth.state !== "never_approved") authParts.push(`expires ${auth.expires_at}`);
+        if (auth.revoked_by) authParts.push(`revoked by ${auth.revoked_by} at ${auth.revoked_at}`);
+        row.appendChild(el("p", auth.state === "approved" ? "muted" : "warn", `Sensitive-task approval: ${authLabel}${authParts.length ? ` — ${authParts.join(" · ")}` : ""}`));
+      }
       row.appendChild(el("p", "muted", `Estimate: ${task.estimate_hours === null || task.estimate_hours === undefined ? "not estimated" : `${task.estimate_hours} h (${task.estimate_basis}, ${task.estimate_confidence})`}`));
       if (task.result) row.appendChild(el("p", "", task.result));
       if (task.last_error) row.appendChild(el("p", "warn", task.last_error));
+      if (task.review_reason) row.appendChild(el("p", "warn", task.review_reason));
       (task.evidence || []).forEach((evidence) => row.appendChild(el("p", "muted", `Evidence: ${evidence}`)));
       if (task.status === "ready" || task.status === "pending") {
         row.appendChild(productTaskButton("Run task", task, "run"));
@@ -349,7 +360,10 @@ function renderProductProject(target, data) {
 
   const approvalsCard = productSection(target, "Approval history and project events", "Every approval is a named human decision; every event is tied to this project.");
   (data.approvals || []).slice(-12).forEach((approval) => {
-    approvalsCard.appendChild(el("p", "muted", `${approval.kind}: ${approval.approved ? "approved" : "rejected"} by ${approval.actor || "unknown"} at ${approval.at || "unknown"}${approval.note ? ` — ${approval.note}` : ""}`));
+    const decision = approval.revoked
+      ? `revoked by ${approval.revoked_by || "unknown"} at ${approval.revoked_at || "unknown"}`
+      : `${approval.approved ? "approved" : "rejected"} by ${approval.actor || "unknown"} at ${approval.at || "unknown"}`;
+    approvalsCard.appendChild(el("p", "muted", `${approval.kind}: ${decision}${approval.note ? ` — ${approval.note}` : ""}${approval.revocation_note ? ` — ${approval.revocation_note}` : ""}`));
   });
   (data.events || []).slice(-20).forEach((event) => {
     approvalsCard.appendChild(el("p", "muted", `${event.at || ""} · ${event.type} · ${event.actor || "system"}`));
@@ -359,7 +373,7 @@ function renderProductProject(target, data) {
 async function refreshProductAfterMutation() {
   if (!productSelectedId) return null;
   await refreshProductList();
-  return loadProductProject(productSelectedId);
+  return loadProductProjectDetail(productSelectedId);
 }
 
 function productRequest(loadingText, path, payload, buttonId) {
@@ -400,7 +414,7 @@ function setupProductWorkspace() {
       });
       productSelectedId = created.id;
       await refreshProductList();
-      return loadProductProject(created.id);
+      return loadProductProjectDetail(created.id);
     }, "productCreateButton", { loadingText: "Importing validated opportunity and creating isolated workspace…" });
   });
 

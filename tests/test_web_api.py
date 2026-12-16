@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import time
 import unittest
@@ -117,6 +118,48 @@ class _IsolatedApiTestCase(unittest.TestCase):
         app = NovaControlApplication(**kwargs)  # type: ignore[arg-type]
         self._nova = app
         return app
+
+
+class LocalSessionCookieTests(_IsolatedApiTestCase):
+    """Loopback pages unlock with a short-lived cookie, never an embedded key."""
+
+    ADMIN_KEY = "admin-key-must-never-be-in-a-page"
+
+    def _extra_patchers(self) -> list[Any]:
+        return [mock.patch.dict(os.environ, {"NOVACONTROL_API_TOKEN": self.ADMIN_KEY})]
+
+    def test_loopback_page_gets_http_only_session_and_never_the_key(self) -> None:
+        local = TestClient(
+            create_app(),
+            base_url="http://127.0.0.1:8011",
+            client=("127.0.0.1", 50001),
+        )
+        with local:
+            page = local.get("/")
+            self.assertEqual(page.status_code, 200)
+            self.assertNotIn(self.ADMIN_KEY, page.text)
+            self.assertIn('<meta name="novacontrol-local-session" content="1">', page.text)
+            cookie = page.headers.get("set-cookie", "")
+            self.assertIn("novacontrol_local_session=", cookie)
+            self.assertIn("httponly", cookie.lower())
+            self.assertIn("samesite=strict", cookie.lower())
+            session = local.cookies.get("novacontrol_local_session")
+            self.assertTrue(session)
+            self.assertNotIn(session or "", page.text)
+            # The cookie alone authenticates the API: no bearer key is involved.
+            self.assertEqual(local.get("/settings").status_code, 200)
+            # ?forget=1 drops the session, and the next call is refused.
+            forgotten = local.get("/?forget=1")
+            self.assertIn('novacontrol_local_session=""', forgotten.headers.get("set-cookie", ""))
+            self.assertEqual(local.get("/settings").status_code, 401)
+
+    def test_remote_page_gets_no_session_and_no_key(self) -> None:
+        page = self._client.get("/")
+
+        self.assertNotIn("novacontrol_local_session", page.headers.get("set-cookie", ""))
+        self.assertIn('<meta name="novacontrol-local-session" content="">', page.text)
+        self.assertNotIn(self.ADMIN_KEY, page.text)
+        self.assertEqual(self._client.get("/settings").status_code, 401)
 
 
 class SkillApiTests(_IsolatedApiTestCase):
@@ -343,6 +386,29 @@ class CommandExecutionApiTests(_IsolatedApiTestCase):
                 )
                 self.assertEqual(replay.status_code, 403)
 
+    def test_token_is_bound_to_the_exact_command_and_not_consumed_by_mismatch(self) -> None:
+        """A valid token for command A must not authorize command B."""
+        command, expected_route = DEVICE_COMMANDS[0]
+        other, _ = DEVICE_COMMANDS[1]
+        token = self._plan(command, expected_route)["approval"]["token"]
+
+        mismatch = self._client.post(
+            "/command/execute", json={"command": other, "approval_token": token}
+        )
+        self.assertEqual(mismatch.status_code, 403)
+        self.assertIn("does not match", mismatch.json()["detail"].lower())
+
+        # The rejected mismatch must not consume the token; the planned command
+        # can still execute exactly once with it.
+        correct = self._client.post(
+            "/command/execute", json={"command": command, "approval_token": token}
+        )
+        self.assertEqual(correct.status_code, 200)
+        replay = self._client.post(
+            "/command/execute", json={"command": command, "approval_token": token}
+        )
+        self.assertEqual(replay.status_code, 403)
+
     # --- Phone endpoints -------------------------------------------------
 
     def _phone_runner(self, *, available: bool) -> FakePhoneRunner:
@@ -488,6 +554,10 @@ class CommandExecutionApiTests(_IsolatedApiTestCase):
         """Served index.html replaces the marker with one shared content-derived token."""
         body = self._client.get("/").text
         self.assertNotIn("__NC_ASSET_VERSION__", body, "marker leaked un-replaced into served HTML")
+        # The test client is not a loopback browser, so it gets no local session
+        # and the flag must be empty (never the raw marker).
+        self.assertNotIn("__NC_LOCAL_SESSION__", body, "local session marker leaked into served HTML")
+        self.assertIn('<meta name="novacontrol-local-session" content="">', body)
         tokens = set(re.findall(r"[?&]v=([0-9a-f]+)", body))
         self.assertTrue(tokens, "no versioned asset URLs found in served index.html")
         self.assertEqual(len(tokens), 1, f"assets must share one injected version, got: {tokens}")

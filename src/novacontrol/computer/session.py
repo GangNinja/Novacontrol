@@ -169,13 +169,18 @@ class IsolatedSessionAdapter:
     audit: list[dict[str, Any]] = field(default_factory=list)
     events_dispatched: int = 0
     stopped: bool = False
+    #: Whether whoever owns the platform integration holds a logon credential
+    #: (or pre-provisioned token) for a second interactive session. This class
+    #: never reads, stores or asks for one; it only reports its absence.
+    credentials_available: bool = False
 
     # -- feasibility ------------------------------------------------------
 
     def feasibility(self) -> dict[str, Any]:
         """Whether this host can run input in a dedicated session, and why not."""
         blockers: list[SessionBlocker] = []
-        if not self.platform_name.lower().startswith("windows"):
+        is_windows = self.platform_name.lower().startswith("windows")
+        if not is_windows:
             blockers.append(
                 SessionBlocker(
                     code="unsupported_platform",
@@ -202,6 +207,11 @@ class IsolatedSessionAdapter:
                     ),
                 )
             )
+            # A session host is entered with its own logon. Without a credential
+            # the transport above could not exist either, so report the missing
+            # input rather than folding it into the transport blocker.
+            if is_windows and not self.credentials_available:
+                blockers.append(self._missing_credentials_blocker())
         return {
             "supported": not blockers,
             "profile": "isolated_session",
@@ -209,6 +219,28 @@ class IsolatedSessionAdapter:
             "mechanisms": [dict(item) for item in _MECHANISMS],
             "interactive_session_is_not_isolation": True,
         }
+
+    def _missing_credentials_blocker(self) -> SessionBlocker:
+        """The separate reason a dedicated session cannot be entered here.
+
+        Distinct from :attr:`SessionBlocker.code` ``no_session_transport``: the
+        transport is the channel, this is the identity needed to open it. The
+        interactive logon's identity cannot be reused, because reusing it makes
+        the "isolated" session the interactive one.
+        """
+        return SessionBlocker(
+            code="no_session_credentials",
+            detail=(
+                "This process holds no logon credential for a second interactive "
+                "session. A dedicated session must be entered under its own "
+                "identity; the interactive logon cannot be reused for it."
+            ),
+            dependency=(
+                "An operator-supplied credential or pre-provisioned logon token "
+                "for a dedicated session host, kept in an external secret store, "
+                "plus the elevation the logon requires."
+            ),
+        )
 
     # -- lifecycle --------------------------------------------------------
 

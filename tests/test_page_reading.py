@@ -75,6 +75,16 @@ class ProseExtractionTests(unittest.TestCase):
         self.assertEqual(extract_prose(""), "")
         self.assertEqual(extract_prose("<p>unclosed <div><span>"), "")
 
+    def test_bot_check_page_is_not_prose(self) -> None:
+        # A live answer quoted this interstitial as a technology news story.
+        challenge = (
+            "<html><body><main><p>Please wait while your request is being "
+            "verified. This process is automatic and will complete shortly.</p>"
+            "<p>Enable JavaScript and cookies to continue to the site.</p>"
+            "</main></body></html>"
+        )
+        self.assertEqual(extract_prose(challenge), "")
+
     def test_length_is_capped(self) -> None:
         long_page = "".join(f"<p>Sentence number {i} about a topic that runs on.</p>" for i in range(400))
         self.assertLessEqual(len(extract_prose(long_page, max_chars=500)), 500)

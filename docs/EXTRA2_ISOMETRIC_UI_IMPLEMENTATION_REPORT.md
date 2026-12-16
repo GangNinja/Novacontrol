@@ -1,7 +1,12 @@
 # Extra 2 — Interactive Isometric UI (NovaControl): re-audit and blocked implementation
 
+
+> **Current status — 2026-12-01.** No longer blocked. The Atrium was rebuilt as
+> one isometric SVG scene with eleven bespoke structures, nine selectable
+> pipelines, a keyboard model, an honest failure state and a separate
+> error/offline count. See `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/IMPLEMENTATION.md`; score **8.9/10**.
 - Date: 2026-11-28
-- Status: **AUDITED, IMPLEMENTATION BLOCKED** — the NovaControl working tree is
+- Status: **HISTORICAL — superseded 2026-12-01; see current status above** — the NovaControl working tree is
   being modified by the active DF-6 task. No NovaControl file was changed.
 - Evidence classes: **code**, **live** (previous report only), **test**
   (previous report only; suites not re-run here — §E).
@@ -113,3 +118,32 @@ option, the two new badge rows, and the connector labels.
 **Verdict: Extra 2 in NovaControl is implemented and previously accepted, but
 does not yet cover every area this mission lists.** The gap list is small and
 concrete; it is blocked by Part A, not by design uncertainty.
+
+---
+
+## Addendum — 2026-12-01 implementation
+
+The Hairline figures were replaced by NovaControl's own isometric scene: one SVG
+plate, eleven extruded facilities with architecture-specific silhouettes, and
+nine labelled arrowed pipelines. Every facility and pipeline is focusable,
+selectable and inspectable; `Open workspace` still performs the sidebar nav
+click, and the detail panel now reports recent events and pipeline chips in
+addition to state, component, endpoints and dependencies.
+
+The honesty rules were strengthened: unmetered facilities still report what they
+open, UNKNOWN stays UNKNOWN, a failed read becomes ERROR (not OFFLINE), the live
+strip counts error and offline separately, and navigation survives a total status
+failure. Flows animate only from matching real activity; reduced motion stops the
+dash animation while keeping the live path visible.
+
+- 23 tests pass, covering the new SVG scene, facility/pipeline selection,
+  keyboard movement from focus, badge/summary fields, error/offline separation,
+  refresh, polling lifecycle and idempotent setup.
+- The duplicated legacy Extra 2 CSS block that was overriding the new scene was
+  removed. The narrow-screen map keeps its geometry and pans; on phones the
+  Atrium takes the full width.
+- Evidence: overview, facility, pipeline, live flow, keyboard, failed status,
+  reduced motion, 160% zoom and five responsive widths in `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/after/`.
+- Remaining limits: mobile panning, some label crowding at mid widths, no
+  screen-reader pass and no long live run observed. The weighted score is
+  **8.9/10**, not 10/10.

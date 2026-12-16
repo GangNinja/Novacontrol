@@ -432,6 +432,32 @@ def default_rules() -> tuple[IntentRule, ...]:
             entity="topic",
             confidence=0.85,
         ),
+        # RECALL is declared BEFORE the broader question/scheduling rules: its
+        # prefixes are specific ("tell me what you remember", "remind me
+        # what"), but "tell me what" and "remind me" would otherwise match
+        # first and shadow them. That sent explicit memory questions to the
+        # question or scheduling handler instead of the memory path.
+        IntentRule(
+            IntentName.RECALL,
+            prefixes=(
+                "recall",
+                "what did i",
+                "when did i",
+                "what have we",
+                # Explicit memory questions must be answerable by the
+                # deterministic memory path. Without these the fast NLU missed
+                # the phrase and escalated a simple recall question to the 8B
+                # model, which was the 50-second /ask case in the Group 2 audit.
+                "what do you remember",
+                "what have i told you",
+                "what did i tell you",
+                "do you remember",
+                "tell me what you remember",
+                "remind me what",
+            ),
+            patterns=("remember what i told you", "remember about me"),
+            confidence=0.8,
+        ),
         IntentRule(
             IntentName.ANSWER_QUESTION,
             prefixes=("what is", "what are", "who is", "who was", "why is", "why are", "how does", "how do", "explain", "tell me about", "tell me what", "tell me how", "tell me why", "tell me when", "tell me if"),
@@ -465,11 +491,6 @@ def default_rules() -> tuple[IntentRule, ...]:
             IntentName.REMEMBER,
             prefixes=("remember ", "remember that", "keep in mind", "note that"),
             confidence=0.85,
-        ),
-        IntentRule(
-            IntentName.RECALL,
-            prefixes=("recall", "what did i", "when did i", "what have we"),
-            confidence=0.8,
         ),
         IntentRule(
             IntentName.PLAN_TASK,

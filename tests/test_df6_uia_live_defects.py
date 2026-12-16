@@ -15,7 +15,12 @@ real COM transport on the disposable NovaUiaProbe window:
 from __future__ import annotations
 
 import ctypes
+import importlib
+import types
 
+import pytest
+
+from novacontrol.desktop import uia as uia_module
 from novacontrol.desktop.uia import (
     ComtypesUiaBackend,
     UiaAdapter,
@@ -207,3 +212,53 @@ def test_reacquisition_searches_the_top_level_window() -> None:
 
     assert seen == [999]
     assert isinstance(found, _Found)
+
+
+@pytest.mark.parametrize("guid_on_client", [True, False], ids=["comtypes-1.4", "comtypes-1.5"])
+def test_connect_accepts_either_guid_location(monkeypatch, guid_on_client: bool) -> None:
+    """``GUID`` lived on ``comtypes.client`` until 1.5 moved it to the package.
+
+    A host that upgraded reported "UI Automation is unavailable on this host:
+    AttributeError: module 'comtypes.client' has no attribute 'GUID'" for every
+    discovery, while the simulated suites stayed green. Both layouts must work.
+    """
+    created: dict[str, object] = {}
+
+    def guid_factory(raw: str) -> object:
+        created["raw"] = raw
+        return ("GUID", raw)
+
+    class _Client:
+        @staticmethod
+        def GetModule(name: str) -> object:
+            created["module_name"] = name
+            return types.SimpleNamespace(IUIAutomation="IUIAutomation")
+
+        @staticmethod
+        def CreateObject(guid: object, interface: object = None) -> str:
+            created["guid"] = guid
+            created["interface"] = interface
+            return "uia-object"
+
+    client = _Client()
+    if guid_on_client:
+        client.GUID = guid_factory  # type: ignore[attr-defined]
+    root = types.SimpleNamespace(GUID=guid_factory)
+
+    real_import = importlib.import_module
+
+    def fake_import(name: str, *args: object, **kwargs: object) -> object:
+        if name == "comtypes":
+            return root
+        if name == "comtypes.client":
+            return client
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(uia_module.importlib, "import_module", fake_import)
+    backend = ComtypesUiaBackend()
+
+    assert backend._connect() == "uia-object"  # noqa: SLF001
+    assert created["module_name"] == "UIAutomationCore.dll"
+    assert created["raw"] == ComtypesUiaBackend._CLSID  # noqa: SLF001
+    assert created["guid"] == ("GUID", ComtypesUiaBackend._CLSID)  # noqa: SLF001
+    assert created["interface"] == "IUIAutomation"

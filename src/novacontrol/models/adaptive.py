@@ -53,7 +53,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Protocol
 
-from novacontrol.models.hardware import HardwareMonitor
+from novacontrol.models.hardware import BYTES_PER_PARAMETER, HardwareMonitor
 from novacontrol.models.manager import ModelManager
 from novacontrol.models.profiles import (
     BASELINE,
@@ -634,6 +634,29 @@ class AdaptiveTaskClassifier:
         estimate = self._estimator.estimate(request, requires_vision=has_image)
         hint = self._estimator.route_hint(estimate)
         category = str(getattr(estimate, "category", "") or "chat")
+        # The request path's fast NLU already knows a machine-status question;
+        # the cost estimator alone can label the same words "research". Reuse
+        # that intent instead of spending a model on a counter read.
+        # ``intent`` may be the StructuredIntent wrapper or the IntentName
+        # enum itself; resolve either without importing the intelligence layer.
+        nested_intent = getattr(intent, "intent", intent)
+        intent_name = str(
+            getattr(nested_intent, "value", "")
+            or getattr(nested_intent, "name", "")
+            or nested_intent
+            or ""
+        ).lower()
+        status_intent = intent_name in {
+            "system_status",
+            "memory_status",
+            "cpu_status",
+            "gpu_status",
+            "battery_status",
+            "network_status",
+            "check_status",
+        }
+        if status_intent:
+            category = "status"
         required: set[ModelCapability] = set(BASELINE)
         requires_vision = bool(has_image or getattr(intent, "requires_vision", False))
         intent_reasoning = str(getattr(intent, "reasoning_level", "none") or "none")
@@ -681,7 +704,9 @@ class AdaptiveTaskClassifier:
         # A request that the estimator says a deterministic tool can carry still
         # has a model-capable fallback, but it is marked so the router can say
         # "no model needed" instead of spending a call on a counter read.
-        deterministic = bool(hint.get("deterministic", False)) and not requires_vision
+        deterministic = (
+            bool(hint.get("deterministic", False)) or status_intent
+        ) and not requires_vision
         if not latency_sensitivity:
             latency_sensitivity = (
                 "high"
@@ -758,6 +783,7 @@ class RouteDecision:
     policy: str = "evidence"
     deterministic: bool = False
     source: str = "adaptive_model_router"
+    memory_context: Mapping[str, Any] = field(default_factory=dict)
     created_at: str = field(default_factory=_now_iso)
 
     @property
@@ -777,6 +803,7 @@ class RouteDecision:
             "policy": self.policy,
             "deterministic": self.deterministic,
             "source": self.source,
+            "memory_context": dict(self.memory_context),
             "created_at": self.created_at,
             "task": self.task.to_dict(),
         }
@@ -1292,9 +1319,19 @@ class AdaptiveModelRouter:
         latency_sensitivity: str = "",
         min_context_tokens: int = 0,
         task: TaskProfile | None = None,
+        memory_preferences: Sequence[Mapping[str, Any]] | None = None,
+        memory_context: Mapping[str, Any] | None = None,
         record: bool = True,
     ) -> RouteDecision:
-        """Select the best eligible endpoint, or explain why none is eligible."""
+        """Select the best eligible endpoint, or explain why none is eligible.
+
+        ``memory_preferences``/``memory_context`` are optional Phase 32 inputs.
+        They are data, never permissions: the memory signals are applied only
+        after every capability, availability, privacy, authorization, resource
+        and cost gate has already decided eligibility.
+        """
+        bounded_memory = dict(memory_context or {})
+        signals = self._memory_signals(memory_preferences, bounded_memory)
         if task is not None:
             resolved_task = task
             # A caller-supplied task must not be able to override the privacy
@@ -1317,13 +1354,38 @@ class AdaptiveModelRouter:
                 latency_sensitivity=latency_sensitivity,
                 min_context_tokens=min_context_tokens,
             )
+        # A scoped preference is relevant only to the task it names. Filter it
+        # before the explanation and scoring so a coding-only preference can
+        # neither change a chat route nor be reported as an applied signal.
+        signals = tuple(
+            signal
+            for signal in signals
+            if self._memory_scope_matches(str(signal.get("scope", "")), resolved_task)
+        )
+        if bounded_memory:
+            bounded_memory = dict(bounded_memory)
+            raw_preferences = bounded_memory.get("preferences")
+            if isinstance(raw_preferences, (list, tuple)):
+                bounded_memory["preferences"] = [
+                    row
+                    for row in raw_preferences
+                    if isinstance(row, Mapping)
+                    and self._memory_scope_matches(
+                        str(row.get("scope", "") or "").strip().lower(),
+                        resolved_task,
+                    )
+                ]
         if not self.preferences.enabled:
             return self._remember(
                 RouteDecision(
                     task=resolved_task,
                     route="disabled",
-                    rationale=("adaptive routing is disabled in the routing controls",),
+                    rationale=(
+                        "adaptive routing is disabled in the routing controls",
+                        *self._memory_context_notes(bounded_memory, signals),
+                    ),
                     source="adaptive_model_router",
+                    memory_context=bounded_memory,
                 ),
                 record=record,
             )
@@ -1336,12 +1398,23 @@ class AdaptiveModelRouter:
                     rationale=(
                         "the existing task estimator says a deterministic tool can carry this request",
                         "no model call is needed, so no provider tokens are spent",
+                        *self._memory_context_notes(bounded_memory, signals),
                     ),
+                    memory_context=bounded_memory,
                 ),
                 record=record,
             )
 
-        evaluated = tuple(self._evaluate(endpoint, resolved_task) for endpoint in self.endpoints())
+        resident_models = self._resident_model_names()
+        evaluated = tuple(
+            self._evaluate(
+                endpoint,
+                resolved_task,
+                memory_signals=signals,
+                resident_models=resident_models,
+            )
+            for endpoint in self.endpoints()
+        )
         eligible = sorted(
             (candidate for candidate in evaluated if candidate.eligible),
             key=lambda candidate: (-candidate.score, candidate.endpoint.model, candidate.endpoint.provider_id),
@@ -1356,8 +1429,18 @@ class AdaptiveModelRouter:
                 RouteDecision(
                     task=resolved_task,
                     route="none",
-                    rationale=tuple(dict.fromkeys(reasons)) or ("no model endpoint is registered",),
+                    rationale=tuple(
+                        dict.fromkeys(
+                            (
+                                *reasons,
+                                *self._memory_context_notes(bounded_memory, signals),
+                                *self._preferred_model_notes(signals, ""),
+                            )
+                        )
+                    )
+                    or ("no model endpoint is registered",),
                     candidates=evaluated,
+                    memory_context=bounded_memory,
                 ),
                 record=record,
             )
@@ -1375,6 +1458,10 @@ class AdaptiveModelRouter:
             )
             if bonus:
                 rationale.append(f"learned policy v{self._policy.version} added {bonus:+.3f}")
+        rationale.extend(self._memory_context_notes(bounded_memory, signals))
+        rationale.extend(
+            self._preferred_model_notes(signals, winner.endpoint.model)
+        )
         return self._remember(
             RouteDecision(
                 task=resolved_task,
@@ -1387,11 +1474,217 @@ class AdaptiveModelRouter:
                 candidates=evaluated,
                 fallback=fallback,
                 policy=f"v{self._policy.version}" if self._policy.active else "evidence",
+                memory_context=bounded_memory,
             ),
             record=record,
         )
 
-    def _evaluate(self, endpoint: ModelEndpoint, task: TaskProfile) -> CandidateScore:
+    @staticmethod
+    def _memory_signals(
+        preferences: Sequence[Mapping[str, Any]] | None,
+        context: Mapping[str, Any],
+    ) -> tuple[dict[str, Any], ...]:
+        """Normalise a bounded Phase 32 context; malformed input is ignored."""
+        rows: Sequence[Any]
+        if preferences is not None:
+            rows = preferences
+        else:
+            raw = context.get("preferences") if isinstance(context, Mapping) else None
+            rows = raw if isinstance(raw, (list, tuple)) else ()
+        signals: list[dict[str, Any]] = []
+        allowed_keys = {
+            "execution_location",
+            "preferred_model",
+            "latency_priority",
+            "resource_priority",
+        }
+        allowed_location = {"local", "local_only", "cloud"}
+        allowed_latency = {"latency", "quality"}
+        for row in list(rows)[:6]:
+            if not isinstance(row, Mapping):
+                continue
+            key = str(row.get("key", "") or "").strip().lower()
+            value = str(row.get("value", "") or "").strip().lower()
+            if key not in allowed_keys or not value:
+                continue
+            if key == "execution_location" and value not in allowed_location:
+                continue
+            if key == "latency_priority" and value not in allowed_latency:
+                continue
+            if key == "resource_priority" and value != "low_resource":
+                continue
+            if key == "preferred_model":
+                value = str(row.get("value", "") or "").strip()
+            signals.append(
+                {
+                    "key": key,
+                    "value": value,
+                    "id": str(row.get("id", "") or "")[:64],
+                    "scope": str(row.get("scope", "") or "").strip().lower(),
+                    "confidence": row.get("confidence", 0.0),
+                }
+            )
+        return tuple(signals)
+
+    @staticmethod
+    def _memory_scope_matches(scope: str, task: TaskProfile) -> bool:
+        if not scope:
+            return True
+        category = str(task.category or "chat").lower()
+        if scope == "code":
+            return category in {"code", "build", "debug", "testing", "coding"}
+        if scope == "research":
+            return category in {"research", "document", "analysis", "data_analysis"}
+        if scope == "vision":
+            return bool(task.requires_vision) or category in {"vision", "image"}
+        if scope == "chat":
+            return category in {
+                "chat",
+                "conversation",
+                "writing",
+                "reasoning",
+                "planning",
+                "general",
+            }
+        return False
+
+    def _memory_context_notes(
+        self,
+        context: Mapping[str, Any],
+        signals: Sequence[Mapping[str, Any]],
+    ) -> tuple[str, ...]:
+        if not context:
+            return ()
+        if not context.get("available", False):
+            return (
+                "personal memory is unavailable; routing used capability, availability, "
+                "resource and authorization evidence only",
+            )
+        if signals:
+            return (
+                f"personal memory supplied {len(signals)} relevant explicit preference signal(s)",
+            )
+        if context.get("ignored"):
+            return (
+                "personal memory contained no eligible current explicit routing preference",
+            )
+        return ()
+
+    @staticmethod
+    def _preferred_model_matches(endpoint_model: str, preference: str) -> bool:
+        selected = str(endpoint_model or "").strip().lower()
+        wanted = str(preference or "").strip().lower()
+        if not selected or not wanted:
+            return False
+        if selected == wanted:
+            return True
+        # A memory preference may name a family ("qwen") rather than a tag;
+        # that broadens the bonus only, never eligibility.
+        return len(wanted) >= 3 and not any(ch.isdigit() for ch in wanted) and selected.startswith(wanted)
+
+    @staticmethod
+    def _preferred_model_notes(
+        signals: Sequence[Mapping[str, Any]],
+        selected_model: str,
+    ) -> tuple[str, ...]:
+        preferred = [
+            str(signal.get("value", ""))
+            for signal in signals
+            if signal.get("key") == "preferred_model" and signal.get("value")
+        ]
+        if not preferred:
+            return ()
+        if selected_model and any(
+            AdaptiveModelRouter._preferred_model_matches(selected_model, item)
+            for item in preferred
+        ):
+            return ()
+        return (
+            "personal preferred model "
+            + ", ".join(preferred[:3])
+            + " is not eligible for this task; capability, availability and resource "
+            "checks were not overridden",
+        )
+
+    def _memory_hard_rejection(
+        self,
+        endpoint: ModelEndpoint,
+        task: TaskProfile,
+        records: Any,
+        signals: Sequence[Mapping[str, Any]],
+    ) -> str:
+        if records.kind is not ProviderKind.CLOUD:
+            return ""
+        for signal in signals:
+            if (
+                signal.get("key") == "execution_location"
+                and signal.get("value") == "local_only"
+                and self._memory_scope_matches(str(signal.get("scope", "")), task)
+            ):
+                return "personal memory preference requires local execution"
+        return ""
+
+    def _apply_memory_score(
+        self,
+        endpoint: ModelEndpoint,
+        task: TaskProfile,
+        record: ProviderRecord,
+        score: float,
+        reasons: list[str],
+        signals: Sequence[Mapping[str, Any]],
+    ) -> float:
+        for signal in signals:
+            key = str(signal.get("key", ""))
+            value = str(signal.get("value", ""))
+            scope = str(signal.get("scope", ""))
+            if not self._memory_scope_matches(scope, task):
+                continue
+            label = f"personal preference {key}={value}"
+            if key == "execution_location" and value in {"local", "cloud"}:
+                is_local = record.kind is ProviderKind.LOCAL
+                if (value == "local" and is_local) or (value == "cloud" and not is_local):
+                    score += 0.04
+                    reasons.append(f"{label} favors this provider")
+            elif key == "execution_location" and value == "local_only":
+                if record.kind is ProviderKind.LOCAL:
+                    reasons.append(f"{label} permits this local provider")
+            elif key == "preferred_model" and self._preferred_model_matches(
+                endpoint.model, value
+            ):
+                score += 0.08
+                reasons.append(f"{label} names this model")
+            elif key == "latency_priority":
+                measured = self._latency_for(endpoint)
+                if value == "latency" and measured is not None:
+                    if measured <= 5000:
+                        score += 0.05
+                        reasons.append(f"{label} favors a measured low-latency endpoint")
+                    elif measured > 20000:
+                        score -= 0.03
+                        reasons.append(f"{label} penalizes a measured high-latency endpoint")
+                elif value == "quality" and endpoint.role in {
+                    ModelRole.REASONING,
+                    ModelRole.CODING,
+                }:
+                    score += 0.03
+                    reasons.append(f"{label} favors a quality-oriented role")
+            elif key == "resource_priority" and value == "low_resource":
+                if endpoint.parameters_b is not None and endpoint.parameters_b <= 4:
+                    score += 0.04
+                    reasons.append(f"{label} favors a smaller model")
+                elif endpoint.parameters_b is not None and endpoint.parameters_b > 20:
+                    score -= 0.02
+                    reasons.append(f"{label} penalizes a very large model")
+        return score
+
+    def _evaluate(
+        self,
+        endpoint: ModelEndpoint,
+        task: TaskProfile,
+        *,
+        memory_signals: Sequence[Mapping[str, Any]] = (),
+        resident_models: frozenset[str] = frozenset(),
+    ) -> CandidateScore:
         record = self.providers.get(endpoint.provider_id)
         if record is None:
             return CandidateScore(endpoint, 0.0, False, rejected_because=("provider is not registered",))
@@ -1412,6 +1705,11 @@ class AdaptiveModelRouter:
             )
         if task.local_only and record.kind is not ProviderKind.LOCAL:
             return CandidateScore(endpoint, 0.0, False, rejected_because=("privacy policy requires local execution",))
+        memory_rejection = self._memory_hard_rejection(
+            endpoint, task, record, memory_signals
+        )
+        if memory_rejection:
+            return CandidateScore(endpoint, 0.0, False, rejected_because=(memory_rejection,))
         if not self.preferences.allow_cloud and record.kind is ProviderKind.CLOUD:
             return CandidateScore(endpoint, 0.0, False, rejected_because=("cloud providers are disabled",))
         missing = endpoint.profile.missing(task.capabilities)
@@ -1472,7 +1770,7 @@ class AdaptiveModelRouter:
                     f"estimated cost {cost:.6f} exceeds the cap {self.preferences.max_cost_per_request:.6f}",
                 ),
             )
-        hardware_reason = self._hardware_rejection(endpoint, record)
+        hardware_reason = self._hardware_rejection(endpoint, record, resident_models)
         if hardware_reason:
             return CandidateScore(endpoint, 0.0, False, rejected_because=(hardware_reason,))
 
@@ -1569,6 +1867,9 @@ class AdaptiveModelRouter:
         if self.preferences.preferred_model and endpoint.model == self.preferences.preferred_model:
             score += 0.1
             reasons.append("matches the configured preferred model")
+        score = self._apply_memory_score(
+            endpoint, task, record, score, reasons, memory_signals
+        )
         if self._policy.active:
             policy_scope = self._policy.bonuses.get(task.category, {})
             bonus = policy_scope.get(
@@ -1608,31 +1909,113 @@ class AdaptiveModelRouter:
             reasons.append("meets every declared requirement; ranking used available measurements")
         return CandidateScore(endpoint, score, True, tuple(reasons))
 
-    def _hardware_rejection(self, endpoint: ModelEndpoint, record: ProviderRecord) -> str:
+    def _hardware_rejection(
+        self,
+        endpoint: ModelEndpoint,
+        record: ProviderRecord,
+        resident_models: frozenset[str] = frozenset(),
+    ) -> str:
+        """Reject a local model the machine cannot hold, using the loader's arithmetic.
+
+        The declared footprint is preferred; when the runtime has not reported
+        one, the parameter count is scaled exactly as ``ModelManager.load``
+        does. Headroom is part of the requirement, not an optional extra: the
+        loader refuses to leave less than that free, so a router that ignored
+        it would select a model the loader then refuses — and, before the
+        completion path checked the refusal, still call its adapter.
+
+        A model already resident does not need a load, so it is not rejected
+        for free memory it has already consumed.
+        """
         if record.kind is not ProviderKind.LOCAL or self.monitor is None:
             return ""
-        if endpoint.profile.memory_bytes is None:
+        if endpoint.model.strip().casefold() in resident_models:
+            return ""
+        needed = self._model_memory_requirement(endpoint)
+        if needed is None:
             return ""
         try:
             available = self.monitor.available_ram_bytes()
             if available is None:
                 return ""
-            if endpoint.profile.memory_bytes > available:
+            headroom = max(0, int(getattr(self.monitor, "headroom_bytes", 0) or 0))
+            if needed + headroom > available:
                 return (
-                    f"needs {endpoint.profile.memory_bytes} bytes but only {available} are available"
+                    f"needs {needed} bytes but only {available} are available "
+                    f"(headroom {headroom} bytes)"
                 )
         except Exception:  # pragma: no cover - a readout must not block selection
             return ""
         return ""
 
+    def _model_memory_requirement(self, endpoint: ModelEndpoint) -> int | None:
+        """The footprint the loader will require, or ``None`` when unknown.
+
+        ``ModelManager.load`` estimates a model from a measured/declared
+        footprint first and from the parameter count otherwise. The router has
+        the same profile and the same monitor, so it must not use a weaker
+        rule (which is how an 8B model with no declared byte size looked
+        eligible on a machine that could not hold it).
+        """
+        profile = endpoint.profile
+        estimator = getattr(self.monitor, "estimate_bytes", None) if self.monitor else None
+        if callable(estimator):
+            try:
+                estimated = estimator(
+                    memory_bytes=profile.memory_bytes,
+                    parameters_b=profile.parameters_b,
+                )
+                if isinstance(estimated, (int, float)) and estimated > 0:
+                    return int(estimated)
+            except Exception:  # pragma: no cover - fall through to local arithmetic
+                pass
+        if profile.memory_bytes:
+            return int(profile.memory_bytes)
+        if profile.parameters_b and profile.parameters_b > 0:
+            return int(profile.parameters_b * BYTES_PER_PARAMETER)
+        return None
+
+    def _resident_model_names(self) -> frozenset[str]:
+        """What the live manager reports as resident, for the gate above.
+
+        A probe failure means "unknown", which never becomes a rejection: the
+        gate can only exempt a resident model it actually saw.
+        """
+        runtime = getattr(self.model_manager, "runtime_status", None)
+        if not callable(runtime):
+            return frozenset()
+        try:
+            status = runtime()
+            loaded = getattr(status, "loaded_models", ()) or ()
+        except Exception:  # pragma: no cover - a probe must not block selection
+            return frozenset()
+        return frozenset(
+            str(name).strip().casefold() for name in loaded if str(name).strip()
+        )
+
     def _latency_for(self, endpoint: ModelEndpoint) -> float | None:
+        """The slowest measured latency for this endpoint, from any evidence.
+
+        Observations are keyed by task category, so looking only under ""
+        missed every real measurement: the router could print "mean 20,049 ms"
+        in its rationale while the configured latency budget saw nothing and
+        selected the model anyway. A budget is an upper bound, so when several
+        measurements exist the slowest one decides.
+        """
+        measured: list[float] = []
         if endpoint.latency_ms is not None:
-            return endpoint.latency_ms
+            measured.append(float(endpoint.latency_ms))
         health = self.providers.health(endpoint.provider_id)
         if health.mean_latency_ms is not None:
-            return health.mean_latency_ms
-        evidence = self._performance.get(("", endpoint.provider_id, endpoint.model))
-        return evidence.mean_latency_ms if evidence is not None else None
+            measured.append(float(health.mean_latency_ms))
+        for (_category, provider_id, model), evidence in self._performance.items():
+            if (
+                provider_id == endpoint.provider_id
+                and model == endpoint.model
+                and evidence.mean_latency_ms is not None
+            ):
+                measured.append(float(evidence.mean_latency_ms))
+        return max(measured) if measured else None
 
     def _benchmark_score(self, category: str, model: str) -> dict[str, Any] | None:
         if self.benchmark is None:
@@ -1715,6 +2098,8 @@ class AdaptiveModelRouter:
         intent: Any | None = None,
         task: TaskProfile | None = None,
         local_only: bool | None = None,
+        memory_preferences: Sequence[Mapping[str, Any]] | None = None,
+        memory_context: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         **provider_kwargs: Any,
     ) -> RouteOutcome:
@@ -1729,6 +2114,8 @@ class AdaptiveModelRouter:
             intent=intent,
             task=task,
             local_only=local_only,
+            memory_preferences=memory_preferences,
+            memory_context=memory_context,
         )
         if decision.deterministic:
             # A deterministic answer belongs to the existing tool/handler path,
@@ -1793,17 +2180,39 @@ class AdaptiveModelRouter:
                 acquired = True
                 self._inflight += 1
                 if record.kind is ProviderKind.LOCAL:
+                    load_outcome: Any = None
                     try:
-                        await asyncio.to_thread(self.model_manager.acquire, endpoint.model)
+                        load_outcome = await asyncio.to_thread(
+                            self.model_manager.acquire, endpoint.model
+                        )
                     except Exception:
-                        # The load/eviction layer already reports its refusals;
-                        # a failure here means the adapter may still reach a
-                        # model that is already resident, so it is not fatal.
-                        pass
-                    try:
-                        self.model_manager.begin_activity(endpoint.model)
-                    except Exception:
-                        pass
+                        # A failed load is not proof the model is unusable: the
+                        # adapter may still reach an already-resident model.
+                        load_outcome = None
+                    if getattr(load_outcome, "refused", False):
+                        # An explicit refusal is a policy/resource decision, not
+                        # a transport hiccup. Calling the adapter anyway is how
+                        # a resource-rejected model reached the runtime and
+                        # bypassed the manager's own gate.
+                        reason = str(
+                            getattr(load_outcome, "reason", "")
+                            or "the model manager refused to load this model"
+                        )
+                        attempts.append(
+                            RouteAttempt(
+                                provider_id=endpoint.provider_id,
+                                model=endpoint.model,
+                                success=False,
+                                failure_kind=FailureKind.RESOURCE_EXHAUSTION.value,
+                                error=reason,
+                                latency_ms=(self._clock() - started) * 1000.0,
+                            )
+                        )
+                        continue
+                    # ``acquire`` has already opened the activity it expects
+                    # this caller to close. Taking a second reference here used
+                    # to leave every completed local request permanently active,
+                    # so the manager could never evict or keep-alive the model.
                 call = adapter.complete(list(messages), **provider_kwargs)
                 if timeout_seconds is not None:
                     answer = await asyncio.wait_for(call, timeout=timeout_seconds)

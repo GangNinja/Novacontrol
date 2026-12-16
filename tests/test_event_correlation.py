@@ -263,16 +263,17 @@ onActivityEvent(evX);
 drain();
 check("unknown id adopts same-family slot", rowsOf("panelA"), ["A-step-1", "A-step-2", "X"]);
 
-// After run-a releases, the next unknown frame adopts the surviving slot —
-// documented best-effort adoption; exact ids never cross.
-releaseActivitySlot("run-a");
+// After run-a finishes, the next unknown frame adopts the surviving slot --
+// documented best-effort adoption; exact ids never cross. finishActivitySlot
+// also remembers the id, so run-a's own late frames can never revive it.
+finishActivitySlot("run-a");
 const evX2 = fakeEvent("command.progress", { detail: "X2", correlation_id: "run-unknown-2" });
 onActivityEvent(evX2);
 drain();
 check("adoption falls to the surviving same-family slot", rowsOf("panelB"), ["B-step-1", "X2"]);
 
-// With NO open same-family slot, unknown and released-id frames drop.
-releaseActivitySlot("run-b");
+// With NO open same-family slot, unknown and finished-id frames drop.
+finishActivitySlot("run-b");
 onActivityEvent(evA); onActivityEvent(evX);
 drain();
 check("no open slot: unknown and released frames dropped",

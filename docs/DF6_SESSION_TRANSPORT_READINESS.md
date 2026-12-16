@@ -161,3 +161,97 @@ transport is unchanged:
 * `PostMessage`/`WM_CLICK`-style substitutes are still refused rather than implemented.
 
 The live run did not touch, and cannot support any claim about, the session profile.
+
+## 10. Host capability measurement and decision (2026-11-28)
+
+The three candidate mechanisms were re-checked against **this host** rather than
+assumed:
+
+| Measurement | Value |
+| --- | --- |
+| edition | `CoreSingleLanguage` (Windows 11 **Home**), build `26300.9974` |
+| current session id | `1` (the interactive console session) |
+| `WindowsSandbox.exe` | **absent** (`Test-Path` false) |
+| `vmconnect.exe` | **absent** |
+| `vmcompute` service | present but **Stopped** (Hyper-V role not installed) |
+
+Microsoft's own requirements decide this without any code change: Windows Sandbox
+is **not supported on Windows Home**, and the Hyper-V role **cannot be installed on
+Windows 11 Home** ([Sandbox](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-overview),
+[Hyper-V](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/get-started/install-hyper-v)).
+
+### 10.1 Candidate verdicts on this host
+
+| Candidate | Supported? | Genuine isolation? | Verdict here |
+| --- | --- | --- | --- |
+| Second interactive logon session (`LogonUser` + `CreateProcessAsUser` with the token's session, or an RDP connection) | **yes** — documented Windows mechanism; the new session id differs from `1` | **yes** — separate window station **and** session | **not available in this pass**: needs an operator-installed credential for an account permitted to log on interactively, plus elevation to create the process with that token |
+| Windows Sandbox | **no on Home** | yes (VM-backed) | unavailable — edition |
+| Hyper-V VM + virtual HID | **no on Home** | strongest | unavailable — edition, plus image and VM control |
+| `CreateDesktop` / hidden desktop | supported API, **not isolation** | no | refused, unchanged |
+| `PostMessage` / `WM_*` input | supported API, **not genuine input** | no | refused, unchanged |
+
+### 10.2 Decision: B — supported implementation requires external setup
+
+No substitution was implemented. The smallest supported path is the second logon
+session, blocked on things this process must not invent:
+
+1. an operator-provided credential for a second account permitted an interactive
+   logon (installed in the secret store, never in the repo or a chat log);
+2. elevation, or a service identity, to call `CreateProcessAsUser` with that token;
+3. the operator's decision that a second interactive session on this machine is
+   acceptable at all.
+
+When those exist, the transport is: log on; create one process in the **new**
+session; verify `TokenSessionId` / `ProcessIdToSessionId` differs from the host's;
+drive input through a channel inside that session (the RDP input channel is the
+documented one); read the verification capture from the same session; log the
+session off at teardown. The nine requirements of section 2 and the host-ledger
+acceptance run of section 2.9 remain the criteria — nothing here is relaxed.
+
+Two gaps are recorded rather than claimed: `no_session_credentials` does not exist
+as a blocker code yet (only `no_session_transport`), and no `SessionTransport`
+implementation has been written. The profile therefore stays **BLOCKED —
+`no_session_transport`**.
+
+> **Correction (2026-11-28, later pass).** The second sentence above is superseded:
+> `no_session_credentials` is now implemented as a distinct blocker. See §11. The
+> transport gap described in this section stands unchanged.
+
+## 11. Credential blocker implemented (2026-11-28)
+
+Section 10.2 recorded the credential half as a gap. It is no longer a gap, and
+nothing about the transport changed.
+
+**What exists now** (`src/novacontrol/computer/session.py`):
+
+* `IsolatedSessionAdapter.credentials_available: bool = False` — appended last so
+  no positional construction changes. The class never reads, stores, asks for or
+  serializes a credential; the flag only records whether whoever owns the
+  platform integration holds one.
+* `_missing_credentials_blocker()` returns a distinct `SessionBlocker` with
+  `code: no_session_credentials`, and `feasibility()` appends it **only on
+  Windows, only when no transport is configured, and only when no credential is
+  declared**. Off Windows the platform blocker already covers the mechanism, so
+  the credential reason is not misattributed there.
+* `no_session_transport` stays the **first** blocker, so `start()` still raises
+  `SessionUnavailable` with that code and `state` stays `blocked`. Declaring a
+  credential removes the credential reason and removes nothing else: the profile
+  remains BLOCKED because the channel is still missing.
+
+**Why this is not a substitute.** There is no `SessionTransport`, no logon, no
+token and no second session. The feasibility report now lists both missing
+dependencies — the channel and the identity needed to open it — instead of
+folding one into the other.
+
+**Focus test that pins it** (`tests/test_df6_dispatch_ledger.py::IsolatedSessionTests`):
+
+| Test | Pinned behavior |
+| --- | --- |
+| `test_missing_credentials_are_a_separate_typed_blocker` | code sequence exactly `no_session_transport`, `no_session_credentials`; the credential detail names the logon and does not restate the transport detail |
+| `test_a_declared_credential_removes_only_the_credential_blocker` | one blocker left; `supported` still false; state still `blocked` |
+| `test_credentials_alone_keep_the_profile_blocked` | `start()` still raises `no_session_transport` |
+| `test_credentials_are_not_reported_as_the_blocker_off_windows` | `unsupported_platform`, `no_session_transport` — no credential claim |
+
+The file went from 43 to 47 tests with these four; it is 52 now (see the UIA
+action-layer tests recorded in the containment report). Section 2's nine
+requirements and §2.9's host-ledger run are untouched and still unexecuted.

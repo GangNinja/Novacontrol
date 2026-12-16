@@ -1,8 +1,124 @@
 # Project Status
 
+## Current status (2026-12-16)
+
+- **API and docs:** `docs/API.md` is in sync at **667 routes**.
+- **Latest full suite:** three non-overlapping batches over 193 files reported **7,187 passed, 4 skipped, 0 failed, 4,767 subtests** (7,191 collected). The 4,767 vs 4,769 subtest gap remains OPEN (finding 38.34). The later Group 3 Package A and Explore Phase 2 edits were checked with focused suites only: Package A **177 passed, 667 subtests**, web API **80 passed, 75 subtests**, Explore/provider/startup/LLM **372 passed, 39 subtests**; mypy clean on changed files.
+- **Phase 39:** PASS WITH LIMITATIONS (49 `/portfolio*` routes, Portfolio workspace, advisory records only).
+- **Group 3 (Phases 35–38):** **NOT PASS**. Package A (local source-grounded synthesis and internal READY-task scheduler) is **PARTIAL — NOT CLOSED**; open blockers are untested external/live discovery, unresolved Ollama test flake, no approval-revoke route, and the Package D subtest gap. Packages B/C are not started; live Explore (35.24) remains BLOCKED. Details at the bottom of this file (`Group 3 Package A final closure pass`, 2026-12-15) and in [GROUP3_PACKAGE_A_IMPLEMENTATION_AND_ACCEPTANCE_2026-12-15.md](GROUP3_PACKAGE_A_IMPLEMENTATION_AND_ACCEPTANCE_2026-12-15.md).
+- **Group 2 (Phases 32–34):** **52 PASS / 0 PARTIAL / 1 BLOCKED**; 33.C cloud completion is blocked on external authorization.
+- **Group 1 (Phases 27–31):** **NOT CLOSED**, **87 PASS / 2 PARTIAL / 1 BLOCKED of 90**. DF-6 is PARTIAL: UIA live-verified 23/23 checks, isolated session BLOCKED (`no_session_transport`), interactive keyboard injection BEST_EFFORT. Remaining rows: Phase 29 #16 (BLOCKED), #20 (PARTIAL, accepted), #29 (PARTIAL, derived).
+- **Explore Phase 2:** **PARTIAL — not closed**. Shared latency met the target (p50 3.926 s, p95 4.202 s, max 4.375 s, 0/40 over 5 s) with 0 invalid citations and 0 unsupported-claim passes; answer quality remains limited (q25 failed; q29/q39/q24/q19/q03 incomplete; provider abstentions remain). Details at the bottom of this file (`Explore Phase 2 final remediation`, 2026-12-15) and in [EXPLORE_PHASE2_FINAL_REMEDIATION_2026-12-15.md](EXPLORE_PHASE2_FINAL_REMEDIATION_2026-12-15.md).
+
+## Group 3 complete remediation and closure — PASS WITH LIMITATIONS (2026-12-10)
+
+Group 3 (Phases 35–38) now stands at **103 PASS / 7 PARTIAL / 1 BLOCKED / 0
+NOT TESTED / 0 FAIL / 1 NOT APPLICABLE** across 112 rows. The five visual rows,
+the canonical roadmap gap and the post-fix full-suite row are closed. Two
+detail-click freezes, one product mutation-refresh defect, the phone top-deck
+height defect and long-evidence overflow were fixed with regressions.
+
+The four workspaces were clicked and captured at **1440×900** and **390×844**,
+including filter-empty, loading, error, product launch-readiness, customer stage
+advance and finance health/forecast/report journeys. The real cross-phase flow
+passes 8/8; 146/146 routes are declared and authenticated; mypy, API reference,
+compile and diff checks pass. The post-fix full suite ran in three
+non-overlapping batches over 193 test files: **7,165 passed, 4 skipped, 0
+failed** (4,769 subtests); logs are
+`tmp/group3_complete_remediation_2026-12-09/suite_batch_1_final.log`,
+`suite_batch_2_final2.log` and `suite_batch_3_final.log`.
+
+The 7 PARTIAL rows are explicit scope/provider limits: autonomous synthesis
+(anti-fabrication), model-backed code generation (no authorized model),
+dependency installation (out of scope), non-pytest gate execution (recorded
+results/runner), scheduler autonomy (not authorized), live communication (no
+sender) and the full finance mutation click-through. Live Explore remains
+BLOCKED. Payment/banking execution remains NOT APPLICABLE.
+
+Report: [GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md](GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md).
+Group 2 stays **52 PASS / 0 PARTIAL / 1 BLOCKED / 0 NOT TESTED / 0 FAIL**. No
+commit, push, deploy, paid call or Group 4 work was performed.
+
+## Group 2 final full-repository regression — 2026-12-09
+
+The complete suite was exercised: **7,127 tests in 191 files** in eight
+non-overlapping batches, with **7,123 passed, 4 skipped (optional PySide6), 0
+failed, 0 errors**. The combined Group 2/cross-phase/NovaForge suite passed
+**407 tests + 105 subtests**; mypy was clean on **563 files** in default and
+win32 views; API reference, compile and diff checks passed.
+
+The Group 2 53-row result is unchanged: **52 PASS / 0 PARTIAL / 1 BLOCKED / 0
+NOT TESTED / 0 FAIL**. **33.C cloud completion** remains BLOCKED on external
+authorization; no cloud or paid call was made. **T-01** is a test-only timing
+fix: two NovaForge autonomy waits now allow 15 s for a measured 3.763 s cold OCR
+pass, with all assertions unchanged. No new Group 2 product defect was found.
+
+The earlier “full repository suite not run” statements are superseded. Report:
+[GROUP2_FINAL_FULL_REPOSITORY_REGRESSION_2026-12-09.md](GROUP2_FINAL_FULL_REPOSITORY_REGRESSION_2026-12-09.md);
+evidence `tmp/group2_final_regression_2026-12-09/`. No commit, push, deploy,
+paid call, cloud execution or Group 3 work.
+
+## Group 3 initial baseline audit — PASS WITH LIMITATIONS (2026-12-09)
+
+Group 3 is **Phases 35–38** (Phase 39 is Group 4 and was not audited). The
+baseline is **97 PASS / 13 PARTIAL / 1 BLOCKED / 0 NOT TESTED / 0 FAIL / 1 NOT
+APPLICABLE** across 112 consolidated requirement rows. Group 2 remains frozen at
+**52 PASS / 0 PARTIAL / 1 BLOCKED / 0 NOT TESTED / 0 FAIL** (33.C BLOCKED).
+
+One real defect was fixed: **D-G3-1**, the Phase 38 finance venture accepted a
+Phase 35 opportunity reader but never read it. Linked products now expose
+`links.opportunities` with the opportunity id, title, stage and verdict; the
+record is read-only and is not copied. A regression was added. **D-G3-2** is a
+low-severity documentation count error: the current `/customer*` surface has 45
+routes, not 41. The report and matrix now carry 45.
+
+Verification: **144** Group 3 tests passed; the disposable real-service
+Phase 35→36→37→38 flow passed **8/8** checks (`VALIDATED` →
+`APPROVED_FOR_LAUNCH` → authorized customer workspace → linked finance revenue);
+route counts are 17 / 35 / 45 / 49 (146 total; all declared, all authenticated,
+401/200 status checks pass); `mypy src` is clean on **563 files**; the API
+reference, `py_compile` and `git diff --check` pass. No live Explore, email,
+payment or bank provider exists; the cross-phase run uses deterministic evidence
+and runner fixtures, not external calls. The full repository suite was not rerun
+after the one-file fix; the prior full run was **7,123 passed, 4 skipped**.
+
+Reports: [GROUP3_INITIAL_BASELINE_AUDIT_2026-12-09.md](GROUP3_INITIAL_BASELINE_AUDIT_2026-12-09.md),
+[GROUP3_REQUIREMENT_MATRIX_2026-12-09.md](GROUP3_REQUIREMENT_MATRIX_2026-12-09.md),
+[GROUP3_DEFECT_REGISTER_2026-12-09.md](GROUP3_DEFECT_REGISTER_2026-12-09.md),
+[GROUP3_REMEDIATION_PLAN_2026-12-09.md](GROUP3_REMEDIATION_PLAN_2026-12-09.md).
+No Group 2, NovaMarket, Explore or Group 4 file was changed; no commit, push,
+deploy or paid call was made.
+
+## Group 2 complete remediation — SOFTWARE REMEDIATION COMPLETE, ENVIRONMENTAL ACCEPTANCE PENDING (2026-12-08)
+
+Phases 32–34 are closed at **52 PASS / 0 PARTIAL / 1 BLOCKED / 0 NOT TESTED /
+0 FAIL** across the 53 Group 2 rows (Phase 32 16, Phase 33 17 + 33.C, Phase 34
+19). **33.C cloud completion** is the only external blocker: no cloud
+authorization, API key or paid provider was available, and none was attempted.
+**32.V** is PASS as not applicable because no external vector store is
+configured; personal retrieval uses the tested lexical path and does not claim
+vector success.
+
+This pass found and fixed three additional defects: **D9** (router took a second
+activity reference, so every completed local request stayed permanently active),
+**D10** (`acquire` left a phantom active model after a refused/failed load) and
+**D11** (consolidation orphaned relations pointing at a merged duplicate). The
+Group 2 acceptance matrix, defect register, audit, Phase 32/33/34 reports and
+full closure report now carry the final status and exact tests.
+
+Verification: **180** Group 2 tests passed; **519** affected Phase 27–31/model/
+web tests plus **108** subtests passed; **11** security/API tests passed;
+`mypy src` clean on **560** files in default and win32 views; API reference in
+sync; `git diff --check` clean. No live 4B/8B load was forced: measured free RAM
+was 2.67 GB, below 4B's 2.58 GB + 512 MiB headroom. Lifecycle was verified with
+the real manager over a deterministic runtime. No commit, push, deploy, paid
+call or NovaMarket change was made.
+
+Report: [GROUP2_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-08.md](GROUP2_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-08.md).
+
 Current phase: **Phase 39 — Portfolio Manager for Multiple AI-Run Ventures (PASS WITH LIMITATIONS)**
 
-Status: **Phase 39 PASS WITH LIMITATIONS (a persistent multi-portfolio registry over existing Phase 38 ventures, evidence-gated lifecycle, consolidated reporting with explicit FX/period/completeness rules, explainable coverage-penalised evaluation and ranking, portfolio risk, recommendation-only allocation, deterministic scenarios, advisory decisions, coordination, provenance-aware knowledge, stale-aware alerts, frozen reports, 49 authenticated `/portfolio*` routes and a Portfolio workspace; 28 phase tests, 284 regression tests with 1,559 subtests, API reference in sync at 666 routes, live loopback 19/19 and a browser dashboard pass; no live Phase 35/36/37 data, payment/bank provider or canonical Phase 39 roadmap entry; no full suite, commit or push). Prior status: **Phase 38 PASS WITH LIMITATIONS (isolated per-venture operations and accounting over the existing JSON state, event, audit, memory, knowledge, agent, capability and FastAPI/static-web seams: operational objectives/tasks/milestones/workflows/risks, booked→invoiced→recognized→collected revenue, approved actual versus estimated/committed/projected expenses, append-only double-entry journal with reversals, trial balance/income statement/balance sheet/cash flow, working capital/profitability, budgets and revisions, deterministic forecasts and four scenarios, evidence-backed health alerts, management reports and an advisory agent; 49 authenticated `/finance*` method/path pairs, a Finance workspace and 617-route API reference; 29 phase tests, 82 dependency/application/route tests with 722 subtests and 123 web/API tests with 735 subtests pass; no payment/bank/purchase/commitment path, no live Phase 35/36/37 records and no canonical Phase 38 roadmap entry; live workspace create + recognized-revenue flow verified; no full suite, commit or push). Prior status: **Phase 37 PASS WITH LIMITATIONS (native customer lifecycle over launch-authorized Phase 36 products: segments/ICPs, sourced research, lawful leads, explainable qualification, sales pipeline and traceable sales briefs, consent-aware communication, grounded support tickets, feedback, onboarding, success/retention and explicit analytics; 41 authenticated `/customer*` routes, a Customer & Growth workspace, an advisory AgentRegistry specialist and shared state/event/audit/memory/knowledge seams; 24 phase tests (17 service + 7 HTTP), 35 Phase 36 neighbour tests, 55 application/event tests (101 dependency tests with 583 subtests) and 255 API/web/reference tests with 1,357 subtests pass; no live communication provider, so sends are honestly `not_configured`; no commit/push/deploy; Phase 38 completed). Phase 36 PASS WITH LIMITATIONS (validated Phase 35 opportunity intake, traceable PRD and requirement verification, dependency-aware planning, architecture/ADRs, isolated workspace execution with verified outcomes, bounded QA/defect iteration, gated release preparation and human launch-readiness authorization; 35 authenticated `/product*` routes, an advisory AgentRegistry specialist, project memory/knowledge/events/audit integration and a Product Development workspace; 35 phase tests, 152 focused web/API tests with 1,254 subtests and 348 lifecycle-neighbour tests with 89 subtests pass after an acceptance audit repaired 16 defects; built-in test execution is pytest-only and no deployment, external launch, commit or push exists); Phase 35 PASS (evidence-first business opportunity validation over the existing Explore, knowledge, state, event, audit, hardware and agent seams; sourced discovery candidates, provenance-enforced evidence, market/customer/competitor/feasibility/financial analysis, explainable scoring, lifecycle and experiment approval, 15-section validation reports, 17 authenticated routes, an advisory AgentRegistry specialist and a Business workspace; 55 phase tests pass after an acceptance audit repaired 13 defects, targeted web/API/agent/Phase 34 regressions pass (152 web/API + 278 neighbours), and the API reference is in sync at 488 routes; no external action is executed); Phase 34 PASS (unified live health over the existing 34-component diagnostic roster, evidence-labelled diagnosis, durable incidents, allowlisted bounded recovery with approvals and loop prevention, bounded maintenance, validated configuration snapshots/rollback, autonomy levels, Phase 27/28/30/32/33 integration, 17 authenticated routes and a real dashboard; 45 phase tests and live A–H pass, after a multi-defect acceptance audit was repaired); Phase 33 PASS after an audit (unified provider/model catalogue, adaptive task profiling, evidence-based routing with bounded compatible fallback, hardware/resource and cost gates, local-model lifecycle reuse, Phase 27 learning with validated activation and rollback, Phase 28 per-subtask assignments, nine authenticated API routes and a live UI card; 40 phase tests, 282 targeted regressions, 72 API/static/brain tests and real A–H runs on installed qwen3:8b and qwen3-vl:4b pass; twelve audit defects fixed, including local-only completion, provider-switch preservation, router reattachment, cloud-mode identity and a real latency budget; cloud completion live testing was not authorized); Phase 32 PASS (structured long-term personal knowledge over the existing memory store, with explicit acquisition, provenance, validity, contradictions, history, graph relations, consolidation, privacy, retention and user control; 37 phase tests, 48 live checks and targeted regressions pass); Phase 31 PARTIAL (same-OS cross-application and live browser skill transfer are verified, and cross-OS transfer is verified to be refused; cross-OS support remains unsupported; Phase 28 in-pipeline skill selection is implemented and verified by the Group 1 audit; #13's "ComputerOperator step kind" is analysed as a product decision — the existing desktop/browser steps already perform computer operations, while a whole-operator step would be a new feature); Phase 30 PARTIAL (strict closure pending an OS-level restart and a multi-hour soak; an unclean process exit is now verified); Phase 29 PARTIAL (environmental verification outstanding; a real unexpected Win32 dialog, a forced application crash and a mid-action crash on the token-gated input path are live-verified, D12 (a window-named objective grounded on an unrelated application) is remediated and CLOSED with objective-bound window targeting, and the operator-loop mid-action crash now passes 16/16); Phase 28 PASS (closed under focused-verification policy); earlier phases complete**
+Status: **Phase 39 PASS WITH LIMITATIONS (a persistent multi-portfolio registry over existing Phase 38 ventures, evidence-gated lifecycle, consolidated reporting with explicit FX/period/completeness rules, explainable coverage-penalised evaluation and ranking, portfolio risk, recommendation-only allocation, deterministic scenarios, advisory decisions, coordination, provenance-aware knowledge, stale-aware alerts, frozen reports, 49 authenticated `/portfolio*` routes and a Portfolio workspace; 28 phase tests, 284 regression tests with 1,559 subtests, API reference in sync at 666 routes at the Phase 39 checkpoint (667 after the later sensitive-approval route), live loopback 19/19 and a browser dashboard pass; no live Phase 35/36/37 data, payment/bank provider or canonical Phase 39 roadmap entry; no full suite, commit or push). Prior status: **Phase 38 PASS WITH LIMITATIONS (isolated per-venture operations and accounting over the existing JSON state, event, audit, memory, knowledge, agent, capability and FastAPI/static-web seams: operational objectives/tasks/milestones/workflows/risks, booked→invoiced→recognized→collected revenue, approved actual versus estimated/committed/projected expenses, append-only double-entry journal with reversals, trial balance/income statement/balance sheet/cash flow, working capital/profitability, budgets and revisions, deterministic forecasts and four scenarios, evidence-backed health alerts, management reports and an advisory agent; 49 authenticated `/finance*` method/path pairs, a Finance workspace and 617-route API reference; 29 phase tests, 82 dependency/application/route tests with 722 subtests and 123 web/API tests with 735 subtests pass; no payment/bank/purchase/commitment path, no live Phase 35/36/37 records and no canonical Phase 38 roadmap entry; live workspace create + recognized-revenue flow verified; no full suite, commit or push). Prior status: **Phase 37 PASS WITH LIMITATIONS (native customer lifecycle over launch-authorized Phase 36 products: segments/ICPs, sourced research, lawful leads, explainable qualification, sales pipeline and traceable sales briefs, consent-aware communication, grounded support tickets, feedback, onboarding, success/retention and explicit analytics; 45 authenticated `/customer*` routes, a Customer & Growth workspace, an advisory AgentRegistry specialist and shared state/event/audit/memory/knowledge seams; 24 phase tests (17 service + 7 HTTP), 35 Phase 36 neighbour tests, 55 application/event tests (101 dependency tests with 583 subtests) and 255 API/web/reference tests with 1,357 subtests pass; no live communication provider, so sends are honestly `not_configured`; no commit/push/deploy; Phase 38 completed). Phase 36 PASS WITH LIMITATIONS (validated Phase 35 opportunity intake, traceable PRD and requirement verification, dependency-aware planning, architecture/ADRs, isolated workspace execution with verified outcomes, bounded QA/defect iteration, gated release preparation and human launch-readiness authorization; 35 authenticated `/product*` routes, an advisory AgentRegistry specialist, project memory/knowledge/events/audit integration and a Product Development workspace; 35 phase tests, 152 focused web/API tests with 1,254 subtests and 348 lifecycle-neighbour tests with 89 subtests pass after an acceptance audit repaired 16 defects; built-in test execution is pytest-only and no deployment, external launch, commit or push exists); Phase 35 PASS (evidence-first business opportunity validation over the existing Explore, knowledge, state, event, audit, hardware and agent seams; sourced discovery candidates, provenance-enforced evidence, market/customer/competitor/feasibility/financial analysis, explainable scoring, lifecycle and experiment approval, 15-section validation reports, 17 authenticated routes, an advisory AgentRegistry specialist and a Business workspace; 55 phase tests pass after an acceptance audit repaired 13 defects, targeted web/API/agent/Phase 34 regressions pass (152 web/API + 278 neighbours), and the API reference is in sync at 488 routes; no external action is executed); Phase 34 PASS (unified live health over the existing 34-component diagnostic roster, evidence-labelled diagnosis, durable incidents, allowlisted bounded recovery with approvals and loop prevention, bounded maintenance, validated configuration snapshots/rollback, autonomy levels, Phase 27/28/30/32/33 integration, 17 authenticated routes and a real dashboard; 45 phase tests and live A–H pass, after a multi-defect acceptance audit was repaired); Phase 33 PASS after an audit (unified provider/model catalogue, adaptive task profiling, evidence-based routing with bounded compatible fallback, hardware/resource and cost gates, local-model lifecycle reuse, Phase 27 learning with validated activation and rollback, Phase 28 per-subtask assignments, nine authenticated API routes and a live UI card; 40 phase tests, 282 targeted regressions, 72 API/static/brain tests and real A–H runs on installed qwen3:8b and qwen3-vl:4b pass; twelve audit defects fixed, including local-only completion, provider-switch preservation, router reattachment, cloud-mode identity and a real latency budget; cloud completion live testing was not authorized); Phase 32 PASS (structured long-term personal knowledge over the existing memory store, with explicit acquisition, provenance, validity, contradictions, history, graph relations, consolidation, privacy, retention and user control; 37 phase tests, 48 live checks and targeted regressions pass); Phase 31 PARTIAL (same-OS cross-application and live browser skill transfer are verified, and cross-OS transfer is verified to be refused; cross-OS support remains unsupported; Phase 28 in-pipeline skill selection is implemented and verified by the Group 1 audit; #13's "ComputerOperator step kind" is analysed as a product decision — the existing desktop/browser steps already perform computer operations, while a whole-operator step would be a new feature); Phase 30 PARTIAL (strict closure pending an OS-level restart and a multi-hour soak; an unclean process exit is now verified); Phase 29 PARTIAL (environmental verification outstanding; a real unexpected Win32 dialog, a forced application crash and a mid-action crash on the token-gated input path are live-verified, D12 (a window-named objective grounded on an unrelated application) is remediated and CLOSED with objective-bound window targeting, and the operator-loop mid-action crash now passes 16/16); Phase 28 PASS (closed under focused-verification policy); earlier phases complete**
 
 > The original baseline ended at Phase 15; the staged build that followed it — what
 > it verified, what it changed, and what remains — is recorded below under
@@ -16,6 +132,28 @@ $env:PYTHONPATH='src'
 python -m unittest discover -s tests
 python -m novacontrol
 ```
+
+## Explore Independent Holdout (2026-12-08) — PARTIAL
+
+A new 12-question independent Explore holdout ran cold against the live service
+(one fresh process per query, ports 8051–8062, no report cache, real providers
+and page reads, every provider attempt `cached:false`). Baseline defects were
+repaired generically: whole-question search focus, historical range vs "future
+projections", after-date scope, multi-part coverage, comparison "with" framing,
+premise grounding, chrome/period-note cleanup, future-event lead selection and a
+24,000-character page-text cap. Q12 now abstains on the unverified programme
+instead of fabricating an NSF/UNESCO answer. Added 18 regressions in
+`tests/test_explore_holdout_regressions.py`.
+
+The selected cold answers are **2 good with limitation, 7 partial, 3 honest
+abstentions, 0 fabricated**; isolated latency 3.053–4.622 s, 12/12
+`deadline_met`. The required shared-process pass produced a real **Q10 5.287 s**
+outlier with `deadline_met:false`. Q05 still misses independently verifiable
+Kourou launch dates, Q10 omits the 2027 path/regions, and Q03/Q10 coverage
+diagnostics are miscalibrated. Checks: **242 passed / 98 subtests**, mypy clean
+(17 files). Verdict: **PARTIAL**; no commit, push, deploy or NovaMarket change.
+Report: `docs/EXPLORE_INDEPENDENT_HOLDOUT_ACCEPTANCE_2026-12-08.md`; evidence:
+`tmp/explore_independent_holdout_2026-12-08/`.
 
 ## Group 1 — Phases 27–31 Audit (2026-11-26)
 
@@ -135,6 +273,25 @@ python -m novacontrol
   Statuses do not move: interactive keyboard **BEST_EFFORT**, isolated session **BLOCKED**
   (`no_session_transport`), DF-6 **PARTIAL**, Group 1 **NOT CLOSED**. The preserved failed
   evidence is byte-identical. Report: DF6_LIVE_UIA_VERIFICATION_REPORT.md; matrix §O.11.
+- **DF-6 post-UIA audit and session-transport decision (2026-11-28, second pass).** The
+  committed UIA milestone was re-derived from the tree, not from the previous report:
+  `main` and `origin/main` both `dc01bca` (ahead/behind `0 0`), clean tree, archived
+  evidence re-hashed (`evidence_final.json` 23 PASS / 0 FAIL, probe JSONL `keys 0` /
+  `mouse 0` on every row, a `closed` event, `cleanup.window_still_open: false`), the
+  four reported corrections plus a fifth (element re-acquisition searched from the
+  element's own handle) present in the source, and seven regression tests read assertion
+  by assertion. This pass's revalidation: **230 passed / 50 subtests**, ruff clean, both
+  mypy views clean over 555 files. The **dedicated-session profile stays BLOCKED**: this
+  host is `CoreSingleLanguage` (Windows 11 Home) with session `1`, no
+  `WindowsSandbox.exe`, no `vmconnect.exe` and no Hyper-V role, and Microsoft does not
+  support Sandbox or Hyper-V on Home; the only supported mechanism that would satisfy
+  the requirements (a second interactive logon session, or RDP) needs an
+  operator-installed credential plus elevation. Recorded as outcome **B - external setup
+  required**, with prerequisites and the nine acceptance requirements unchanged; no
+  substitute isolation was implemented, and `no_session_credentials` is noted as a
+  not-yet-implemented blocker code. Statuses: Phase 29 **PARTIAL**, Phase 30
+  **PARTIAL**, Phase 31 **PARTIAL**, DF-6 **PARTIAL**, Group 1 **NOT CLOSED**. Nothing
+  committed or pushed in this pass.
 - Group verdict: **NOT CLOSED**. Phase 31 #6 is now PASS, #13 is PASS under adopted interpretation A, D12 is closed and LIM-2 is remediated (with retry classification now failing closed); the outstanding environment-dependent rows are **DF-1…DF-5, DF-7** (second display, authorized resolution change, OS sleep/resume, multi-hour soak, development-environment workflow, OS reboot) and **LIM-1** remains a documented functional limitation rather than an acceptance criterion; the live operator-loop gate was executed on 2026-11-27 and confirms LIM-2's `recheck` guard, but DF-6's operator-loop half is **PARTIAL** (identity containment fails; earlier 16/16 PASS retracted). Report: [GROUP1_PHASES27_31_AUDIT_AND_ACCEPTANCE_REPORT.md](GROUP1_PHASES27_31_AUDIT_AND_ACCEPTANCE_REPORT.md).
 
 ## Phase 39 — Portfolio Manager for Multiple AI-Run Ventures (2026-11-24)
@@ -170,7 +327,7 @@ python -m novacontrol
 - Support tickets cover categories, priority/severity, assignment, internal notes, customer-visible messages, resolution, escalation and reopen. Assistance uses only approved and verified product knowledge, reports missing grounding, cites sources, never claims an action ran, and requires human review for account, billing, refund, legal and contractual matters.
 - Feedback links product/version/customer/segment/ticket/feature/requirement/task. Onboarding checklists require evidence; success records explain adoption/risk from recorded observations. Churn requires a reason and creates churn-reason feedback. Erasure requires explicit approval, removes directly related records and audits the action.
 - Analytics expose acquisition, sales, support and retention families and return explicit `{available:false, value:null, reason}` blocks for missing CAC, realized revenue, sales cycle, satisfaction or adoption data. No metric is fabricated.
-- 41 authenticated `/customer*` routes bring `docs/API.md` to **568 routes**. The Customer & Growth workspace covers workspace list/detail, product context, analytics, segments/ICPs/research, customers/leads, consent updates, pipeline, communication audit, support inbox/ticket detail, sales briefs, feedback, onboarding, success, churn and erasure.
+- 45 authenticated `/customer*` routes bring `docs/API.md` to **568 routes**. The Customer & Growth workspace covers workspace list/detail, product context, analytics, segments/ICPs/research, customers/leads, consent updates, pipeline, communication audit, support inbox/ticket detail, sales briefs, feedback, onboarding, success, churn and erasure.
 - Verification after the acceptance audit: Phase 37 **24 passed** (17 service + 7 HTTP); dependency group (Phase 36, application/lifecycle, API and reference) **101 passed, 583 subtests**; API/web/reference/capability/event/audit/persistence **255 passed, 1,357 subtests**; customer mypy clean; app/application has only the pre-existing `VisionProvider.see(..., structured=True)` error; JS syntax clean; API reference in sync at **568 routes**. The audit repaired consent-update/recheck, stale launch revocation, manual qualification bypass, deal linkage, ticket re-open/classification, erasure cleanup, mixed-currency analytics and UI ticket controls. No full repository run, live browser click-through, live customer research or live communication was performed. No commit, push, deployment or Phase 38 work. Report: [PHASE37_IMPLEMENTATION_AND_VERIFICATION_REPORT.md](PHASE37_IMPLEMENTATION_AND_VERIFICATION_REPORT.md); guide: [PHASE37_CUSTOMER_ACQUISITION_SALES_SUPPORT.md](PHASE37_CUSTOMER_ACQUISITION_SALES_SUPPORT.md).
 
 ## Phase 36 — Product Development & Launch Pipeline (2026-11-24)
@@ -3123,3 +3280,725 @@ The knowledge engine is the newest of those seams: the tools and the bus already
 "what do we know about X", "read this in", "where am I", and the budgeted context is
 produced but not yet fed into a chat answer automatically, nor is there a Knowledge panel
 to ingest a folder and show what a query retrieved and why.
+
+## Group 1 remediation — credential blocker and UIA action layer (2026-11-28, later pass)
+
+Two software gaps recorded earlier in this file were closed without changing any
+phase status.
+
+* **`no_session_credentials` is now implemented** in `computer/session.py` as a
+  distinct `SessionBlocker`, emitted only on Windows, only when no transport is
+  configured and no credential is declared. `no_session_transport` stays first,
+  so `start()` is still fail-closed and the profile stays `blocked`; declaring a
+  credential removes only the credential reason. Four tests pin the split, the
+  declared case and the off-Windows case. No credential is read, stored or
+  serialized. The earlier "recorded as a gap" statements in this file describe
+  the previous pass.
+* **The live-verified UIA profile now has an action-layer door.**
+  `DesktopActionType.UIA_SET_VALUE/UIA_INVOKE/UIA_SELECT/UIA_TOGGLE` plus
+  `LocalDesktopRunner._uia_action` and `UiaContainmentError` make the verified
+  transport requestable by any `DesktopAction` producer (agent engine, skill
+  step, approved plan), with refusals that never fall back to the keyboard.
+  Before this, `containment: "uia"` was reachable only from tests, and
+  `UiaOperation.SELECT`/`TOGGLE` had no caller.
+* **Still open, unchanged:** isolated session transport (operator credential +
+  elevation; Home edition rules out Sandbox/Hyper-V), DF-1…DF-5 and DF-7
+  (hardware/operator), Phase 30 multi-hour soak and reboot durability, Phase 31
+  cross-OS transfer (unsupported by design), and natural-language/element
+  discovery for UIA control selection.
+* **Verification:** `test_df6_dispatch_ledger.py` 52 passed / 7 subtests;
+  Phase 29/30/31 + desktop 218 passed / 24 subtests; Phase 27/28 111 passed;
+  ruff clean on the changed files (controller.py's 61 findings are pre-existing
+  and unchanged); both mypy views clean over 555 files.
+* **Statuses:** Phase 27 PASS, Phase 28 PASS, Phase 29 PARTIAL, Phase 30 PARTIAL,
+  Phase 31 PARTIAL, DF-6 PARTIAL, Group 1 **NOT CLOSED**. Nothing committed or
+  pushed.
+
+### Group 1 addendum — UIA call bound (2026-11-28, same pass)
+
+A hung UI Automation provider could block a request forever: `uia.py` had one concurrency construct (`asyncio.to_thread`) and **no timeout**, so an unresponsive target application parked the worker thread and the awaiting caller, leaking a thread per retry. Now `UIA_CALL_TIMEOUT_SECONDS = 10.0`, injectable via `UiaAdapter(timeout_seconds=...)`, with a new `UiaRefusal.TIMED_OUT`. The refusal says plainly that the worker thread is **abandoned, not killed** (a blocking COM call cannot be cancelled), and nothing is retried through the keyboard. Pinned by `test_a_hung_provider_refuses_instead_of_hanging_the_request`.
+
+Statuses unchanged: Phase 29 **PARTIAL**, Phase 30 **PARTIAL**, Phase 31 **PARTIAL**,
+DF-6 **PARTIAL**, Group 1 **NOT CLOSED**. Nothing committed or pushed. This pass's
+three fixes and their evidence are consolidated in
+[GROUP1_FINAL_REMEDIATION_REPORT.md](GROUP1_FINAL_REMEDIATION_REPORT.md),
+[GROUP1_FINAL_ACCEPTANCE_MATRIX.md](GROUP1_FINAL_ACCEPTANCE_MATRIX.md) and
+[GROUP1_REMAINING_BLOCKERS_AND_OPERATOR_ACTIONS.md](GROUP1_REMAINING_BLOCKERS_AND_OPERATOR_ACTIONS.md).
+
+## Group 1 — UIA element discovery (DF-6, 2026-11-28, later pass)
+
+The discovery gap is closed at the software level and live-verified read-only:
+a typed request now resolves one validated element or returns an explicit
+outcome (`unique_match`, `no_match`, `ambiguous`, `unavailable`, `stale`,
+`unsupported`, `refused`). Ambiguity returns every candidate and chooses
+nothing; the controller raises on every non-unique outcome, so a failed
+discovery cannot reach dispatch.
+
+**Element discovery (source, uncommitted).** `UiaBackend.enumerate_window`, the
+`UiaDiscoveryRequest` / `UiaDiscovery` / `UiaDiscoveryOutcome` contract,
+`rank_candidates()`, `UiaAdapter.discover()`, `DesktopActionType.UIA_DISCOVER` →
+`LocalDesktopRunner._uia_discover`, and `ActionEngine.discover_element` /
+`uia_action` in the agentic action engine. Nothing parallel was added; the four
+existing `UIA_*` action types, the ownership check, the pattern refusal and the
+dispatch ledger are the path a discovery result takes.
+
+**Tests:** `tests/test_df6_uia_discovery.py` — 26 tests / 4 subtests, all passing.
+
+**Live Windows evidence (executed, read-only):** 13/13 checks against the
+disposable WinForms probe — unique by automation id, stable reacquisition,
+operation-aware match, duplicate-id ambiguity (2 candidates, nothing chosen),
+nonexistent control, disabled control, pattern-less control, foreign-process
+refusal, and probe counters `keys 0 / mouse 0 / clicks 0` proving no input was
+sent. Evidence: `docs/evidence/df6_uia_discovery_20261128T233613/`
+(`evidence_discovery.json` sha256 `458b17b0…`, `probe_state.jsonl` sha256 `7a7b8f98…`).
+
+**Still not built:** natural-language translation of a description into a
+`UiaDiscoveryRequest` (owner: the interpreter/planner), and name-mapping for
+`control_type` in the COM backend (live values are numeric ids such as `50004`).
+Both are recorded, not hidden. **No requirement row changed status**, and Group 1
+remains **NOT CLOSED**.
+
+
+Statuses unchanged: Phase 29 **PARTIAL**, Phase 30 **PARTIAL**, Phase 31
+**PARTIAL**, DF-6 **PARTIAL**, Group 1 **NOT CLOSED**. No commit, push or
+deployment.
+
+## Group 1 — DF-6 control types and producer (2026-11-29)
+
+Live control types now carry canonical names (41 identifiers, proven against the
+installed UIAutomationCore typelib) and a real producer builds typed discovery
+requests: sentence → `intelligence.control_target` → planner `DISCOVER` step →
+orchestrator (window from the observed binding) → `UIA_DISCOVER` → adapter. Discovery
+is read-only; acting stays a separate approved action.
+
+**Control-type mapping (source, uncommitted).** `desktop/uia_control_types.py` is the
+ONE table: 41 `UIA_*ControlTypeId` identifiers → canonical names, with
+`control_type_name` / `control_type_key` / `control_type_id` and an explicit
+`Unknown(<id>)` for anything outside the table (empty key, so it can never satisfy a
+requested type). `UiaElement.__post_init__` normalizes every backend, so COM, simulated
+and test elements share one semantic; `rank_candidates` and `ComtypesUiaBackend.resolve`
+compare keys and fail closed on an unrecognized request type. The table is proven
+against the installed `UIAutomationCore` typelib (set equality, 41 constants), not
+against a recollection.
+
+**Typed producer (source, uncommitted).** `intelligence/control_target.py` reads a
+discovery sentence into a typed description; `AdaptivePlanner` turns it into one
+`StepKind.DISCOVER` step carrying typed `parameters`; `AgenticOrchestrator._dispatch`
+takes the window from the OBSERVED binding (a plan cannot name it) and calls
+`ActionEngine.discover_element` → the existing `UIA_DISCOVER` action → the existing
+adapter. Discovery stays read-only; acting is a separate `UIA_*` action behind the
+approval gateway.
+
+**Tests:** 37 new (`tests/test_df6_uia_control_types.py` 18,
+`tests/test_df6_uia_producer.py` 19).
+
+**Live Windows evidence (executed, read-only):** 13/13 checks — a live Edit reports
+`Edit`/50004, human-readable `Edit`, `CheckBox` and `Button` filters match real
+elements, types stay distinct, an unknown type matches nothing, a sentence-derived
+request reaches the real backend and finds `chkInclude`, ambiguity returns no
+actionable target, and the probe's counters stayed `keys 0 / mouse 0 / clicks 0`.
+Evidence: `docs/evidence/df6_uia_mapping_20261129T000143/` (sha256 `6ff89d91…`).
+
+**Performance:** the reacquisition pass is selector-scoped instead of a second full
+enumeration — measured 373.34 ms → 261.51 ms and 22 → 12 elements described on the same
+live 9-control tree, with the freshness comparison unchanged.
+
+**Still not integrated:** the JARVIS desktop parser (its own token-gated workflow
+surface) and any stored plan/skill that would emit `UIA_DISCOVER`. **No requirement row
+changed status**; Group 1 remains **NOT CLOSED**.
+
+
+Statuses unchanged: Phase 29/30/31 **PARTIAL**, DF-6 **PARTIAL**, Group 1 **NOT
+CLOSED**. No commit, push or deployment.
+
+## Group 1 — DF-6 JARVIS discovery integration (2026-11-29, later pass)
+
+The JARVIS half of DF-6 is implemented and live-verified. Report:
+[DF6_JARVIS_DISCOVERY_INTEGRATION_REPORT.md](DF6_JARVIS_DISCOVERY_INTEGRATION_REPORT.md).
+
+**Repository state.** The pass started at `dc01bca` (0/0 with `origin/main`). During the
+session the operator committed `f62b8e2 fix(ci): …` (CI/platform work, not this task);
+`main` is now 1 ahead of `origin/main`, unpushed. This pass made no commit, push or
+deploy and reused no reset/stash/revert. Its own changes are uncommitted.
+
+**JARVIS parser.** `parse_desktop_command` emits a typed `discover` step
+(`DesktopStep.control`) via the existing `intelligence/control_target.parse_control_request`.
+It keeps the original-case fragments (the accessible name keeps its case), requires a
+selector, and leaves `search`/`google`/`look up`/`browse` phrasings, "click the Save
+button" and "set the filename field" on their existing paths.
+
+**Plan and execution.** `plan_uia_discover` stores criteria only
+(`name`/`automation_id`/`control_type`/`context`/`operation`/`inspection_only`/
+`action_requested`/`resolve_window: observed`) and no window identity. `execute_workflow`
+strips `window_handle`/`window_pid`/`expect_*` from any discovery action;
+`LocalDesktopRunner._discovery_scope` overwrites the request with the binding it observes
+(`_foreground_identity`) and records `binding_source`. No observation is a refusal with
+zero reads. The stored plan travels through `_mint_approval` / `_consume_approval` /
+`_workflow_from_plan`; the existing `UIA_DISCOVER` path and adapter execute it.
+
+**Renderer.** `renderCommand` draws "Control Discovery — inspection only" with the
+criteria and the typed outcome, never as an executed action's success. Verified at source
+level; **not** driven in a browser.
+
+**Tests and gates.** 27 new tests (+12 subtests); targeted 185 passed / 192 subtests; the
+16-suite consolidated regression **598 passed / 417 subtests, exit 0**; `mypy src` and
+`mypy src --platform win32` clean (557 files); ruff no new findings (`controller.py` 60 vs
+61 at HEAD); API reference in sync.
+
+**Live Windows evidence (read-only).** 16/16 checks: sentence → typed step → plan file →
+reload → approval store → production dispatch → real COM discovery of `chkInclude`;
+`binding_source: observed_foreground`; ambiguity refused (2 candidates, no chosen);
+`no_match` refusal; keyboard events 0; probe counters `0/0/0`; deny-by-default restored
+and a follow-up `UIA_TOGGLE` DENIED. Evidence:
+`docs/evidence/df6_jarvis_discovery_20261129T211705/` (sha256 `220d2fb7…`).
+
+**Performance (9-control probe).** Parser 0.649 ms/call; plan 7.849 ms median; serialize +
+reload 0.018 ms/call; live discovery 249.969 ms median; full dispatch 288.395 ms. The
+renderer was not measured; the small tree is not evidence of broad performance.
+
+**Statuses.** DF-6 C6 moves **PARTIAL → PASS**. DF-6 overall stays **PARTIAL** (isolated
+session transport, hardware/operator rows). Phase 29/30/31 stay **PARTIAL**. Group 1
+stays **NOT CLOSED**: 78 PASS / 8 PARTIAL / 4 BLOCKED of 90 — C6 is not a Group 1 row.
+
+**Limitations.** Renderer not browser-verified; inspection is scoped to the focused window
+observed at execution; the plan store is the in-memory TTL approval store; skills still do
+not emit `DesktopAction`s; the full ~2,254-test suite was not run.
+
+---
+
+## DF-6 JARVIS discovery — browser verification (2026-11-29, later pass)
+
+**Browser.** The JARVIS panel was driven in the real browser against the app on
+`127.0.0.1:8001` (system Python 3.13 + comtypes, `tmp/` data dir, loopback session
+auth, no production code changed): **A** unique match (`chkInclude` / 50002, 9
+inspected, `binding_source: observed_foreground`), **B** no match (same request, probe
+without the control, 0 candidates), **C** ambiguous (2 candidates, `chosen: null`), and
+**D** 11/11 approval/security checks (replay 403, command-bound 403, missing/unknown
+token 403, no plan-supplied window identity). Probe counters stayed `0/0/0`.
+
+**Tests.** Targeted 258 passed / 872 subtests (one venv-only `comtypes` failure that
+passes 18/18 under the system interpreter); consolidated nine-suite regression
+**391 passed / 995 subtests, 0 failed** (342.96 s).
+
+**Statuses.** DF-6 C6 **PASS** (now browser-verified), DF-6 overall **PARTIAL**,
+Phase 29/30/31 **PARTIAL**, Group 1 **NOT CLOSED** (78 PASS / 8 PARTIAL / 4 BLOCKED of
+90). Evidence: `docs/evidence/df6_jarvis_browser_20261129T231036/`.
+
+**Observations recorded, not changed:** the approval banner says "All planned actions
+completed" while the summary says "Executed 0/1" on a failed discovery; the companion
+kept a progress line from an out-of-band API run; the project venv lacks `comtypes`.
+
+---
+
+## Explore reliability remediation (2026-11-29)
+
+**Scope.** Explore research path only. No NovaMarket or Extra 1/Extra 2 files
+were changed; unrelated dirty DF-6/UI work was preserved. No commit, push or
+deploy.
+
+**Defect.** `Bangladesh, Pakistan agree to trade essential goods` was planned
+as `bangladesh pakistan` because the headline path kept only proper nouns. The
+weak entity-only relevance gate then accepted cricket, East Pakistan history
+and generic country pages, and evidence ranking had no event-relation check.
+
+**Fix.** Event-preserving deterministic queries, `is_directly_relevant()` for
+event/headline/question focus, sentence-level event alignment, numbered local
+citations, honest no-evidence abstention, source class/publisher/date/retrieval
+provenance, and confidence capped unless full pages were read.
+
+**Measured.** 61-case labelled offline benchmark: precision@3 0.681 → 0.831,
+irrelevant-result rate 0.260 → 0.000, misleading-answer cases 18 → 0,
+abstention 0/2 → 2/2. Exact live query: all six shipped sources trade-relevant,
+no cricket/1971, two trade videos, 3/6 pages read, 4.7–8.5 s total. Focused
+Explore/evidence/routing regression: **158 passed / 89 subtests**, API reference
+sync **6 passed / 666 subtests**, plus the benchmark's 61 cases with 0 failures.
+
+**Status.** Exact reproduced defect PASS; labelled benchmark PASS. Broad
+live-web generalization, full-text coverage, publication metadata and visual UI
+verification remain PARTIAL and are recorded in
+`docs/EXPLORE_RELIABILITY_AUDIT_AND_REMEDIATION_REPORT.md`.
+
+- DF-6 truthfulness remediation (2026-11-30): the approval banner and summary now
+  read ONE execution verdict (`executionStatus` in `render-panels.js`), so a
+  discovery or a failed execution can never claim "All planned actions completed";
+  the companion only takes progress from runs this page owns, and a run's frames
+  stop counting when its response arrives. Evidence and the one open face-state
+  item: `docs/evidence/df6_truthfulness_20261129/`.
+
+- Group 1 closure pass (2026-12-01): three software items closed - the companion no
+  longer holds "Waiting for approval" after a refused run (a plan's gate is superseded
+  by its own execution), `/command/execute` no longer drops an approved desktop plan as
+  `not_an_action`, and strict mypy is clean again. Full suite and both mypy views green;
+  the open Phase 29/30/31 rows remain environmental or decision-gated, so Group 1 is
+  still NOT CLOSED. Report: `docs/GROUP_1_FINAL_CLOSURE_REPORT.md`.
+
+### Same pass - two more software findings (2026-12-01)
+
+Running the full suite (rather than only the Group 1 files) surfaced two more defects,
+both fixed:
+
+* `tests/test_event_correlation.py` still called `releaseActivitySlot`, deleted when the
+  DF-6 remediation replaced it with `finishActivitySlot` + the finished-run set, so the
+  Node driver threw before asserting anything. The driver now uses the current API; the
+  assertions are unchanged and additionally cover "a finished run's own late frames are
+  dropped".
+* Three focus-ring contract failures: `:focus-visible` sat inside the
+  `.nova-float-close:hover` selector group without declaring an outline; a
+  `.companion-face:focus-visible` rule existed for a class no markup carries (and the
+  same dead class suppressed `outline`); and classless interactive elements (bare
+  inputs, a `<summary>`) had no ring in a keyboard walk. Fixed by splitting the hover
+  group, adding one element-level `input/select/textarea/summary:focus-visible` fallback
+  (class rules stay more specific), and removing the dead companion rule and its
+  `outline: none` with a comment to restore both with the markup.
+
+---
+
+## Roaming NOVA final acceptance (2026-12-04)
+
+**Status: CONDITIONALLY ACCEPTED.** Independent audit of the roaming pet in
+NovaControl and NovaMarket; the original left-bottom NOVA card and its five
+controls were not changed. Five confirmed defects were fixed across the two
+passes: reduced-motion restoration in NovaControl (note cleared, exploration
+restarted), NovaControl observer/remount lifecycle (observers tracked and
+disconnected; remount restores the 120 px avatar), NovaMarket's reduced-motion
+effect that forced `autoExplore:false` and never restored it, a click-less drag
+that swallowed the next tap in **both** apps, and NovaControl's reduced-motion
+boot that rewrote `autoExplore` to `false` in memory.
+
+The final closure pass (report §0d) reproduced the staged 390 px failure at the
+event level: the drag emitted no click, so the one-shot suppression flag
+survived and discarded the next tap. `startDrag()` now resets it; NovaMarket
+uses `createClickGate()` with the same reset-on-pointer-down semantics. The
+combined touch audit is now **20/20**, the clean browser regression **19/19**,
+and the permanent deterministic harness **42/42**.
+
+Reduced motion **31/31** (boot/restore browser check **7/7**),
+persistence/lifecycle **30/30**, populated-chart fixture **6/6**, performance
+**14/14** on retry (first run 13/14 on transient app-level hidden-thread time),
+NovaControl acceptance **44/44** and NovaMarket **36/36**. Regressions: **220
+Python tests / 852 subtests passed**, NovaMarket **141 Node tests passed**,
+production build passed. Physical-device touch remains **NOT VERIFIED**;
+genuine populated-chart collision remains **BLOCKED** because the market
+service is disabled (`lifecycle: disabled, enabled: false`) and NSE is closed,
+so the fixture is retained as automated coverage rather than live-market proof.
+Market 500s were classified separately as `NotOperationalError` mapped to
+generic 500. Evidence: `docs/evidence/extra1-roaming-closure-2026-12-04/`;
+report §0d of `docs/EXTRA1_AVATAR_LAB_INTEGRATION_REPORT.md`.
+
+## Group 1 — final remediation pass (2026-12-04, uncommitted work tree)
+
+**Status: GROUP 1 — NOT CLOSED / OPERATOR ACTION REQUIRED.** 81 PASS / 5 PARTIAL /
+4 BLOCKED / 0 FAIL of 90 rows (`docs/GROUP1_FINAL_ACCEPTANCE_MATRIX.md`). Every open
+row is hardware, OS authorization or the operator's own environment; none is a
+software gap.
+
+Software closed in this pass:
+
+* Telemetry timing: `AdbPhoneRunner` caches the ADB device list for 2 s
+  (`DEVICE_CACHE_SECONDS`), so a status poll (`application.status()` →
+  `/system/telemetry`, the System panel) no longer spawns `adb devices` per read;
+  `connect()` always clears the cache and probes once. Pinned by
+  `PhoneDeviceCacheTests` (3 tests).
+* UIA test environment: `comtypes>=1.4; sys_platform == 'win32'` in the `dev` extra and
+  installed into `.venv`. Installing 1.5.0 exposed a live defect — `GUID` moved to the
+  package root — so `desktop/uia.py` now accepts either location, pinned by
+  `test_connect_accepts_either_guid_location`.
+* The three operator-approved AUTOMATIC policies (schedule adaptation, live agent
+  pipeline, skill curation) are implemented inside the existing subsystems, bounded,
+  reversible and recorded; 17 new tests.
+
+Verification: one controlled 14-group run over a frozen 734-path manifest —
+**6,922 passed, 0 failed, 4,750 subtests, 14/14 groups exit 0**, reconciled against the
+6,922-test collection (JUnit 11,672 = 6,922 + 4,750 subtests). Final-tree re-run of the
+CSS/companion-sensitive files: 268 passed, 859 subtests, identical static hashes before
+and after. Both `mypy` views clean (557 files). Live browser run on 127.0.0.1:8003: plan
+gates, approved discovery executes and is refused truthfully, companion settles to idle
+with zero open activities, token replay 403.
+
+Evidence: `docs/evidence/group1_final_20261204/`; report §16 of
+`docs/GROUP_1_FINAL_CLOSURE_REPORT.md`; open rows in
+`docs/GROUP1_REMAINING_BLOCKERS_AND_OPERATOR_ACTIONS.md` §13–14.
+
+## Group 1 — operator-closure pass (2026-12-05, uncommitted work tree)
+
+**Status: GROUP 1 — NOT CLOSED / OPERATOR ACTION REQUIRED.** 82 PASS / 5 PARTIAL /
+3 BLOCKED / 0 FAIL of 90. No product code or test was changed in this pass.
+
+Closed this pass: **Phase 29 #27 (long-running stability)** — a genuine 65.1-minute
+continuous soak against the live service (3,908 s, 389 samples) with RSS 227.4 → 225.9 MB,
+threads 35 → 35, operations ticks 5,947 → 6,197, activity entries bounded at 7, four
+`/ask` turns all 200 in 0.93–1.20 s, five induced errors recovered, and three transient
+non-200s recorded and explained (two rate-limiter 429s under an overlapping burst, one
+client timeout at peak system load). The page still loaded to `idle`/`Present` with no
+console output after the run.
+
+Still open (eight rows, unchanged statuses):
+Phase 29 #2 (BLOCKED, display mode), #12 (PARTIAL, the editor half of the dev workflow is
+unverified — the disposable run planned and executed but produced no file effect), #16
+(BLOCKED, no second display), #20 (PARTIAL, isolated session impossible on this Windows
+Home host — scope decision prepared), #21 (BLOCKED, sleep/resume), #29 (PARTIAL, derived);
+Phase 30 #3 (PARTIAL, OS reboot), #15 (PARTIAL, reboot + 2 h soak).
+
+Evidence: `docs/evidence/group1_operator_closure/` (nine-row reconciliation, environment
+probe, second-session scope decision, operator procedures, dev-workflow transcript, soak
+run 1 partial + run 2 complete, regression notes); report §17.
+
+## Group 1 — operator-closure pass 2 (2026-12-05, uncommitted work tree)
+
+**Status: GROUP 1 — NOT CLOSED.** 82 PASS / 6 PARTIAL / 2 BLOCKED / 0 FAIL of 90.
+
+* **Phase 29 #2 → PASS.** Two physical modes and two effective scale factors verified live
+  (2560×1600@120 at 200 %, 1920×1200@120 at 150 %), no layout overflow, an in-page click at
+  150 % worked, UI state survived, native mode restored and verified. Evidence:
+  `docs/evidence/group1_operator_closure/resolution/`.
+* **Phase 29 #5 → PARTIAL (regression).** Live `/desktop/plan` + `/desktop/execute` run
+  pasted text and Enter into the operator's Brave window instead of the PowerShell window
+  it had just opened: `focused_window` was the browser, `expected_identity` null,
+  `aborted: false`. The identity guard is only engaged when `expect_handle`/`expect_pid`
+  are supplied and this path never supplies them. `dev_workflow/FINDING.md` has the
+  record and the two-part fix.
+* **Phase 29 #12 stays PARTIAL.** Three attempts; no command reached a shell. The
+  disposable project (`C:\Users\NARASIMHA\ncdev`: `build.py`, `stage1.cmd`, `stage2.cmd`)
+  and expected outputs are ready to re-run once targeting is bound.
+* Unchanged: #16 (one display), #20 (no isolation), #21 (no sleep/resume), 30 #3/#15 (no
+  reboot), #29 derived.
+
+## Pass 2026-12-06 — sleep/resume (#21) and controlled restart (#30 #3)
+
+**Status: GROUP 1 — NOT CLOSED.** 84 PASS / 5 PARTIAL / 1 BLOCKED / 0 FAIL of 90.
+
+* **Phase 29 #21 → PASS.** A real suspend: `SetSuspendState` by P/Invoke returned True,
+  Kernel-Power 42 at 18:38:52 and 107 at 18:38:54, 27 s service gap, first answer 317 ms
+  then normal, 1 252/1 255 data files byte-identical, ticks continued 1 732 → 1 738, no
+  duplicate work. Evidence: `system_recovery/SLEEP_RESUME_2026-12-06.md`.
+* **Phase 30 #3 → PASS.** Controlled restart (Event 1074) at 18:41:53, boot 18:44:21. The
+  persistence probe objective and its deferred task survived; ticks 1 741 → 1 756; 1 251/1 255
+  data files byte-identical, none missing. Evidence: `system_recovery/pre_restart_clean.json`,
+  `post_restart_clean.json`.
+* **Phase 29 #20 stays PARTIAL, limitation accepted** by the operator: no isolation surface on
+  this Windows Home host; no account was provisioned. Not reclassified.
+* **Phase 30 #15 is running.** The 2-hour soak started 18:48 IST (7 260 s, 10 s interval);
+  samples land in `soak2h/soak_samples.jsonl`. It closes on a clean completion.
+* **Incident, not evidence:** the 12-05 19:06:58 hard reset (Kernel-Power 41 + 6008, no dump)
+  followed a no-op `rundll32` suspend call and cost one active objective; it is recorded in
+  `system_recovery/post_restart_state.json` and not counted as a restart pass.
+
+Open rows (6): #5, #12, #16 (BLOCKED), #20 (limitation), #29 (derived), 30 #15 (soak running).
+
+### Soak result and cleanup (2026-12-06)
+
+**Phase 30 #15 → PASS.** 7,258.6 s observed of 7,260 s requested, 726 samples, zero HTTP
+failures, RSS flat (215.6 → 215.6 MB, max 218.1), threads 24 → 26, ticks 1,760 → 2,235, nine
+induced transients all recovered in 37–92 ms, eleven SSE probes clean. Evidence:
+`soak2h/`. Phase 30 is now fully PASS.
+
+Cleanup done: probe objective deleted (objectives back to 0, API `{"status":"deleted"}`), once-only
+Startup script removed (Startup folder clean), `NCWakeTest` scheduled task deleted. The service on
+127.0.0.1:8003 is left running as before, PID 20628.
+
+**Status: GROUP 1 — NOT CLOSED.** 85 PASS / 4 PARTIAL / 1 BLOCKED / 0 FAIL of 90.
+Open: #5, #12, #16 (blocked), #20 (limitation), #29 (derived).
+
+### Explore — 5-second deadline and quality (2026-12-06)
+
+Explore now enforces a single 5-second request deadline across planning,
+retrieval and synthesis, with per-stage budgets, cancellation of a stalled
+model, a concurrent merged provider race (DuckDuckGo Lite, Bing, Google News
+RSS, Google HTML, Wikipedia), 1.8 s per-provider timeouts, a 0.6 s grace and
+120 s cooldowns for rate-limited surfaces. Measured live: cold p50 2.97 s /
+p95 3.91 s / max 3.91 s, 9/10 query categories sourced, exact
+Bangladesh–Pakistan trade query correct and cited with no cricket/history.
+Partial answers are labelled and contradictions reported. 204 focused tests +
+154 subtests pass; mypy clean. Remaining limitation: free search surfaces
+rate-limit burst traffic; Explore then abstains inside the deadline instead of
+padding. Record: `docs/EXPLORE_5S_DEADLINE_AND_QUALITY_REPORT.md`.
+
+### Full-suite regression (2026-12-06)
+
+`NOVACONTROL_DISABLE_OLLAMA=1 python -m pytest -q` on `f62b8e2`: **6,951 passed, 1 skipped,
+0 failed, 4,761 subtests passed**, exit **0**, 52:05. Evidence:
+`docs/evidence/group1_operator_closure/regression/`. Caveat: `ui_version` changed mid-run
+(other session editing static UI); re-run after that work settles before final sign-off.
+
+Group 1 is **NOT CLOSED** at 85 PASS / 4 PARTIAL / 1 BLOCKED / 0 FAIL; the remaining rows are
+29 #5, #12, #16, #20 and #29.
+
+### Explore — 36-query real-world acceptance campaign (2026-12-06)
+
+Ran 36 verbatim queries against the restarted Explore service (port 8022, PID 15620,
+repaired code) across nine categories, real providers and real page retrieval. Latency
+passes cleanly: cold p50 3.47 s, p95 3.95 s, p99 4.10 s, max 4.17 s, 0 requests over the
+5 s deadline, warm cache 3.8–68 ms. Honesty holds: 18/36 labelled partial or explicit
+abstention, 0 fabricated dates/claims. Answer quality does **not** pass: mean 13.97/40
+(34.9 %), 21/36 queries served Wikipedia-only source sets (76 of 87 sources Wikipedia, 11
+Google News; DDG/Bing/Google HTML contributed none under throttling), 24 page reads across
+36 queries, and several off-topic answers (semiconductor → automotive, RAG → slang
+glossary, policy → British Raj). One confirmed reproducible defect: the Wikipedia provider
+returns related-links snippets and `+`-joined URLs, so a page's navigation strip satisfies
+the relevance gate (reproduced twice; trace in `tmp/explore_36_query_acceptance/`). Verdict:
+**PARTIAL**. Report: `docs/EXPLORE_36_QUERY_REAL_WORLD_ACCEPTANCE_2026-12-06.md`. No code
+was changed during the campaign.
+
+### Final defect remediation (2026-12-07)
+
+Phase 29 #5 and #12 are closed **PASS**. The plan/execute path now binds the
+launched window's handle/pid into every following type/press step, refuses input
+when the identity is missing, and re-checks the foreground before the first key;
+a live run typed into the Git CMD window it opened and created `sum=15`, while
+four mismatched live runs refused with zero input events. The two-stage workflow
+creates, modifies and refuses duplicates with real file effects.
+
+Counts: **87 PASS / 2 PARTIAL / 1 BLOCKED / 0 FAIL of 90** (was 85/4/1). Remaining:
+29 #16 (no second display), #20 (accepted limitation), #29 (derived). Group 1 is
+**NOT CLOSED** as a full environmental acceptance; all software-actionable defects
+are resolved. See `GROUP1_FINAL_DEFECT_REMEDIATION_REPORT.md`.
+
+### Explore quality remediation Phase 2 (2026-12-07)
+
+Implemented and regression-tested the remediation for the 36-query campaign's quality
+defects: Wikipedia admission now validates the article lead and canonical URL (no
+related-links snippets or `+` URLs), evidence selection is intent-aware with biography/
+history/cause/acronym filters, comparison and sub-question coverage is computed from
+evidence, and temporal scopes/publication dates/scheduled dates produce structured
+diagnostics. The 5 s deadline remains enforced. Checks: **252 passed / 154 subtests**, mypy
+clean (17 Explore files); live eight-query run had a 2.674 s maximum, all `deadline_met`.
+Live quality was **PARTIAL** because DuckDuckGo/Bing/Google and Wikipedia throttled this
+IP during the final batch; CRISPR/solar fell back to news headlines and three queries
+abstained honestly. No cooldowns or deadlines were relaxed. Report:
+`docs/EXPLORE_QUALITY_REMEDIATION_PHASE2_2026-12-07.md`. Do not start the next 36-query
+campaign until provider capacity recovers.
+
+### Explore Phase 3 provider recovery and live acceptance (2026-12-08)
+
+DuckDuckGo recovered (6 results / 6 domains, 0.9 s); Wikipedia answered; Google HTML
+returned zero, Bing returned navigation/chrome results, and Google News RSS was
+aggregator-only/intermittent. Provider grace is now 1.6 s (under the 1.8 s timeout) so
+RSS cannot cancel a usable DDG set; schedule answers quote only in-window event clauses;
+coverage recognizes learning-difficulty phrasing; dangling/meta/punctuation cleanup was
+extended. Final cold eight-category campaign: **3 GOOD, 2 GOOD WITH LIMITATION, 2 PARTIAL,
+1 HONEST ABSTENTION**; all `deadline_met`, max **4.936 s**. The verdict is **PARTIAL**
+because the CRISPR mechanism answer is incomplete/contains Google News redirects, and the
+recent-news answer used one undated July page instead of abstaining. Checks: **258 passed /
+154 subtests**, mypy clean. No paid API, LLM, cooldown bypass or 36-query campaign. Report:
+`docs/EXPLORE_PHASE3_PROVIDER_RECOVERY_AND_LIVE_ACCEPTANCE_2026-12-08.md`; traces:
+`tmp/explore_phase3_provider_recovery/`. Full live acceptance is not claimed.
+
+### Explore Phase 4 answer quality and evidence integrity (2026-12-08)
+
+Closed the Phase 3 live defects: CRISPR component-first mechanism answers (guide
+RNA/Cas9/repair), strict post-read recent-news freshness with abstention, current
+India/China figures ahead of labelled historical targets, and confirmed/tentative
+schedule labels with in-window coverage. Unresolved Google News redirects and
+undated pages are rejected rather than cited; hatnote/licence/chrome text is
+removed. Final cold eight-question table: **3 GOOD, 3 GOOD WITH LIMITATION, 2
+HONEST ABSTENTION, 0 PARTIAL**; all `deadline_met`, selected maximum **4.508 s**.
+Checks: **75** focused Phase 4 tests; **280 passed / 154 subtests** in the
+established Explore-focused set; mypy clean (17 files). Verdict: **PASS for the
+Phase 4 defects**, with provider and metric limitations documented. Provider
+recovery is not claimed. Report: `docs/EXPLORE_PHASE4_ANSWER_QUALITY_AND_EVIDENCE_INTEGRITY_2026-12-08.md`;
+traces: `tmp/explore_phase4_answer_quality/`. No commit, push, deploy or
+NovaMarket change.
+
+### Group 1 software remediation closure (2026-12-07)
+
+Closure record: `GROUP1_SOFTWARE_REMEDIATION_CLOSURE_2026-12-07.md`. Software
+remediation is complete (#5, #12 PASS); full environmental acceptance is pending
+(#16 needs a physical second display, #20 is the accepted limitation, #29 is
+derived). Matrix unchanged at **87 PASS / 2 PARTIAL / 1 BLOCKED / 0 FAIL of 90**;
+stable regression 7,015 passed / 1 skipped / 0 failed, `ui_version` unchanged
+before and after. Next milestone, gated by the rows above: **Group 2 acceptance
+audit (Phases 32–34)**, not started.
+
+### Group 2 independent acceptance audit (2026-12-08)
+
+Phases 32–34 were independently audited against a real isolated server, the
+real UI, restart durability, adverse inputs and the live provider/hardware
+state. **Group 2 verdict: PARTIAL — 34 PASS / 17 PARTIAL / 1 BLOCKED / 1 NOT
+TESTED / 0 FAIL of 53 requirements.** No open Critical or High defect remains.
+
+Six software defects were found and fixed with regressions:
+
+- **D1 (High)** — non-boolean approvals/`keep` (`"false"`, `"true"`, 0, 1,
+  `null`) were truthy and executed configuration restore / memory resolution.
+  Four routes now reject non-booleans with 422 and no side effect.
+- **D2 (Medium)** — the 1 ms latency budget ignored category-keyed observations
+  and selected a model with a recorded 20,049.5 ms timeout. `_latency_for` now
+  uses all measured evidence; live retest blocked by RAM.
+- **D3 (Medium)** — the routing preview was erased by the catalogue refresh;
+  render order fixed.
+- **D4 (Medium)** — recommendation marked incidents `recovery_pending` with zero
+  actions; transition now requires a real action (live RLVR stays `diagnosed`).
+- **D5 (Medium)** — routing preview ignored the fast NLU, so a deterministic RAM
+  question previewed as `qwen3:8b`; preview and `/ask` now agree.
+- **D6 (Low)** — deterministic preview wrongly said “No compatible model”.
+
+Verified live: memory 8 records with correction/conflict/privacy/delete and
+restart **8/8**; real qwen3:8b completion **2,015.8 ms**; deterministic `/ask`
+RAM **296 ms**; 34-component health **54.2–69.7 ms** (27 ok / 4 degraded / 2
+unknown / 1 skipped, 4 open incidents, config v7/7); concurrent health 3×200;
+approval 401/403/422 boundaries. Affected tests: **201 passed / 712 subtests**
+(Phase 32 memory 32 + API 6, Phase 33 41, Phase 34 47, web 75); API reference in
+sync at 471 routes; mypy and JS checks clean.
+
+Still open: Phase 32 preferences are not consumed by Phase 33 (IG-1); cloud
+completion is authorization-**BLOCKED**; live latency-budget re-verification,
+adapter-failure fallback and live recovery execution were not reproduced; no
+screenshot was obtainable (DOM evidence only); the external-vector-unavailable
+scenario is **NOT TESTED** because no external vector store exists.
+
+Group 1 remains **87 PASS / 2 PARTIAL / 1 BLOCKED / 0 FAIL**; NovaMarket was not
+touched. Reports:
+[GROUP2_ACCEPTANCE_AUDIT_2026-12-08.md](GROUP2_ACCEPTANCE_AUDIT_2026-12-08.md),
+[GROUP2_DEFECT_REGISTER_2026-12-08.md](GROUP2_DEFECT_REGISTER_2026-12-08.md),
+[GROUP2_ACCEPTANCE_MATRIX_2026-12-08.md](GROUP2_ACCEPTANCE_MATRIX_2026-12-08.md);
+evidence `tmp/group2_acceptance_2026-12-08/`. Next milestone is gated on owner
+acceptance of this PARTIAL verdict and on closing IG-1: **Group 3 not started**;
+no commit, push or deploy.
+
+## IG-1 remediation (2026-12-08)
+
+**IG-1: PASS.** Phase 33 now consumes a bounded, read-only projection of current,
+verified, explicit Phase 32 preferences through
+`PersonalKnowledgeService.routing_preferences()` and optional router
+`memory_context`. The supported signals are `execution_location`,
+`preferred_model`, `latency_priority` and `resource_priority`; irrelevant,
+inferred, superseded, private/sensitive and malformed material is excluded. The
+signals are applied only after capability, availability, context, privacy,
+cloud-authorization, cost and hardware gates.
+
+Live isolated evidence (port 8027, separate data directory):
+
+- `local_only` was applied and explained; a preferred model changed selection
+  from `qwen3:8b` to `qwen3-vl:4b`.
+- Correction version 2 was the only current signal; an inferred cloud conflict
+  was ignored; the preference survived a server restart.
+- Memory recall `/ask` samples were **241.3–337.2 ms** (final-code three
+  **241.3–254.8 ms**) versus the historical
+  **49,955 ms**; fast NLU, one retrieval per request, no Ollama model loaded.
+  The live run set `NOVACONTROL_NLU_ALLOW_LLM=false` because only ~3 GB RAM was
+  free, so the default-config 8B escalation path is not claimed as live re-run.
+- Cloud completion remains authorization-BLOCKED; no paid provider was called.
+  Live low-RAM pressure remains BLOCKED; the resource gate was exercised in an
+  actual application instance with an injected monitor.
+
+Verification: IG-1 **30 passed**; focused affected suites **152 passed**; Phase
+34 **47 passed**; web platform **75 passed / 712 subtests**; web API **79 passed /
+75 subtests**; mypy clean. Evidence:
+[GROUP2_IG1_MEMORY_ADAPTIVE_INTELLIGENCE_REMEDIATION_2026-12-08.md](GROUP2_IG1_MEMORY_ADAPTIVE_INTELLIGENCE_REMEDIATION_2026-12-08.md)
+and `tmp/group2_ig1_remediation_2026-12-08/`.
+
+**Group 2 remains PARTIAL.** IG-1 closure does not upgrade the other open rows
+or authorize cloud execution. Group 3 has not been started; no commit, push or
+deploy was made.
+
+## Group 2 residual closure (2026-12-08)
+
+**Group 2 remains PARTIAL.** Final 53-row counts: **36 PASS / 15 PARTIAL /
+1 BLOCKED / 1 NOT TESTED / 0 FAIL**. Phase 32 **11/4/0/1**, Phase 33
+**11/6/1/0**, Phase 34 **14/5/0/0**. Cross-phase: **8 PASS / 0 PARTIAL**.
+
+Two real defects were fixed this pass:
+
+- **D7** — the adaptive router used a weaker memory estimate than
+  `ModelManager.load` and called the adapter after an explicit load refusal.
+  It now uses the same `memory_bytes`/parameter estimate plus 512 MiB headroom,
+  exempts resident models, and records `resource_exhaustion` without an adapter
+  call. Before: `route local qwen3:8b`, 1 adapter call; after: `route none`,
+  0 calls.
+- **D8** — explicit recall phrasings were shadowed by `ANSWER_QUESTION` /
+  `SCHEDULE_TASK`. `RECALL` now precedes both and covers six memory phrasings;
+  all six take `fast_path` with 0 model calls, while an unknown phrase still
+  escalates once.
+
+Phase 33.12 was re-audited with a real isolated application/API flow on port
+8028: preference applied; provider disabled → `none`; forged desktop token →
+403; restart reloaded the preference but invalidated the old token; rejected
+operation task stayed cancelled; health agreed with routing. **33.12 PARTIAL →
+PASS. 33.6 PARTIAL → PASS** on real RAM telemetry: 8B rejected at 3.18/2.92/3.88
+GB free, 4B selected only when it fit, recovery observed without a restart, and
+a preferred 8B could not override the gate. No model was loaded.
+
+Verification: final 11-file Group 2 command **304 passed**; new residual suite
+**19 passed**; default NLU class **5 passed**; brain/NLU regressions **328
+passed / 767 subtests**; mypy clean on 560 files (default and win32);
+`py_compile`, API-reference sync and `git diff --check` clean. Full repository
+suite not run.
+
+Still open: real default-config 8B NLU (needs ~5.7 GB free; machine had ≤3.9 GB),
+cloud completion (authorization-BLOCKED), live adapter crash/recovery/learning/
+multi-agent scenarios, original Phase 32 A–G and Phase 34 A–H, relation
+traversal/consolidation, and external-vector-unavailable. Group 1 remains
+**87 PASS / 2 PARTIAL / 1 BLOCKED / 0 FAIL**; NovaMarket and Explore were not
+modified. Reports:
+[GROUP2_RESIDUAL_CLOSURE_AUDIT_2026-12-08.md](GROUP2_RESIDUAL_CLOSURE_AUDIT_2026-12-08.md),
+[GROUP2_PHASE33_12_CROSS_PHASE_VERIFICATION_2026-12-08.md](GROUP2_PHASE33_12_CROSS_PHASE_VERIFICATION_2026-12-08.md),
+[GROUP2_RESOURCE_PRESSURE_VERIFICATION_2026-12-08.md](GROUP2_RESOURCE_PRESSURE_VERIFICATION_2026-12-08.md),
+[GROUP2_DEFAULT_NLU_8B_VERIFICATION_2026-12-08.md](GROUP2_DEFAULT_NLU_8B_VERIFICATION_2026-12-08.md),
+[GROUP2_FINAL_ACCEPTANCE_MATRIX_2026-12-08.md](GROUP2_FINAL_ACCEPTANCE_MATRIX_2026-12-08.md);
+evidence `tmp/group2_residual_closure_2026-12-08/`. Group 3 not started; no
+commit, push or deploy.
+
+## Explore holdout defect closure — PARTIAL (2026-12-08)
+
+Q05 Kourou launches, Q10 2027 eclipse, coverage calibration, and shared-process latency are fixed and verified. Q05 lists Metop-SG B1 (confirmed, 18 Dec 2026), IRIDE 1 (tentative, Dec 2026), and Galileo L15 (tentative, Feb 2027) at coverage 1.0; PLATO (Mar 2027) is outside the 90-day window. Q10 answers 2 August 2027 with path countries, regions, and the totality/partial distinction at coverage 1.0. Shared-process latency: 36/36 queries under 5.0 s across three trials, median 3.857–3.926 s, max 4.593 s. Focused checks: 169 passed, 35 subtests passed; mypy clean on 20 Explore files; `git diff --check` clean. The final isolated run had a free-search outage (11/12 zero sources), so the benchmark is **PARTIAL**, not a clean 12/12 answer-quality pass. No commit, push, deploy, migration, NovaMarket change, or Group 3 work. Record: `docs/EXPLORE_HOLDOUT_DEFECT_CLOSURE_2026-12-08.md`.
+
+## Explore 40-question diverse holdout — PARTIAL (2026-12-09)
+
+Ran 40 new questions across 10 categories in isolated and shared mode. Scorecard:
+**10 PASS, 27 PARTIAL, 2 ABSTAIN, 1 FAIL**. q14 is the failure: it gives
+September 3.7% as the most recent rate for November 2025 and omits the 2.7%
+November figure. q10/q11 abstained with no usable sources; q12 correctly rejected
+an unverifiable summit premise. Isolated median 3.977 s, max 5.560 s (q03 miss).
+Shared median 3.675 s, max 5.074 s (q39 miss); six shared requests had zero
+sources, including q13, q15 and q16, which worked in isolation. No answer reuse or
+corpus-specific code branch found. Focused checks: 185 passed, 35 subtests
+passed; mypy clean on 20 Explore files; `git diff --check` clean. Verdict:
+**PARTIAL**. Record:
+`docs/EXPLORE_40_QUESTION_DIVERSE_HOLDOUT_ACCEPTANCE_2026-12-09.md`.
+
+## Explore 40-question remediation — PARTIAL (2026-12-12)
+
+q14 (BLS 2.7%, October 2025 unpublished, category changes; no 3.7% conflict)
+and q23 (2026 edition rejected; safe abstention) are fixed in isolated and
+shared mode. q03/q39: 3.513/3.957 s isolated, 3.553/4.000 s shared, and
+trials 3.820–4.781 s / 4.197–4.498 s, all under 5 s. q13/q15/q16 source counts:
+6/6, 5→6, 2/2. Isolated p50 3.933 s, p95 4.150 s, max 4.713 s, 0 misses;
+shared p50 3.966 s, p95 4.598 s, max 5.220 s (q32, 1 miss). Independent grading:
+**2 PASS, 19 PARTIAL, 10 ABSTAIN, 9 FAIL**; zero sources 10/40 isolated and
+6/40 shared. Cold boot occasionally hangs/crashes in Pydantic before app
+creation; retries succeed. Checks: 122 passed, 2 subtests; mypy clean on 21
+Explore files. Verdict: **PARTIAL**, not closed. Record:
+`docs/EXPLORE_40_QUESTION_REMEDIATION_2026-12-12.md`.
+
+## Group 3 Package A (2026-12-15)
+
+Verdicts: 35.22 PARTIAL; 36.22 PARTIAL; integration acceptance PARTIAL (18/18 isolated checks); Package A overall PARTIAL. Group 3 remains NOT PASS.
+Evidence: `docs/GROUP3_PACKAGE_A_IMPLEMENTATION_AND_ACCEPTANCE_2026-12-15.md`, `tmp/group3_package_a_2026-12-15/`.
+Checks: 145 focused passed; test_web_api 80 passed + 75 subtests; mypy, ruff (new files), compileall, git diff --check all exit 0.
+Open: Ollama test flake (unproven cause); Package D subtest gap 4,767 vs 4,769; 36.11; 35.24. No commit, push or deploy.
+
+## Group 3 Package A closure pass (2026-12-15)
+
+- Verdict: PARTIAL, NOT CLOSED. Group 3 NOT PASS.
+- Gate proven on fixtures and isolated service path; regression green (focused 166 passed, web API 80 passed, exit 0).
+- Open: live discovery (blocked, no credentials), product tick has no HTTP route, Ollama flake unresolved, expired/blocked end-to-end states, Package D gap 4,767 vs 4,769.
+- Details: `docs/GROUP3_PACKAGE_A_IMPLEMENTATION_AND_ACCEPTANCE_2026-12-15.md` §9.
+
+## Group 3 Package A final closure pass (2026-12-15)
+
+- Verdict: **PARTIAL — NOT CLOSED.** Group 3 remains NOT PASS.
+- Synthesis proven at the real application boundary with local deterministic providers (4 app tests); scheduler lifecycle proven through the real internal ticker (2 app tests, 0.5 s tick); sensitive authorization tests 30–45 plus HTTP test; isolated acceptance 27/27 checks, exit 0.
+- Fixed: the tick skipped approved sensitive tasks and wrote no refusal record; `GET /product/status` now shows `autonomy`; UI renders `task.review_reason` (static check only).
+- Checks: focused 6 files **177 passed, 667 subtests**, exit 0; `test_web_api.py` **80 passed, 75 subtests**, exit 0; mypy, compileall, `git diff --check`, API reference check exit 0; Ruff 0 findings on added lines (164 pre-existing HEAD findings).
+- Open: Ollama root cause unproven (UNRESOLVED blocker; 10 loop runs + 5 isolated runs passed); external/live discovery providers untested (no credentials); no revoke route for sensitive approvals; Package D subtest gap 4,767 vs 4,769 OPEN (separate item, Package D report §7.2).
+- Details: `docs/GROUP3_PACKAGE_A_IMPLEMENTATION_AND_ACCEPTANCE_2026-12-15.md` §10; evidence `tmp/group3_package_a_2026-12-15/`. No commit, push, deploy or production change.
+
+## Explore Phase 2 final remediation (2026-12-15)
+
+- Verdict: PARTIAL, not closed.
+- Cold start 20/20 healthy, clean shutdown and port released; default cold start reduced from about 42 s to 14.1 s by sharing one failed Ollama probe.
+- Shared latency p50 3.926 s, p95 4.202 s, max 4.375 s, 0/40 over 5 s; isolated max 4.299 s; fresh-process max 4.512 s.
+- Evaluator: 0 invalid citations, 0 irrelevant-citation PASSes, 0 unsupported-claim PASSes; q12 justified abstention; provider abstentions separated.
+- Limits: answer quality remains partial (2 PASS shared, 2 isolated, 3 fresh-process); q25 failed on wrong Wikipedia evidence; q29/q39/q24/q19/q03 incomplete; provider abstentions q11/q23/q28.
+- Checks: 372 passed, 39 subtests; mypy clean on 10 files; compileall and diff-check exit 0. Full repository suite not run.
+- Details: `docs/EXPLORE_PHASE2_FINAL_REMEDIATION_2026-12-15.md`; evidence: `tmp/explore_phase2_2026-12-15/`.

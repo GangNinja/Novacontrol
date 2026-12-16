@@ -1735,6 +1735,45 @@ the measured example), and the isolated session still reports
 Group 1 **NOT CLOSED**. Report:
 [DF6_LIVE_UIA_VERIFICATION_REPORT.md](DF6_LIVE_UIA_VERIFICATION_REPORT.md).
 
+### O.12 Post-UIA audit of `dc01bca` and the dedicated-session decision (2026-11-28)
+
+Independent revalidation, not a restatement: `main` and `origin/main` are both
+`dc01bca` (ahead/behind `0 0`), the tree was clean, and the archived evidence was
+re-hashed rather than trusted (see `DF6_LIVE_UIA_VERIFICATION_REPORT.md` §10).
+
+**UIA milestone.** All 23 assertions in the archived final run are PASS, the probe
+JSONL shows `ready -> text -> apply (clicks 1) -> closed` with `keys 0`/`mouse 0` on
+every row, and the four reported corrections (plus a fifth, the re-acquisition root)
+are present in the committed source with seven regression tests whose assertions were
+read individually. This pass's focused run: **230 passed, 50 subtests**
+(`test_df6_uia_live_defects`, `test_df6_dispatch_ledger`, `test_desktop`,
+`test_desktop_input`, `test_phase29_computer`), ruff clean, both mypy views clean over
+555 files.
+
+**DF-6 requirement matrix after this pass.**
+
+| Requirement | State |
+| --- | --- |
+| Interactive keyboard profile containment | **implemented, BEST_EFFORT by measurement** - gated edges, at most one event per identity check, race recorded (43 ledger tests) |
+| UIA profile on standard controls | **live-verified** (`dc01bca`) |
+| UIA on games / canvas / custom-drawn / Electron views | **not implementable in this profile** - measured refusal (`pnlCanvas` exposes no pattern) |
+| Dedicated session/VM isolation | **BLOCKED - `no_session_transport`**; host is Windows 11 Home, so Sandbox and Hyper-V are unavailable, and a second logon session needs an operator credential plus elevation (decision B, readiness report §10) |
+| `no_session_credentials` as a distinct blocker | **not implemented** (recorded gap, not a claim) |
+| `no_session_credentials` as a distinct blocker | **implemented** (2026-11-28, §O.13) — the §O.12 row above describes the earlier pass |
+| Host-ledger acceptance run (§2.9) | **not executed** - needs a transport first |
+| DF-1, DF-2, DF-3, DF-4, DF-5, DF-7 | **outstanding, operator/environment-gated** (second display, display-mode change, sleep/resume, multi-hour soak, dev workflow, reboot) |
+| DF-8 | resolved as a product decision (adopted interpretation A); no code |
+
+**Phase statuses revalidated against the repository:** 27 **PASS**, 28 **PASS**, 29
+**PARTIAL** (criteria 16, 20, 21 and 27 remain partial; DF-1 to DF-5 and DF-7
+outstanding), 30 **PARTIAL** (multi-hour soak and reboot durability), 31 **PARTIAL**
+(#13 under adopted interpretation A is PASS; cross-OS transfer remains unsupported by
+design). No verified work was reopened.
+
+**Verdict: DF-6 PARTIAL, Phase 29 PARTIAL, Group 1 NOT CLOSED.** The UIA half is real
+and independently evidenced; nothing about it closes the arbitrary-application
+requirement, and no substitute isolation was implemented.
+
 ### M.10 Acceptance matrix (updated)
 
 | Row | Criterion | Status |
@@ -2187,3 +2226,327 @@ DF-6/desktop/DF-6-input/D12/LIM-2/AgentCore/Phase 29/30/31 suites, mypy clean on
 files, `git diff --check` clean. The preserved 2026-11-27 evidence is unchanged
 (sha256 `2dfb0a4e18ecf0c50916e107e75fd91c8d3c47bb2d46413719f2e58d0e31cf34`) and the harness
 was not executed.
+
+### O.13 — Group 1 remediation pass: credential blocker, UIA action layer (2026-11-28)
+
+Two software gaps from §O.12 were closed. Neither closes a phase.
+
+**1. `no_session_credentials` implemented** (`computer/session.py`). Distinct
+blocker, Windows-only, emitted only when no transport is configured and no
+credential is declared; `no_session_transport` remains first so `start()` is
+still fail-closed with the profile `blocked`. Four tests pin the split, the
+declared-credential case and the off-Windows case. No credential is read,
+stored, requested or serialized anywhere in the module. Readiness report §11.
+
+**2. The UIA profile now has an action-layer door.** This was a real defect the
+previous pass did not record: `containment: "uia"` could only be requested by
+calling `LocalDesktopRunner._type_text(profile=UIA, uia_target=...)` from a test.
+No `DesktopActionType` carried an element-scoped operation, so no plan, skill
+step, agent action or API request could reach the live-verified transport, and
+`UiaOperation.SELECT`/`TOGGLE` had no caller at all.
+
+What was added:
+
+* `DesktopActionType.UIA_SET_VALUE`, `UIA_INVOKE`, `UIA_SELECT`, `UIA_TOGGLE`.
+* `LocalDesktopRunner._uia_action(operation, target, text="")` — the single
+  element-scoped path: availability check, `UiaTarget` from the action
+  parameters, `UiaAdapter` call, and a `containment: uia` / `guaranteed: true` /
+  `keyboard_events: 0` payload with the resolved element as
+  `destination_identity`.
+* `UiaContainmentError(VerificationError, ContainmentError)` — carries the
+  refusal record (operation, refusal code, bound element, keyboard count) so a
+  refused operation stays evidence instead of an empty error string. Separate
+  from `PasteContainmentError` because no paste exists on this path: a caller
+  must not read it as a chord that may have gone out.
+
+**Refusals stay refusals.** No window identity, an unavailable backend, a stale,
+ambiguous, disabled, foreign-owned or pattern-less control all raise; none of
+them falls back to the keyboard, and the tests assert the simulated transport's
+ledger is empty (`backend.ledger.events == []`) for every refusal case.
+
+**What this does and does not make reachable.** Any caller that builds a
+`DesktopAction` (agentcore `ActionEngine._run_desktop`, a skill step, a
+token-gated plan, an agentic action) can now request guaranteed containment and
+will be told when the target cannot provide it. There is still **no natural
+language or UI producer** that names a control: a spoken "toggle the checkbox"
+does not select an automation element, deliberately. Element discovery remains
+outstanding (see the final report's blocker list).
+
+**Verification executed in this pass** (all from the repository root, `main` at
+`dc01bca`, Windows 11 Home 10.0.26300, Python 3.13.0, `PYTHONPATH=src`,
+`NOVACONTROL_DISABLE_OLLAMA=1`):
+
+| Command | Result |
+| --- | --- |
+| `python -m pytest tests/test_df6_dispatch_ledger.py -q` | **52 passed, 7 subtests**, exit 0 |
+| `python -m pytest tests/test_phase29_computer.py tests/test_phase30_operations.py tests/test_phase31_skills.py tests/test_desktop.py -q` | **218 passed, 24 subtests**, exit 0 |
+| `python -m pytest tests/test_continual_learning.py tests/test_multi_agent_collaboration.py -q` | **111 passed**, exit 0 |
+| `python -m pytest <7 DF-6/desktop files> -q` (pre-change baseline) | **322 passed, 50 subtests**, exit 0 |
+| `python -m ruff check src/novacontrol/computer/session.py tests/test_df6_dispatch_ledger.py` | clean, exit 0 |
+| `python -m ruff check src/novacontrol/desktop/controller.py` | 61 findings — **identical count on `git show HEAD:` copy**, so this pass added none |
+| `python -m mypy src` and `python -m mypy src --platform win32` | "Success: no issues found in 555 source files", both exit 0 |
+
+**Statuses are unchanged:** Phase 27 **PASS**, Phase 28 **PASS**, Phase 29
+**PARTIAL**, Phase 30 **PARTIAL**, Phase 31 **PARTIAL**, interactive keyboard
+**BEST_EFFORT**, isolated session **BLOCKED**, DF-6 **PARTIAL**, Group 1 **NOT
+CLOSED**. Nothing committed or pushed.
+
+### O.14 — Hung UIA provider bounded (2026-11-28)
+
+Third software fix of this pass. A hung UI Automation provider could block a request forever: `uia.py` had one concurrency construct (`asyncio.to_thread`) and **no timeout**, so an unresponsive target application parked the worker thread and the awaiting caller, leaking a thread per retry. Now `UIA_CALL_TIMEOUT_SECONDS = 10.0`, injectable via `UiaAdapter(timeout_seconds=...)`, with a new `UiaRefusal.TIMED_OUT`. The refusal says plainly that the worker thread is **abandoned, not killed** (a blocking COM call cannot be cancelled), and nothing is retried through the keyboard. Pinned by `test_a_hung_provider_refuses_instead_of_hanging_the_request`.
+
+Verification: `pytest tests/test_df6_dispatch_ledger.py tests/test_df6_uia_live_defects.py -q`
+→ **59 passed, 7 subtests**; `ruff` clean on `uia.py`; both `mypy` views clean over 555
+files. Phase statuses unchanged: 27 PASS, 28 PASS, 29 PARTIAL, 30 PARTIAL, 31 PARTIAL,
+DF-6 PARTIAL, Group 1 **NOT CLOSED**. No commit, no push.
+
+### O.15 — UIA element discovery: implemented and live-verified (2026-11-28)
+
+The DF-6 gap that §O.13 left open ("nothing turns a description into a validated
+element") is closed. `UiaTarget` could be addressed but not found: `resolve()`
+required a selector up front, no enumeration existed, and no action carried the
+inspection through the approval/audit layers. Now:
+
+* `UiaDiscoveryRequest` (typed: window handle+pid, name, automation id, control
+  type, ancestor context, required operation) → `UiaDiscovery` with exactly seven
+  outcomes (`unique_match`, `no_match`, `ambiguous`, `unavailable`, `stale`,
+  `unsupported`, `refused`).
+* `rank_candidates()` filters on ownership, control type, id, name and enabled
+  state, then scores additively and records every reason. A tie is `AMBIGUOUS` and
+  returns every candidate with `chosen: null`; a score never authorizes an action.
+* `DesktopActionType.UIA_DISCOVER` + `LocalDesktopRunner._uia_discover` raise
+  `UiaContainmentError` on any non-unique outcome, so a failed or ambiguous
+  discovery cannot be mistaken for a usable target.
+* `ActionEngine.discover_element` / `uia_action` give the agentic layer the same
+  interface and dispatch through the four existing `UIA_*` actions.
+
+**Element discovery (source, uncommitted).** `UiaBackend.enumerate_window`, the
+`UiaDiscoveryRequest` / `UiaDiscovery` / `UiaDiscoveryOutcome` contract,
+`rank_candidates()`, `UiaAdapter.discover()`, `DesktopActionType.UIA_DISCOVER` →
+`LocalDesktopRunner._uia_discover`, and `ActionEngine.discover_element` /
+`uia_action` in the agentic action engine. Nothing parallel was added; the four
+existing `UIA_*` action types, the ownership check, the pattern refusal and the
+dispatch ledger are the path a discovery result takes.
+
+**Tests:** `tests/test_df6_uia_discovery.py` — 26 tests / 4 subtests, all passing.
+
+**Live Windows evidence (executed, read-only):** 13/13 checks against the
+disposable WinForms probe — unique by automation id, stable reacquisition,
+operation-aware match, duplicate-id ambiguity (2 candidates, nothing chosen),
+nonexistent control, disabled control, pattern-less control, foreign-process
+refusal, and probe counters `keys 0 / mouse 0 / clicks 0` proving no input was
+sent. Evidence: `docs/evidence/df6_uia_discovery_20261128T233613/`
+(`evidence_discovery.json` sha256 `458b17b0…`, `probe_state.jsonl` sha256 `7a7b8f98…`).
+
+**Still not built:** natural-language translation of a description into a
+`UiaDiscoveryRequest` (owner: the interpreter/planner), and name-mapping for
+`control_type` in the COM backend (live values are numeric ids such as `50004`).
+Both are recorded, not hidden. **No requirement row changed status**, and Group 1
+remains **NOT CLOSED**.
+
+
+Remaining software work (recorded): natural-language translation into the typed
+request, and `control_type` name mapping in the COM backend. Statuses unchanged:
+Phase 29 **PARTIAL**, Phase 30 **PARTIAL**, Phase 31 **PARTIAL**, DF-6
+**PARTIAL**, Group 1 **NOT CLOSED**. Nothing committed or pushed.
+
+### O.16 — Control types and a typed discovery producer (2026-11-29)
+
+§O.15 left two gaps: live control types were numeric (`50004`), and nothing production
+built a `UiaDiscoveryRequest`. Both are closed.
+
+* `desktop/uia_control_types.py` holds the only mapping (41 identifiers, proven against
+  the installed typelib); `UiaElement` normalizes every backend, so `CheckBox` matches a
+  live `50002` element and an unknown id becomes `Unknown(<id>)` with no matching key.
+* `intelligence/control_target.py` → `AdaptivePlanner` `StepKind.DISCOVER` →
+  `AgenticOrchestrator._dispatch` (window from the observation, never the plan) →
+  `ActionEngine.discover_element` → the existing `UIA_DISCOVER` action → the adapter.
+  Discovery remains read-only; an action is a separate approved `UIA_*` action.
+
+**Control-type mapping (source, uncommitted).** `desktop/uia_control_types.py` is the
+ONE table: 41 `UIA_*ControlTypeId` identifiers → canonical names, with
+`control_type_name` / `control_type_key` / `control_type_id` and an explicit
+`Unknown(<id>)` for anything outside the table (empty key, so it can never satisfy a
+requested type). `UiaElement.__post_init__` normalizes every backend, so COM, simulated
+and test elements share one semantic; `rank_candidates` and `ComtypesUiaBackend.resolve`
+compare keys and fail closed on an unrecognized request type. The table is proven
+against the installed `UIAutomationCore` typelib (set equality, 41 constants), not
+against a recollection.
+
+**Typed producer (source, uncommitted).** `intelligence/control_target.py` reads a
+discovery sentence into a typed description; `AdaptivePlanner` turns it into one
+`StepKind.DISCOVER` step carrying typed `parameters`; `AgenticOrchestrator._dispatch`
+takes the window from the OBSERVED binding (a plan cannot name it) and calls
+`ActionEngine.discover_element` → the existing `UIA_DISCOVER` action → the existing
+adapter. Discovery stays read-only; acting is a separate `UIA_*` action behind the
+approval gateway.
+
+**Tests:** 37 new (`tests/test_df6_uia_control_types.py` 18,
+`tests/test_df6_uia_producer.py` 19).
+
+**Live Windows evidence (executed, read-only):** 13/13 checks — a live Edit reports
+`Edit`/50004, human-readable `Edit`, `CheckBox` and `Button` filters match real
+elements, types stay distinct, an unknown type matches nothing, a sentence-derived
+request reaches the real backend and finds `chkInclude`, ambiguity returns no
+actionable target, and the probe's counters stayed `keys 0 / mouse 0 / clicks 0`.
+Evidence: `docs/evidence/df6_uia_mapping_20261129T000143/` (sha256 `6ff89d91…`).
+
+**Performance:** the reacquisition pass is selector-scoped instead of a second full
+enumeration — measured 373.34 ms → 261.51 ms and 22 → 12 elements described on the same
+live 9-control tree, with the freshness comparison unchanged.
+
+**Still not integrated:** the JARVIS desktop parser (its own token-gated workflow
+surface) and any stored plan/skill that would emit `UIA_DISCOVER`. **No requirement row
+changed status**; Group 1 remains **NOT CLOSED**.
+
+
+### O.17 — JARVIS discovery and stored-plan execution (2026-11-29, later pass)
+
+The JARVIS parser is now a producer of the typed discovery action, and a stored plan can
+carry it through persistence, reload and the production orchestrator.
+
+* `parse_desktop_command` emits a typed `discover` step (`DesktopStep.control`), using the
+  one language layer (`intelligence/control_target.py`); it carries the original-case
+  fragments so the control name keeps its case, and it requires a selector, so "find a
+  button" and every search phrasal stay on the search path.
+* `plan_uia_discover` stores criteria only; `execute_workflow` strips
+  handle/pid/`expect_*` from every discovery action and the runner scopes the request to
+  the window it observes as focused (`_discovery_scope`, `binding_source` recorded). A
+  missing observation is a refusal with zero reads.
+* The renderer draws "Control Discovery — inspection only" with criteria and the typed
+  outcome, never an executed-action success line; a containment failure keeps its
+  `dispatch_record` as its result output so the outcome is displayable.
+* Read-only is unchanged: the live probe's own counters stayed `0/0/0`, the mock ledger is
+  empty in every test, ambiguity/nonexistence are refusals with no chosen element, the
+  deny-by-default gateway is restored, and a follow-up `UIA_TOGGLE` was DENIED.
+
+Evidence: [DF6_JARVIS_DISCOVERY_INTEGRATION_REPORT.md](DF6_JARVIS_DISCOVERY_INTEGRATION_REPORT.md);
+27 new tests; 598 passed / 417 subtests in the 16-suite regression; mypy clean both views;
+ruff no new findings; API reference in sync; 16/16 live checks.
+
+DF-6 C6 is **PASS**; DF-6 overall remains **PARTIAL** (isolated-session transport and the
+hardware/operator rows), Phase 29/30/31 remain **PARTIAL**, and Group 1 remains **NOT
+CLOSED** with unchanged counts. Nothing was committed, pushed or deployed by this pass.
+
+Statuses unchanged: Phase 29/30/31 **PARTIAL**, DF-6 **PARTIAL** (C6 PASS), Group 1
+**NOT CLOSED**. Nothing committed or pushed.
+
+---
+
+### O.18 JARVIS discovery — browser verification (2026-11-29, later pass)
+
+Date: 2026-11-29 (later pass, same working tree; nothing committed or pushed).
+
+Environment: the real app served on `127.0.0.1:8001` through
+`tmp/campaign1/jarvis_browser_app.py` (system Python 3.13, comtypes 1.4.8, `data_dir`
+redirected into `tmp/`, auth enabled so the page unlocked itself with the short-lived
+loopback session cookie). The browser was the Freebuff Local Chromium panel. No
+production module, route, approval rule or UIA transport was modified for this pass;
+the only fixture change is an `-OmitInclude` switch on the disposable
+`tmp/group1/uia_probe_app.ps1`.
+
+| Scenario | Request sent from the panel | What the browser showed |
+| --- | --- | --- |
+| A unique match | `Find the Include subfolders checkbox in the Export dialog.` | "Control Discovery — inspection only" card (Name / Control type / Dialog context / No input) → Approve And Run → `Discovery Result` with **Unique Match**, "Resolved 'Include subfolders' (CheckBox). Nothing was activated.", `1 matching control(s); 9 inspected`, chosen `chkInclude` / 50002, `binding_source: observed_foreground`, `bound_identity [3212740, 20796]`, `keyboard_events 0` |
+| B no match | the same sentence, against the probe variant with `chkInclude` absent | inspection card → **No Match**, "No control in the bound window matches the description.", `0 matching control(s); 8 inspected`, `candidates: []`, `chosen: null`, no first-match fallback |
+| C ambiguous | `find automation id btnDuplicate` (two controls share the id) | **Ambiguous**, "2 controls match equally well ('Duplicate A', 'Duplicate B'); a caller must choose one. Nothing was selected.", both candidates listed, `chosen: null` |
+| D approval/security | live HTTP against the same server, loopback session cookie | 11/11: replay 403, token bound to its command 403 (the other command never ran), still valid for its own command 200, missing token 403, unknown token 403, plan carries no window identity |
+
+In every scenario the executed result card said "Read-only: no keyboard, mouse or pattern
+action was performed", never "Action completed successfully", and both probes' own
+counters stayed `0 keys / 0 mouse / 0 clicks` with zero `keydown`/`mousedown`/`apply`
+rows — the transport ledger is empty.
+
+Screenshots: `A1_unique_plan_card_comtypes.png`, `A2_unique_match_result.png`,
+`B1_no_match_full.png`, `C1_ambiguous_result_top.png`, `E1_narrow_viewport.png`.
+Structured evidence: `browser_evidence.json`, `scenario_d_approval_security.json`,
+`probe_state_default.jsonl`, `probe_state_without_include.jsonl`, `MANIFEST.sha256`.
+
+Console: a fresh page load produced **zero** console messages; the only console noise in
+the session was `ERR_CONNECTION_REFUSED`/`ERR_CONNECTION_RESET` bursts while the server was
+being restarted mid-run plus one 401 from a pre-restart session cookie. Layout: no
+horizontal overflow at 1500x1150 or at 760x935 (narrow panel width 512, result width 420);
+the command input keeps its `JARVIS command input` aria-label at both sizes.
+
+**Findings (recorded, not changed — they are outside a verification pass):**
+
+1. The approval banner reads "Approved & Executed / All planned actions completed." even
+   when the only action failed (B and C), while the summary line above it correctly says
+   "Executed 0/1 action(s) successfully." The typed discovery outcome is correct; the two
+   sentences contradict each other.
+2. After the out-of-band HTTP execution in scenario D, the companion still showed
+   "WORKING / Running action 1/1: Locate btnDuplicate" because those SSE progress events
+   belonged to a run the page did not start.
+3. `.venv/Scripts/python.exe` has no `comtypes`, so a server started from the project venv
+   reports `outcome: unavailable` (honestly, with zero reads) instead of discovering. The
+   browser pass therefore ran on the system interpreter; no package was installed.
+
+Tests for this pass: targeted DF-6 + desktop + JARVIS + web platform
+**258 passed / 872 subtests** in the venv, with one environment-only failure
+(`test_the_table_matches_the_installed_typelib`, which needs `comtypes`; it passes 18/18
+under the system interpreter). Consolidated regression across nine suites (DF-6 dispatch
+ledger, JARVIS discovery, UIA control types, UIA discovery, UIA producer, desktop, JARVIS
+vision fixes, web API, web platform): **391 passed / 995 subtests, 0 failed** in 342.96 s.
+
+Phase 29/30/31 stay **PARTIAL**; DF-6 stays **PARTIAL** with C6 **PASS**; Group 1
+stays **NOT CLOSED** with unchanged counts.
+
+---
+
+### O.18 JARVIS discovery — browser verification (2026-11-29, later pass)
+
+Date: 2026-11-29 (later pass, same working tree; nothing committed or pushed).
+
+Environment: the real app served on `127.0.0.1:8001` through
+`tmp/campaign1/jarvis_browser_app.py` (system Python 3.13, comtypes 1.4.8, `data_dir`
+redirected into `tmp/`, auth enabled so the page unlocked itself with the short-lived
+loopback session cookie). The browser was the Freebuff Local Chromium panel. No
+production module, route, approval rule or UIA transport was modified for this pass;
+the only fixture change is an `-OmitInclude` switch on the disposable
+`tmp/group1/uia_probe_app.ps1`.
+
+| Scenario | Request sent from the panel | What the browser showed |
+| --- | --- | --- |
+| A unique match | `Find the Include subfolders checkbox in the Export dialog.` | "Control Discovery — inspection only" card (Name / Control type / Dialog context / No input) → Approve And Run → `Discovery Result` with **Unique Match**, "Resolved 'Include subfolders' (CheckBox). Nothing was activated.", `1 matching control(s); 9 inspected`, chosen `chkInclude` / 50002, `binding_source: observed_foreground`, `bound_identity [3212740, 20796]`, `keyboard_events 0` |
+| B no match | the same sentence, against the probe variant with `chkInclude` absent | inspection card → **No Match**, "No control in the bound window matches the description.", `0 matching control(s); 8 inspected`, `candidates: []`, `chosen: null`, no first-match fallback |
+| C ambiguous | `find automation id btnDuplicate` (two controls share the id) | **Ambiguous**, "2 controls match equally well ('Duplicate A', 'Duplicate B'); a caller must choose one. Nothing was selected.", both candidates listed, `chosen: null` |
+| D approval/security | live HTTP against the same server, loopback session cookie | 11/11: replay 403, token bound to its command 403 (the other command never ran), still valid for its own command 200, missing token 403, unknown token 403, plan carries no window identity |
+
+In every scenario the executed result card said "Read-only: no keyboard, mouse or pattern
+action was performed", never "Action completed successfully", and both probes' own
+counters stayed `0 keys / 0 mouse / 0 clicks` with zero `keydown`/`mousedown`/`apply`
+rows — the transport ledger is empty.
+
+Screenshots: `A1_unique_plan_card_comtypes.png`, `A2_unique_match_result.png`,
+`B1_no_match_full.png`, `C1_ambiguous_result_top.png`, `E1_narrow_viewport.png`.
+Structured evidence: `browser_evidence.json`, `scenario_d_approval_security.json`,
+`probe_state_default.jsonl`, `probe_state_without_include.jsonl`, `MANIFEST.sha256`.
+
+Console: a fresh page load produced **zero** console messages; the only console noise in
+the session was `ERR_CONNECTION_REFUSED`/`ERR_CONNECTION_RESET` bursts while the server was
+being restarted mid-run plus one 401 from a pre-restart session cookie. Layout: no
+horizontal overflow at 1500x1150 or at 760x935 (narrow panel width 512, result width 420);
+the command input keeps its `JARVIS command input` aria-label at both sizes.
+
+**Findings (recorded, not changed — they are outside a verification pass):**
+
+1. The approval banner reads "Approved & Executed / All planned actions completed." even
+   when the only action failed (B and C), while the summary line above it correctly says
+   "Executed 0/1 action(s) successfully." The typed discovery outcome is correct; the two
+   sentences contradict each other.
+2. After the out-of-band HTTP execution in scenario D, the companion still showed
+   "WORKING / Running action 1/1: Locate btnDuplicate" because those SSE progress events
+   belonged to a run the page did not start.
+3. `.venv/Scripts/python.exe` has no `comtypes`, so a server started from the project venv
+   reports `outcome: unavailable` (honestly, with zero reads) instead of discovering. The
+   browser pass therefore ran on the system interpreter; no package was installed.
+
+Tests for this pass: targeted DF-6 + desktop + JARVIS + web platform
+**258 passed / 872 subtests** in the venv, with one environment-only failure
+(`test_the_table_matches_the_installed_typelib`, which needs `comtypes`; it passes 18/18
+under the system interpreter). Consolidated regression across nine suites (DF-6 dispatch
+ledger, JARVIS discovery, UIA control types, UIA discovery, UIA producer, desktop, JARVIS
+vision fixes, web API, web platform): **391 passed / 995 subtests, 0 failed** in 342.96 s.
+
+Phase 29/30/31 stay **PARTIAL**; DF-6 stays **PARTIAL** with C6 **PASS**; Group 1
+stays **NOT CLOSED** with unchanged counts.

@@ -1643,7 +1643,12 @@ class AutonomyApiTests(_ForgeApiFixture):
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.json()["started"])
-        self._wait(lambda: bool(self._autonomy(session_id)["runs"][0]["terminal"]))
+        # The first reading builds the real OCR engine, which can take several
+        # seconds on a cold CPU; the production analysis ceiling is 25 s.
+        self._wait(
+            lambda: bool(self._autonomy(session_id)["runs"][0]["terminal"]),
+            timeout=15.0,
+        )
         run = self._autonomy(session_id)["runs"][0]
         self.assertEqual(run["phase"], AutonomyPhase.FAILED.value)
         self.assertIn(
@@ -1668,7 +1673,10 @@ class AutonomyApiTests(_ForgeApiFixture):
         self._client.post(
             f"/novaforge/sessions/{session_id}/autonomy/start", json={"approved": True}
         )
-        self._wait(lambda: bool(self._autonomy(session_id)["runs"][0]["terminal"]))
+        self._wait(
+            lambda: bool(self._autonomy(session_id)["runs"][0]["terminal"]),
+            timeout=15.0,
+        )
         response = self._client.get(
             "/novaforge/autonomy/trace", params={"session_id": session_id}
         )

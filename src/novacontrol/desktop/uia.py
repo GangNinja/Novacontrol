@@ -28,19 +28,27 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import importlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol, cast
+
+from .uia_control_types import control_type_id, control_type_key, control_type_name
 
 __all__ = [
     "ComtypesUiaBackend",
     "UiaAdapter",
     "UiaBackend",
+    "UiaCandidate",
+    "UiaDiscovery",
+    "UiaDiscoveryOutcome",
+    "UiaDiscoveryRequest",
     "UiaElement",
     "UiaOperation",
     "UiaRefusal",
     "UiaResult",
     "UiaTarget",
+    "rank_candidates",
 ]
 
 
@@ -63,6 +71,14 @@ class UiaRefusal(StrEnum):
     OWNERSHIP_MISMATCH = "element_ownership_mismatch"
     ELEMENT_UNAVAILABLE = "element_unavailable"
     VERIFICATION_FAILED = "verification_failed"
+    TIMED_OUT = "timed_out"
+
+
+#: How long one element-scoped UIA call may block before the caller is told the
+#: provider is unresponsive. Measured calls on this host complete in well under a
+#: second; the bound exists so a hung target application yields a refusal instead
+#: of a frozen request (see ``UiaAdapter._operate``).
+UIA_CALL_TIMEOUT_SECONDS = 10.0
 
 
 #: Which control pattern each operation needs. The name is the documented
@@ -118,6 +134,20 @@ class UiaElement:
     patterns: frozenset[str]
     enabled: bool = True
     offscreen: bool = False
+    #: The raw numeric ``UIA_ControlTypePropertyId`` this element reported, kept
+    #: because Windows speaks numbers (an Edit is ``50004``) while people and
+    #: requests speak names. ``control_type`` above is always the canonical name.
+    control_type_id: int = 0
+    #: ``CurrentClassName`` / ``CurrentFrameworkId``, read from the tree so a
+    #: description that names a framework or control class can be checked
+    #: against evidence instead of guessed. Empty when the backend cannot read
+    #: them (a simulated backend, or a provider that raises).
+    class_name: str = ""
+    framework_id: str = ""
+    #: Ancestor names, nearest first, ending with the top-level window. This is
+    #: the context a description says out loud ("inside the Export dialog"), so
+    #: it is read from the tree rather than inferred from the control's name.
+    ancestors: tuple[str, ...] = ()
     #: The top-level window this element lives in. ``window_handle`` is the
     #: ELEMENT's own handle, which for a child control is its own child HWND
     #: (measured live: a WinForms TextBox reported 393522 while the window was
@@ -126,18 +156,33 @@ class UiaElement:
     #: ``window_handle`` is the window identity.
     top_level_handle: int = 0
 
+    def __post_init__(self) -> None:
+        # One normalization for every backend: the stored type is always the
+        # canonical name, whether the caller passed ``50004`` (COM), ``"Edit"``
+        # or ``"check_box"`` (a simulation or a request). An identifier outside
+        # the table becomes ``Unknown(<id>)`` with no matching key, so it can
+        # never pass a control-type filter by looking plausible.
+        raw = self.control_type
+        object.__setattr__(self, "control_type", control_type_name(raw))
+        if not self.control_type_id:
+            object.__setattr__(self, "control_type_id", control_type_id(raw))
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "runtime_id": list(self.runtime_id),
             "name": self.name,
             "automation_id": self.automation_id,
             "control_type": self.control_type,
+            "control_type_id": self.control_type_id,
             "pid": self.pid,
             "window_handle": self.window_handle,
             "top_level_handle": self.top_level_handle,
             "patterns": sorted(self.patterns),
             "enabled": self.enabled,
             "offscreen": self.offscreen,
+            "class_name": self.class_name,
+            "framework_id": self.framework_id,
+            "ancestors": list(self.ancestors),
         }
 
 
@@ -169,6 +214,269 @@ class UiaResult:
         }
 
 
+class UiaDiscoveryOutcome(StrEnum):
+    """The only answers a discovery request may produce.
+
+    Discovery never returns a bare "found": an ambiguous, stale, foreign,
+    disabled or pattern-less target has its own outcome, so a caller cannot
+    mistake a failed search for an actionable element.
+    """
+
+    UNIQUE_MATCH = "unique_match"
+    NO_MATCH = "no_match"
+    AMBIGUOUS = "ambiguous"
+    UNAVAILABLE = "unavailable"
+    STALE = "stale"
+    UNSUPPORTED = "unsupported"
+    REFUSED = "refused"
+
+
+@dataclass(frozen=True, slots=True)
+class UiaDiscoveryRequest:
+    """What to find, inside ONE authorized window.
+
+    This is a typed request, not a parser. Turning *"the checkbox named Include
+    subfolders inside the Export dialog"* into these fields is the caller's
+    job (see ``docs/DF6_UIA_ELEMENT_DISCOVERY_REPORT.md``); this module never
+    guesses which words are a control name and which are context.
+    """
+
+    window_handle: int
+    window_pid: int
+    name: str = ""
+    automation_id: str = ""
+    control_type: str = ""
+    context: tuple[str, ...] = ()
+    operation: UiaOperation | None = None
+    exact_name: bool = True
+    require_enabled: bool = True
+
+    @property
+    def has_selector(self) -> bool:
+        return bool(self.name or self.automation_id)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "window_handle": self.window_handle,
+            "window_pid": self.window_pid,
+            "name": self.name,
+            "automation_id": self.automation_id,
+            "control_type": self.control_type,
+            "context": list(self.context),
+            "operation": self.operation.value if self.operation is not None else "",
+            "exact_name": self.exact_name,
+            "require_enabled": self.require_enabled,
+        }
+
+    @classmethod
+    def from_parameters(cls, parameters: Mapping[str, Any]) -> UiaDiscoveryRequest:
+        """Read a request from action parameters (the controller's door)."""
+
+        def _int(value: object) -> int:
+            try:
+                return int(str(value).strip())
+            except (TypeError, ValueError):
+                return 0
+
+        operation = str(parameters.get("operation") or "").strip().lower()
+        try:
+            parsed_operation: UiaOperation | None = (
+                UiaOperation(operation) if operation else None
+            )
+        except ValueError:
+            parsed_operation = None
+        raw_context = parameters.get("context") or ()
+        if isinstance(raw_context, str):
+            context = tuple(part.strip() for part in raw_context.split(",") if part.strip())
+        else:
+            context = tuple(
+                str(part).strip() for part in raw_context if str(part).strip()
+            )
+        return cls(
+            window_handle=_int(parameters.get("window_handle")),
+            window_pid=_int(parameters.get("window_pid")),
+            name=str(parameters.get("name") or ""),
+            automation_id=str(parameters.get("automation_id") or ""),
+            control_type=str(parameters.get("control_type") or ""),
+            context=context,
+            operation=parsed_operation,
+            exact_name=bool(parameters.get("exact_name", True)),
+            require_enabled=bool(parameters.get("require_enabled", True)),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class UiaCandidate:
+    """One control that survived the request's filters, with its evidence."""
+
+    element: UiaElement
+    score: int
+    reasons: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "element": self.element.to_dict(),
+            "score": self.score,
+            "reasons": list(self.reasons),
+        }
+
+
+def _rejected(reason: str, element: UiaElement) -> dict[str, Any]:
+    """Why a control was excluded — kept so a refusal can be audited."""
+    return {
+        "reason": reason,
+        "runtime_id": list(element.runtime_id),
+        "name": element.name,
+        "automation_id": element.automation_id,
+        "control_type": element.control_type,
+        "pid": element.pid,
+        "window_handle": element.window_handle,
+        "top_level_handle": element.top_level_handle,
+    }
+
+
+def rank_candidates(
+    request: UiaDiscoveryRequest, elements: Sequence[UiaElement]
+) -> tuple[tuple[UiaCandidate, ...], tuple[dict[str, Any], ...]]:
+    """Filter, score and order every control in the inspected tree.
+
+    Scoring is additive and explainable; each contribution is recorded in
+    ``reasons`` so a caller can see *why* one control outranked another. A
+    score never authorizes an action by itself — a tie is ``AMBIGUOUS``.
+    """
+    survivors: list[UiaCandidate] = []
+    rejected: list[dict[str, Any]] = []
+    pattern = _PATTERN_FOR[request.operation] if request.operation is not None else ""
+    for element in elements:
+        owning = element.top_level_handle or element.window_handle
+        if element.pid != request.window_pid or owning != request.window_handle:
+            rejected.append(_rejected("foreign_window", element))
+            continue
+        if request.control_type:
+            # Compared by normalized key, so ``CheckBox``, ``check box`` and a
+            # live ``50002`` are the same type. An unknown type has no key and
+            # therefore matches nothing, including another unknown.
+            wanted_type = control_type_key(request.control_type)
+            actual_type = control_type_key(element.control_type)
+            if not wanted_type or not actual_type or actual_type != wanted_type:
+                rejected.append(_rejected("control_type", element))
+                continue
+        if request.automation_id and element.automation_id != request.automation_id:
+            rejected.append(_rejected("automation_id", element))
+            continue
+        if request.name:
+            matched = element.name == request.name or (
+                element.name.casefold() == request.name.casefold()
+            )
+            if not matched and not request.exact_name:
+                matched = request.name.casefold() in element.name.casefold()
+            if not matched:
+                rejected.append(_rejected("name", element))
+                continue
+        if request.require_enabled and not element.enabled:
+            rejected.append(_rejected("disabled", element))
+            continue
+        score = 0
+        reasons: list[str] = []
+        if request.automation_id and element.automation_id == request.automation_id:
+            score += 6
+            reasons.append("automation_id_exact")
+        if request.name:
+            if element.name == request.name:
+                score += 6
+                reasons.append("name_exact")
+            elif element.name.casefold() == request.name.casefold():
+                score += 5
+                reasons.append("name_case_insensitive")
+            else:
+                score += 3
+                reasons.append("name_contains")
+        if request.control_type:
+            score += 2
+            reasons.append("control_type_match")
+        for wanted in request.context:
+            if any(wanted.casefold() == ancestor.casefold() for ancestor in element.ancestors):
+                score += 2
+                reasons.append(f"context:{wanted}")
+        if pattern:
+            if pattern in element.patterns:
+                score += 1
+                reasons.append(f"pattern:{pattern}")
+            else:
+                # Visible in the evidence, and refused before any action below.
+                reasons.append(f"missing_pattern:{pattern}")
+        survivors.append(UiaCandidate(element=element, score=score, reasons=tuple(reasons)))
+    survivors.sort(key=lambda candidate: (-candidate.score, candidate.element.runtime_id))
+    return tuple(survivors), tuple(rejected)
+
+
+@dataclass(frozen=True, slots=True)
+class UiaDiscovery:
+    """The outcome of one discovery request, with its evidence."""
+
+    outcome: UiaDiscoveryOutcome
+    detail: str
+    request: dict[str, Any]
+    candidates: tuple[UiaCandidate, ...] = ()
+    chosen: UiaCandidate | None = None
+    inspected: int = 0
+    rejected: tuple[dict[str, Any], ...] = ()
+    backend: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.outcome is UiaDiscoveryOutcome.UNIQUE_MATCH and self.chosen is not None
+
+    def target(self) -> UiaTarget | None:
+        """The validated target, or None when there is no unique match."""
+        if not self.ok or self.chosen is None:
+            return None
+        element = self.chosen.element
+        handle = int(self.request.get("window_handle") or 0)
+        pid = int(self.request.get("window_pid") or 0)
+        return UiaTarget(
+            window_handle=handle,
+            window_pid=pid,
+            name=element.name,
+            automation_id=element.automation_id,
+            control_type=element.control_type,
+        )
+
+    def action_parameters(self) -> dict[str, Any]:
+        """Parameters that rebuild this target for an existing ``UIA_*`` action.
+
+        Only addressing fields travel. The controller still re-derives the
+        target, re-checks ownership and freshness and re-checks the pattern, so
+        these parameters are a pointer, never an authorization.
+        """
+        target = self.target()
+        if target is None:
+            return {}
+        return {
+            "window_handle": target.window_handle,
+            "window_pid": target.window_pid,
+            "element_name": target.name,
+            "automation_id": target.automation_id,
+            "control_type": target.control_type,
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "outcome": self.outcome.value,
+            "ok": self.ok,
+            "detail": self.detail,
+            "request": dict(self.request),
+            "backend": self.backend,
+            "inspected": self.inspected,
+            "candidates": [candidate.to_dict() for candidate in self.candidates],
+            "chosen": self.chosen.to_dict() if self.chosen is not None else None,
+            "rejected": [dict(entry) for entry in self.rejected],
+            "action_parameters": self.action_parameters(),
+            "containment": "uia",
+            "keyboard_events": 0,
+        }
+
+
 class UiaBackend(Protocol):
     """The transport the adapter reasons over.
 
@@ -179,6 +487,10 @@ class UiaBackend(Protocol):
     def availability(self) -> tuple[bool, str]: ...
 
     def resolve(self, target: UiaTarget) -> tuple[UiaElement, ...]: ...
+
+    def enumerate_window(
+        self, window_handle: int, window_pid: int
+    ) -> tuple[UiaElement, ...]: ...
 
     def read_value(self, element: UiaElement) -> str | None: ...
 
@@ -200,8 +512,14 @@ class UiaAdapter:
     the keyboard.
     """
 
-    def __init__(self, backend: UiaBackend | None = None) -> None:
+    def __init__(
+        self,
+        backend: UiaBackend | None = None,
+        *,
+        timeout_seconds: float = UIA_CALL_TIMEOUT_SECONDS,
+    ) -> None:
         self._backend = backend
+        self.timeout_seconds = timeout_seconds
 
     def availability(self) -> dict[str, Any]:
         """Whether a UIA transport exists on this host, and which one."""
@@ -222,6 +540,199 @@ class UiaAdapter:
             "detail": detail,
             "verified_live": bool(getattr(self._backend, "verified_live", False)),
         }
+
+    async def discover(self, request: UiaDiscoveryRequest) -> UiaDiscovery:
+        """Find one control from a typed description, and validate it.
+
+        Discovery is a snapshot, not a handle: the chosen element is reacquired
+        before this returns, and the controller re-validates again immediately
+        before any action, so a discovery result can never be replayed into a
+        stale control.
+        """
+        backend = self._backend
+        if backend is None:
+            return UiaDiscovery(
+                outcome=UiaDiscoveryOutcome.UNAVAILABLE,
+                detail=(
+                    "No UI Automation transport is configured, so nothing can be "
+                    "inspected and no keyboard fallback exists in this profile."
+                ),
+                request=request.to_dict(),
+            )
+        available, detail = backend.availability()
+        if not available:
+            return UiaDiscovery(
+                outcome=UiaDiscoveryOutcome.UNAVAILABLE,
+                detail=detail or "The UI Automation transport reported unavailable.",
+                request=request.to_dict(),
+                backend=type(backend).__name__,
+            )
+        if not request.has_selector:
+            return UiaDiscovery(
+                outcome=UiaDiscoveryOutcome.UNSUPPORTED,
+                detail=(
+                    "The request names no control (neither an accessible name nor "
+                    "an automation id), so it addresses no element. Searching for "
+                    "\"a control\" in general would be a guess."
+                ),
+                request=request.to_dict(),
+                backend=type(backend).__name__,
+            )
+        try:
+            elements = await asyncio.wait_for(
+                asyncio.to_thread(
+                    backend.enumerate_window, request.window_handle, request.window_pid
+                ),
+                timeout=self.timeout_seconds,
+            )
+        except TimeoutError:
+            return UiaDiscovery(
+                outcome=UiaDiscoveryOutcome.UNAVAILABLE,
+                detail=(
+                    "The UI Automation call did not return within "
+                    f"{self.timeout_seconds:g}s, so nothing was inspected. The "
+                    "worker thread is abandoned, not killed: a blocking COM call "
+                    "cannot be cancelled."
+                ),
+                request=request.to_dict(),
+                backend=type(backend).__name__,
+            )
+        except Exception as exc:
+            return UiaDiscovery(
+                outcome=UiaDiscoveryOutcome.UNAVAILABLE,
+                detail=f"The UI Automation tree could not be read: {type(exc).__name__}: {exc}",
+                request=request.to_dict(),
+                backend=type(backend).__name__,
+            )
+        candidates, rejected = rank_candidates(request, elements)
+        base: dict[str, Any] = {
+            "request": request.to_dict(),
+            "inspected": len(elements),
+            "rejected": rejected,
+            "backend": type(backend).__name__,
+        }
+        if request.operation is not None:
+            pattern = _PATTERN_FOR[request.operation]
+            capable = tuple(
+                candidate
+                for candidate in candidates
+                if pattern in candidate.element.patterns
+            )
+            if candidates and not capable:
+                return UiaDiscovery(
+                    outcome=UiaDiscoveryOutcome.UNSUPPORTED,
+                    detail=(
+                        f"The matching control exposes "
+                        f"{sorted(candidates[0].element.patterns) or 'no patterns'}, "
+                        f"not {pattern}, so {request.operation.value} cannot be "
+                        "performed on it."
+                    ),
+                    candidates=candidates,
+                    **base,
+                )
+            candidates = capable
+        if not candidates:
+            reasons = {str(entry["reason"]) for entry in rejected}
+            if reasons == {"foreign_window"}:
+                return UiaDiscovery(
+                    outcome=UiaDiscoveryOutcome.REFUSED,
+                    detail=(
+                        "Every control found belongs to another process or window; "
+                        "the request's window is not the tree that was inspected."
+                    ),
+                    **base,
+                )
+            if "disabled" in reasons:
+                return UiaDiscovery(
+                    outcome=UiaDiscoveryOutcome.UNSUPPORTED,
+                    detail=(
+                        "The only controls matching the description are disabled; "
+                        "interacting with one would not be a real interaction."
+                    ),
+                    **base,
+                )
+            return UiaDiscovery(
+                outcome=UiaDiscoveryOutcome.NO_MATCH,
+                detail="No control in the bound window matches the description.",
+                **base,
+            )
+        best = candidates[0].score
+        top = tuple(candidate for candidate in candidates if candidate.score == best)
+        if len(top) > 1:
+            names = ", ".join(
+                repr(candidate.element.name or candidate.element.automation_id)
+                for candidate in top
+            )
+            return UiaDiscovery(
+                outcome=UiaDiscoveryOutcome.AMBIGUOUS,
+                detail=(
+                    f"{len(top)} controls match equally well ({names}); a caller "
+                    "must choose one. Nothing was selected."
+                ),
+                candidates=candidates,
+                **base,
+            )
+        chosen = top[0]
+        # Reacquire before returning: a rebuilt control has a new runtime id, and
+        # a result that names a vanished element is worth nothing downstream.
+        # This second read is selector-scoped instead of a second full-tree
+        # enumeration: UIA pushes the property condition into the provider, so
+        # only the controls that could be the same one are described. It is
+        # still a FRESH read, so a rebuilt control is still caught below — the
+        # revalidation is cheaper, not weaker (measured live; see
+        # docs/DF6_UIA_CONTROL_TYPE_MAPPING_REPORT.md §Performance).
+        reacquire = UiaTarget(
+            window_handle=chosen.element.top_level_handle or chosen.element.window_handle,
+            window_pid=request.window_pid,
+            name=chosen.element.name,
+            automation_id=chosen.element.automation_id,
+            control_type=chosen.element.control_type,
+        )
+        try:
+            fresh = await asyncio.wait_for(
+                asyncio.to_thread(backend.resolve, reacquire),
+                timeout=self.timeout_seconds,
+            )
+        except Exception as exc:
+            return UiaDiscovery(
+                outcome=UiaDiscoveryOutcome.STALE,
+                detail=(
+                    "The chosen control could not be reacquired before returning "
+                    f"({type(exc).__name__})."
+                ),
+                candidates=candidates,
+                **base,
+            )
+        again = next(
+            (element for element in fresh if element.runtime_id == chosen.element.runtime_id),
+            None,
+        )
+        if (
+            again is None
+            or again.name != chosen.element.name
+            or again.pid != chosen.element.pid
+            or (again.top_level_handle or again.window_handle)
+            != (chosen.element.top_level_handle or chosen.element.window_handle)
+        ):
+            return UiaDiscovery(
+                outcome=UiaDiscoveryOutcome.STALE,
+                detail=(
+                    "The chosen control changed or disappeared between inspection "
+                    "and reacquisition; refusing to hand back a stale element."
+                ),
+                candidates=candidates,
+                **base,
+            )
+        return UiaDiscovery(
+            outcome=UiaDiscoveryOutcome.UNIQUE_MATCH,
+            detail=(
+                f"One control matches: {chosen.element.name or chosen.element.automation_id!r} "
+                f"({chosen.element.control_type})."
+            ),
+            candidates=candidates,
+            chosen=chosen,
+            **base,
+        )
 
     async def set_text(self, target: UiaTarget, text: str) -> UiaResult:
         """Set a field's value through ``ValuePattern`` and read it back."""
@@ -260,7 +771,32 @@ class UiaAdapter:
                 detail=detail or "The UI Automation transport reported unavailable.",
                 target=target.to_dict(),
             )
-        return await asyncio.to_thread(self._perform, backend, target, operation, text)
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._perform, backend, target, operation, text),
+                timeout=self.timeout_seconds,
+            )
+        except TimeoutError:
+            # A hung provider must not become a hung request. The worker thread
+            # is ABANDONED, not killed: a blocking COM call cannot be cancelled,
+            # so the thread stays occupied until (if ever) the call returns.
+            # That cost is reported here rather than hidden — the alternative
+            # (no bound at all) froze the caller for as long as the target
+            # application was unresponsive, and every retry leaked another
+            # thread. No keyboard fallback exists on this path.
+            return UiaResult(
+                ok=False,
+                operation=operation,
+                refusal=UiaRefusal.TIMED_OUT,
+                detail=(
+                    "The UI Automation call did not return within "
+                    f"{self.timeout_seconds:g}s, so the element was not "
+                    "interacted with. The target application's automation "
+                    "provider is unresponsive; nothing was typed and nothing "
+                    "was retried through the keyboard."
+                ),
+                target=target.to_dict(),
+            )
 
     def _perform(
         self,
@@ -488,10 +1024,18 @@ class ComtypesUiaBackend:
         if self._error:
             raise RuntimeError(self._error)
         try:
+            comtypes_module = importlib.import_module("comtypes")
             comtypes_client = importlib.import_module("comtypes.client")
+            # comtypes 1.5 moved GUID to the package root and stopped
+            # re-exporting it from comtypes.client, so a host that upgrades
+            # would lose UIA entirely. Accept either location: the transport
+            # must not depend on one point release's re-export.
+            guid_factory = getattr(comtypes_client, "GUID", None) or getattr(
+                comtypes_module, "GUID"
+            )
             module = comtypes_client.GetModule("UIAutomationCore.dll")
             uia = comtypes_client.CreateObject(
-                comtypes_client.GUID(self._CLSID),
+                guid_factory(self._CLSID),
                 interface=module.IUIAutomation,
             )
         except Exception as exc:
@@ -600,13 +1144,102 @@ class ComtypesUiaBackend:
             patterns=self._patterns(element),
             enabled=bool(element.CurrentIsEnabled),
             offscreen=bool(element.CurrentIsOffscreen),
+            class_name=self._text(element, "CurrentClassName"),
+            framework_id=self._text(element, "CurrentFrameworkId"),
+            ancestors=self._ancestors(element),
         )
+
+    @staticmethod
+    def _text(element: Any, attribute: str) -> str:
+        """A string property, or "" when the provider raises for it."""
+        try:
+            return str(getattr(element, attribute) or "")
+        except Exception:
+            return ""
+
+    def _ancestors(self, element: Any) -> tuple[str, ...]:
+        """Ancestor names, nearest first, including the top-level window.
+
+        The walk stops at the first ancestor that has a native window handle
+        (that is the top-level window, whose name is what a description calls
+        the dialog) or at the desktop root. A provider that raises part-way
+        yields the names collected so far — context is evidence, never a
+        requirement for correctness.
+        """
+        try:
+            walker = self._uia.RawViewWalker
+        except Exception:
+            return ()
+        if walker is None:
+            return ()
+        desktop = 0
+        try:
+            desktop = int(getattr(ctypes, "windll").user32.GetDesktopWindow())
+        except Exception:  # pragma: no cover - not Windows
+            desktop = 0
+        names: list[str] = []
+        current = element
+        for _ in range(16):
+            try:
+                parent = walker.GetParentElement(current)
+            except Exception:
+                break
+            if parent is None:
+                break
+            try:
+                handle = int(parent.CurrentNativeWindowHandle)
+            except Exception:
+                handle = 0
+            if desktop and handle == desktop:
+                break
+            name = self._text(parent, "CurrentName")
+            if name:
+                names.append(name)
+            if handle:
+                break
+            current = parent
+        return tuple(names)
+
+    def enumerate_window(
+        self, window_handle: int, window_pid: int
+    ) -> tuple[UiaElement, ...]:
+        """Describe every descendant control of one window (read-only).
+
+        ``window_pid`` is accepted for symmetry with the rest of the transport
+        but does not filter here: ownership is judged by the caller, so a
+        foreign tree is reported as a refusal instead of quietly looking empty.
+        """
+        uia = self._connect()
+        root = uia.ElementFromHandle(window_handle)
+        if root is None:
+            return ()
+        collection = root.FindAll(
+            cast(int, self._module.TreeScope_Descendants), uia.CreateTrueCondition()
+        )
+        if collection is None:
+            return ()
+        found: list[UiaElement] = []
+        for index in range(int(collection.Length)):
+            element = collection.GetElement(index)
+            if element is None:
+                continue
+            try:
+                found.append(self._describe(element))
+            except Exception:
+                # One unreadable control must not hide the rest of the tree.
+                continue
+        return tuple(found)
 
     def resolve(self, target: UiaTarget) -> tuple[UiaElement, ...]:
         uia = self._connect()
         module = self._module
         root = uia.ElementFromHandle(target.window_handle)
         if root is None:
+            return ()
+        wanted_type = control_type_key(target.control_type)
+        if target.control_type and not wanted_type:
+            # An unrecognized control type addresses nothing: fail closed rather
+            # than treat the condition as "no type filter".
             return ()
         name_id, automation_id_id = self._property_ids()
         if target.automation_id:
@@ -622,7 +1255,7 @@ class ComtypesUiaBackend:
             if element is None:
                 continue
             described = self._describe(element)
-            if target.control_type and described.control_type != target.control_type:
+            if wanted_type and control_type_key(described.control_type) != wanted_type:
                 continue
             found.append(described)
         return tuple(found)

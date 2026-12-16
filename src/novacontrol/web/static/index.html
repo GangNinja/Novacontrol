@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#030810">
+    <!-- Local-launch convenience: "1" means the / route issued a short-lived
+         HttpOnly local-session cookie (loopback only). It carries no secret; it
+         tells the page not to store an API key in this browser. -->
+    <meta name="novacontrol-local-session" content="__NC_LOCAL_SESSION__">
     <title>NovaControl</title>
     <link rel="icon" href="/static/nova-mark.svg">
     <link rel="stylesheet" href="/static/styles.css?v=__NC_ASSET_VERSION__">
@@ -13,6 +17,17 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <!-- Perf: only weights the stylesheet actually uses (12 woff2 → 8). -->
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;600;700&family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <!-- Bible Strong Avatar Lab runtime (MIT), served unmodified from
+         /static/vendor/bible-strong/. The import map resolves the renderer's
+         bare imports, so no bundler and no npm build step are needed. -->
+    <script type="importmap">
+      {
+        "imports": {
+          "@bible-strong/avatar-core": "/static/vendor/bible-strong/nova-avatar-runtime.js",
+          "@bible-strong/avatar-web": "/static/vendor/bible-strong/nova-avatar-runtime.js"
+        }
+      }
+    </script>
   </head>
   <body>
     <a href="#mainContent" class="skip-link">Skip to main content</a>
@@ -102,38 +117,239 @@
             <span class="nav-icon" aria-hidden="true">&#9678;</span>CLI
           </button>
         </nav>
-        <!-- Extra 1 — the animated companion. Its expression follows REAL
-             NovaControl activity (a run starting, the live activity channel,
-             a result or a failure, and voice), never a scripted animation.
-             Ambient breathing/blinking is presentation only and stops under
-             reduced motion or when motion is switched off. -->
-        <section id="companionStage" class="companion" data-state="idle" data-motion="on" data-avatar-source="built-in" aria-label="Nova companion">
-          <svg id="companionFace" class="companion-face" viewBox="0 0 120 120" role="button" tabindex="0" aria-label="Nova companion — open Chat">
-            <circle class="companion-halo" cx="60" cy="60" r="52" aria-hidden="true"></circle>
-            <g id="companionBody">
-              <ellipse id="companionHead" cx="60" cy="62" rx="34" ry="36" fill="#0b2242" stroke="#00eaff" stroke-opacity="0.55" stroke-width="1.6"></ellipse>
-              <path id="companionBrowLeft" d="M41 46 L53 44" fill="none" stroke="#9fe9ff" stroke-opacity="0.6" stroke-width="1.8" stroke-linecap="round"></path>
-              <path id="companionBrowRight" d="M67 44 L79 46" fill="none" stroke="#9fe9ff" stroke-opacity="0.6" stroke-width="1.8" stroke-linecap="round"></path>
-              <ellipse id="companionEyeLeft" cx="47" cy="56" rx="5.4" ry="6.6" fill="#00eaff"></ellipse>
-              <ellipse id="companionEyeRight" cx="73" cy="56" rx="5.4" ry="6.6" fill="#00eaff"></ellipse>
-              <path id="companionMouth" d="M52 78 Q60 80.6 68 78" fill="none" stroke="#9fe9ff" stroke-opacity="0.75" stroke-width="1.8" stroke-linecap="round"></path>
+        <!-- Extra 1 — the stationary NOVA. Its optical glow, gyros and energy
+             circulation follow REAL NovaControl activity (a run starting, the
+             live activity channel, a result or a failure, and voice), never a
+             scripted timer. NOVA is a non-human obsidian sentinel built from
+             CSS/SVG only; it stops under reduced motion or when motion is off.
+             This instance is NOT the roaming companion and shares no markup. -->
+        <section id="companionStage" class="companion" data-state="idle" data-motion="on" data-avatar-source="built-in" aria-label="NOVA, obsidian sentinel companion">
+          <div class="companion-tag" aria-hidden="true"><span class="companion-tag-dot"></span><span id="companionMood">Present</span></div>
+          <!-- ONE non-human identity: a faceted obsidian sentinel with a
+               split-wing shell, cyclopean optical aperture, internal gyros and
+               a holographic plinth. This is NOT the Bible Strong avatar — that
+               one belongs to the separate floating companion on the right. -->
+          <svg id="companionCore" class="companion-core-svg" viewBox="0 0 160 176" role="button" tabindex="0" aria-label="NOVA, obsidian sentinel — open Chat" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <radialGradient id="ncAura" cx="0.5" cy="0.48" r="0.56">
+                <stop offset="0" stop-color="#4ef0ff" stop-opacity="0.22"></stop>
+                <stop offset="0.42" stop-color="#1b7fa8" stop-opacity="0.1"></stop>
+                <stop offset="0.76" stop-color="#6d28d9" stop-opacity="0.07"></stop>
+                <stop offset="1" stop-color="#6d28d9" stop-opacity="0"></stop>
+              </radialGradient>
+              <linearGradient id="ncObsidian" x1="0" y1="0" x2="0.92" y2="1">
+                <stop offset="0" stop-color="#202a3c"></stop>
+                <stop offset="0.22" stop-color="#0d1420"></stop>
+                <stop offset="0.52" stop-color="#05080f"></stop>
+                <stop offset="0.78" stop-color="#111a29"></stop>
+                <stop offset="1" stop-color="#02040a"></stop>
+              </linearGradient>
+              <linearGradient id="ncObsidianWarm" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#182235"></stop>
+                <stop offset="0.4" stop-color="#0a101b"></stop>
+                <stop offset="0.72" stop-color="#172139"></stop>
+                <stop offset="1" stop-color="#04060c"></stop>
+              </linearGradient>
+              <linearGradient id="ncMetal" x1="0" y1="0" x2="0.94" y2="1">
+                <stop offset="0" stop-color="#c6e9f4" stop-opacity="0.88"></stop>
+                <stop offset="0.18" stop-color="#516579" stop-opacity="0.48"></stop>
+                <stop offset="0.48" stop-color="#111a27" stop-opacity="0.92"></stop>
+                <stop offset="0.78" stop-color="#7aa5bd" stop-opacity="0.5"></stop>
+                <stop offset="1" stop-color="#101724"></stop>
+              </linearGradient>
+              <linearGradient id="ncGlass" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#d8ffff" stop-opacity="0.2"></stop>
+                <stop offset="0.2" stop-color="#4ce5ff" stop-opacity="0.1"></stop>
+                <stop offset="0.58" stop-color="#5b8cff" stop-opacity="0.05"></stop>
+                <stop offset="0.82" stop-color="#a78bfa" stop-opacity="0.13"></stop>
+                <stop offset="1" stop-color="#ffffff" stop-opacity="0.02"></stop>
+              </linearGradient>
+              <radialGradient id="ncLens" cx="0.5" cy="0.5" r="0.56">
+                <stop offset="0" stop-color="#ffffff"></stop>
+                <stop offset="0.16" stop-color="#c9ffff"></stop>
+                <stop offset="0.4" stop-color="#73f7ff"></stop>
+                <stop offset="0.7" stop-color="#19b8ff"></stop>
+                <stop offset="0.9" stop-color="#1846b8"></stop>
+                <stop offset="1" stop-color="#0a0c23"></stop>
+              </radialGradient>
+              <linearGradient id="ncPlasma" x1="0" y1="0" x2="0.2" y2="1">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"></stop>
+                <stop offset="0.3" stop-color="#74f7ff" stop-opacity="0.78"></stop>
+                <stop offset="0.68" stop-color="#3b9dff" stop-opacity="0.72"></stop>
+                <stop offset="1" stop-color="#8b5cf6" stop-opacity="0.35"></stop>
+              </linearGradient>
+              <radialGradient id="ncBase" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#d3ffff" stop-opacity="0.48"></stop>
+                <stop offset="0.35" stop-color="#43dcff" stop-opacity="0.2"></stop>
+                <stop offset="0.72" stop-color="#245dff" stop-opacity="0.08"></stop>
+                <stop offset="1" stop-color="#6d28d9" stop-opacity="0"></stop>
+              </radialGradient>
+              <linearGradient id="ncScan" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#8ffaff" stop-opacity="0"></stop>
+                <stop offset="0.42" stop-color="#eaffff" stop-opacity="0.92"></stop>
+                <stop offset="0.62" stop-color="#8ffaff" stop-opacity="0.38"></stop>
+                <stop offset="1" stop-color="#8ffaff" stop-opacity="0"></stop>
+              </linearGradient>
+              <clipPath id="ncLensClip">
+                <path d="M70 66 L80 61.8 L90 66 L80 70.2 Z"></path>
+              </clipPath>
+            </defs>
+            <g class="nova-sentry-scene" aria-hidden="true">
+              <ellipse class="nova-sentry-aura" cx="80" cy="84" rx="57" ry="72" fill="url(#ncAura)"></ellipse>
+
+              <g class="nova-crown" data-core-part="crown">
+                <path class="nova-crown-arc" d="M39 43 C46 18 114 18 121 43"></path>
+                <path class="nova-crown-arc nova-crown-arc--dash" d="M53 31 C66 21 94 21 107 31"></path>
+                <path class="nova-crown-shard nova-crown-shard--l" d="M61 19 L66 24 L61 31 L56 25 Z"></path>
+                <path class="nova-crown-shard nova-crown-shard--c" d="M80 8 L86 16 L80 24 L74 16 Z"></path>
+                <path class="nova-crown-shard nova-crown-shard--r" d="M99 19 L104 25 L99 31 L94 24 Z"></path>
+                <circle class="nova-crown-node" cx="80" cy="16" r="1"></circle>
+              </g>
+
+              <g class="nova-wings" data-core-part="wings">
+                <path class="nova-wing-back nova-wing-back--l" d="M80 132 C59 125 43 111 35 92 C26 71 26 45 34 22 C46 39 55 55 62 72 C69 91 74 112 80 129 Z"></path>
+                <path class="nova-wing-back nova-wing-back--r" d="M80 132 C101 125 117 111 125 92 C134 71 134 45 126 22 C114 39 105 55 98 72 C91 91 86 112 80 129 Z"></path>
+                <path class="nova-wing nova-wing--l" d="M79 129 C61 123 46 111 38 93 C29 73 28 48 36 25 C46 39 54 52 60 68 C66 86 72 108 79 126 Z" fill="url(#ncObsidian)"></path>
+                <path class="nova-wing nova-wing--r" d="M81 129 C99 123 114 111 122 93 C131 73 132 48 124 25 C114 39 106 52 100 68 C94 86 88 108 81 126 Z" fill="url(#ncObsidianWarm)"></path>
+                <path class="nova-wing-glass nova-wing-glass--l" d="M76 119 C63 113 51 102 44 87 C36 69 35 50 40 35 C47 47 53 59 58 73 C64 89 71 105 76 119 Z" fill="url(#ncGlass)"></path>
+                <path class="nova-wing-glass nova-wing-glass--r" d="M84 119 C97 113 109 102 116 87 C124 69 125 50 120 35 C113 47 107 59 102 73 C96 89 89 105 84 119 Z" fill="url(#ncGlass)"></path>
+                <path class="nova-wing-spec" d="M44 51 C39 71 42 92 54 109"></path>
+                <path class="nova-wing-spec" d="M116 51 C121 71 118 92 106 109"></path>
+                <path class="nova-wing-rim" d="M79 129 C61 123 46 111 38 93 C29 73 28 48 36 25"></path>
+                <path class="nova-wing-rim" d="M81 129 C99 123 114 111 122 93 C131 73 132 48 124 25"></path>
+                <path class="nova-wing-etch" d="M48 44 C43 66 46 89 57 107"></path>
+                <path class="nova-wing-etch nova-wing-etch--b" d="M54 37 C49 60 52 84 63 103"></path>
+                <path class="nova-wing-etch" d="M112 44 C117 66 114 89 103 107"></path>
+                <path class="nova-wing-etch nova-wing-etch--b" d="M106 37 C111 60 108 84 97 103"></path>
+                <path class="nova-wing-inner" d="M78 121 C69 108 63 88 58 72 C53 56 46 41 38 31"></path>
+                <path class="nova-wing-inner" d="M82 121 C91 108 97 88 102 72 C107 56 114 41 122 31"></path>
+                <circle class="nova-wing-node" cx="36" cy="25" r="1.7"></circle>
+                <circle class="nova-wing-node nova-wing-node--violet" cx="124" cy="25" r="1.4"></circle>
+                <circle class="nova-wing-node nova-wing-node--small" cx="44" cy="87" r="0.9"></circle>
+                <circle class="nova-wing-node nova-wing-node--small" cx="116" cy="87" r="0.9"></circle>
+              </g>
+
+              <g class="nova-sentry-body" data-core-part="body">
+                <path class="nova-body" d="M80 31 L97 48 L103 78 L96 115 L80 145 L64 115 L57 78 L63 48 Z" fill="url(#ncObsidian)"></path>
+                <path class="nova-body-facet nova-body-facet--l" d="M80 31 L80 145 L64 115 L57 78 L63 48 Z"></path>
+                <path class="nova-body-facet nova-body-facet--r" d="M80 31 L97 48 L103 78 L96 115 L80 145 Z"></path>
+                <path class="nova-body-facet nova-body-facet--top" d="M80 31 L97 48 L80 56 L63 48 Z"></path>
+                <path class="nova-body-rim" d="M80 31 L97 48 L103 78 L96 115 L80 145 L64 115 L57 78 L63 48 Z"></path>
+                <path class="nova-body-seam" d="M80 31 L80 56 M80 78 L80 145"></path>
+                <path class="nova-body-etch" d="M64 57 C69 66 72 77 73 92 M96 57 C91 66 88 77 87 92"></path>
+                <path class="nova-body-etch nova-body-etch--b" d="M60 85 L67 95 L66 109 M100 85 L93 95 L94 109"></path>
+                <path class="nova-glass-spine" d="M80 38 L87 53 L89 82 L84 119 L80 136 L76 119 L71 82 L73 53 Z" fill="url(#ncGlass)"></path>
+                <path class="nova-glass-spine-edge" d="M80 38 L87 53 L89 82 L84 119 L80 136 L76 119 L71 82 L73 53 Z"></path>
+                <path class="nova-glass-glint" d="M76 55 C73 76 74 100 78 118"></path>
+                <path class="nova-body-spec" d="M68 55 C64 71 66 91 73 108"></path>
+                <path class="nova-body-spec nova-body-spec--r" d="M91 58 C96 77 94 97 87 114"></path>
+                <path class="nova-body-split" d="M80 31 L77 43 L80 54 L83 43 Z"></path>
+                <path class="nova-body-split-edge" d="M80 31 L77 43 M80 31 L83 43"></path>
+                <path class="nova-shard nova-shard--l" d="M57 91 L47 86 L49 104 L59 109 Z"></path>
+                <path class="nova-shard nova-shard--r" d="M103 91 L113 86 L111 104 L101 109 Z"></path>
+              </g>
+
+              <g class="nova-gyros" data-core-part="orbit">
+                <ellipse class="nova-gyro nova-gyro--a" cx="80" cy="79" rx="45" ry="15" transform="rotate(-24 80 79)"></ellipse>
+                <ellipse class="nova-gyro nova-gyro--b" cx="80" cy="79" rx="36" ry="11" transform="rotate(28 80 79)"></ellipse>
+                <ellipse class="nova-gyro nova-gyro--c" cx="80" cy="79" rx="12" ry="48" transform="rotate(8 80 79)"></ellipse>
+                <circle class="nova-gyro-node" cx="121" cy="60" r="1.6"></circle>
+                <circle class="nova-gyro-node nova-gyro-node--violet" cx="39" cy="95" r="1.2"></circle>
+                <circle class="nova-gyro-node nova-gyro-node--small" cx="80" cy="31" r="0.9"></circle>
+              </g>
+
+              <g class="nova-optic" data-core-part="optic">
+                <path class="nova-optic-halo" d="M58 66 L71 54.5 L89 54.5 L102 66 L89 77.5 L71 77.5 Z"></path>
+                <path class="nova-optic-slot" d="M61 66 L71 58.5 L89 58.5 L99 66 L89 73.5 L71 73.5 Z" fill="url(#ncMetal)"></path>
+                <path class="nova-optic-slot-edge" d="M61 66 L71 58.5 L89 58.5 L99 66 L89 73.5 L71 73.5 Z"></path>
+                <path class="nova-optic-well" d="M67 66 L74 61.5 L86 61.5 L93 66 L86 70.5 L74 70.5 Z"></path>
+                <path class="nova-optic-lens" d="M70 66 L80 61.8 L90 66 L80 70.2 Z" fill="url(#ncLens)"></path>
+                <g clip-path="url(#ncLensClip)">
+                  <path class="nova-optic-facet" d="M80 62 L84 66 L80 70 L76 66 Z"></path>
+                  <path class="nova-optic-blade" d="M80 66 L71 63 M80 66 L89 63 M80 66 L80 69.5"></path>
+                  <rect class="nova-optic-scan" x="64" y="60.2" width="32" height="1.05" fill="url(#ncScan)"></rect>
+                  <path class="nova-optic-glint" d="M74 64 L80 62.8 L86 64"></path>
+                </g>
+                <path class="nova-optic-vector" d="M64 66 H70 M90 66 H96"></path>
+                <path class="nova-optic-aperture" d="M80 62.2 L83 66 L80 69.8 L77 66 Z"></path>
+                <path class="nova-optic-pupil" d="M80 64.4 L81.4 66 L80 67.6 L78.6 66 Z"></path>
+                <path class="nova-optic-reticle" d="M80 56.5 V59 M80 73 V75.5 M65 66 H69 M91 66 H95"></path>
+                <circle class="nova-optic-reticle-node" cx="67" cy="66" r="0.55"></circle>
+                <circle class="nova-optic-reticle-node" cx="93" cy="66" r="0.55"></circle>
+              </g>
+
+              <g class="nova-energy" data-core-part="energy">
+                <path class="nova-spine-flow" d="M80 84 V132"></path>
+                <path class="nova-spine-flow nova-spine-flow--b" d="M74 88 C71 100 70 115 74 129"></path>
+                <path class="nova-spine-flow nova-spine-flow--c" d="M86 88 C89 100 90 115 86 129"></path>
+                <path class="nova-wing-vein" d="M58 64 C52 79 54 98 65 115"></path>
+                <path class="nova-wing-vein" d="M102 64 C108 79 106 98 95 115"></path>
+                <path class="nova-spine-node" d="M80 92 L83.5 96 L80 100 L76.5 96 Z"></path>
+                <path class="nova-spine-node nova-spine-node--b" d="M80 109 L83 113 L80 117 L77 113 Z"></path>
+              </g>
+
+              <g class="nova-pulses">
+                <ellipse class="nova-pulse" cx="80" cy="67" rx="23" ry="12"></ellipse>
+                <ellipse class="nova-pulse nova-pulse--b" cx="80" cy="67" rx="31" ry="17"></ellipse>
+              </g>
+
+              <g class="nova-lower" data-core-part="lower">
+                <path class="nova-tail" d="M73 126 L80 145 L87 126 L83 118 L77 118 Z" fill="url(#ncObsidianWarm)"></path>
+                <path class="nova-tail-edge" d="M80 120 L80 145"></path>
+                <path class="nova-tail-shard nova-tail-shard--l" d="M62 115 L69 121 L64 138 L56 130 Z" fill="url(#ncMetal)"></path>
+                <path class="nova-tail-shard nova-tail-shard--r" d="M98 115 L91 121 L96 138 L104 130 Z" fill="url(#ncMetal)"></path>
+                <path class="nova-tail-shard-edge" d="M62 115 L69 121 L64 138"></path>
+                <path class="nova-tail-shard-edge" d="M98 115 L91 121 L96 138"></path>
+                <path class="nova-hover-shard nova-hover-shard--l" d="M48 121 L54 125 L51 136 L45 130 Z"></path>
+                <path class="nova-hover-shard nova-hover-shard--r" d="M112 121 L106 125 L109 136 L115 130 Z"></path>
+              </g>
+
+              <g class="nova-base" data-core-part="platform">
+                <ellipse class="nova-base-glow" cx="80" cy="153" rx="48" ry="13" fill="url(#ncBase)"></ellipse>
+                <path class="nova-base-column" d="M75 139 L78 151 H82 L85 139 Z" fill="url(#ncBase)"></path>
+                <ellipse class="nova-base-ring nova-base-ring--outer" cx="80" cy="153" rx="43" ry="9"></ellipse>
+                <ellipse class="nova-base-ring nova-base-ring--mid" cx="80" cy="153" rx="31" ry="6.4"></ellipse>
+                <ellipse class="nova-base-ring nova-base-ring--inner" cx="80" cy="153" rx="18" ry="3.6"></ellipse>
+                <path class="nova-base-spoke" d="M80 143 V163 M39 153 H121 M52 148 L108 158 M108 148 L52 158"></path>
+                <circle class="nova-base-node" cx="80" cy="153" r="1.5"></circle>
+                <circle class="nova-base-node nova-base-node--small" cx="46" cy="153" r="0.8"></circle>
+                <circle class="nova-base-node nova-base-node--small" cx="114" cy="153" r="0.8"></circle>
+                <path class="nova-base-shard" d="M35 146 L40 149 L37 156 L32 152 Z"></path>
+                <path class="nova-base-shard" d="M125 146 L120 149 L123 156 L128 152 Z"></path>
+              </g>
+
+              <g class="nova-particles">
+                <circle class="nova-particle" cx="26" cy="57" r="1"></circle>
+                <circle class="nova-particle nova-particle--violet" cx="134" cy="50" r="1.2"></circle>
+                <circle class="nova-particle" cx="22" cy="101" r="0.8"></circle>
+                <circle class="nova-particle nova-particle--violet" cx="138" cy="108" r="1"></circle>
+                <circle class="nova-particle" cx="49" cy="30" r="0.8"></circle>
+                <circle class="nova-particle nova-particle--violet" cx="111" cy="27" r="0.9"></circle>
+                <circle class="nova-particle" cx="45" cy="127" r="0.8"></circle>
+                <circle class="nova-particle nova-particle--violet" cx="116" cy="131" r="0.9"></circle>
+                <circle class="nova-particle" cx="17" cy="79" r="0.6"></circle>
+                <circle class="nova-particle" cx="143" cy="76" r="0.7"></circle>
+              </g>
             </g>
           </svg>
           <div class="companion-meta">
             <span id="companionName" class="companion-name">Nova</span>
             <span id="companionState" class="companion-state" data-state="idle" data-tone="idle" aria-live="polite">Idle</span>
           </div>
+          <p class="companion-role">Autonomous operator · NovaControl</p>
           <p id="companionDetail" class="companion-detail" title="The live step NovaControl is on"></p>
           <div class="companion-controls">
-            <button id="companionPauseButton" type="button" class="companion-btn" aria-pressed="false" title="Pause the companion's ambient motion (breathing, blinking).">Motion on</button>
-            <button id="companionSpeakButton" type="button" class="companion-btn" title="Read the last answer aloud">Speak</button>
-            <button id="companionAvatarButton" type="button" class="companion-btn" title="Import an avatar definition exported from Bible Strong Avatar Lab">Avatar</button>
+            <button id="companionTalkButton" type="button" class="companion-btn companion-btn--primary" title="Open the Nova workspace and talk">Talk to Nova</button>
+            <button id="companionDetailsButton" type="button" class="companion-btn" aria-expanded="false" aria-controls="companionPanel" title="Open the Nova workspace: conversation, operation, timeline and context">Workspace</button>
+            <button id="companionPauseButton" type="button" class="companion-btn companion-btn--icon" aria-pressed="false" title="Pause NOVA's ambient motion (float, gyros and energy flow)." aria-label="Motion">Motion</button>
+            <button id="companionSpeakButton" type="button" class="companion-btn companion-btn--icon" title="Read the last answer aloud" aria-label="Speak">Speak</button>
+            <button id="companionAvatarButton" type="button" class="companion-btn companion-btn--icon" title="Import an avatar definition exported from Bible Strong Avatar Lab" aria-label="Avatar">Avatar</button>
           </div>
           <input id="companionAvatarInput" type="file" accept=".json,application/json" hidden>
         </section>
         <div class="sidebar-footer">
-          <label for="tokenInput" class="sr-only">API token</label>
-          <input id="tokenInput" type="password" autocomplete="off" placeholder="API token" class="cyber-input" aria-label="API token">
+          <label for="tokenInput" class="sr-only">API key</label>
+          <input id="tokenInput" type="password" autocomplete="off" placeholder="API key" class="cyber-input" aria-label="API key" title="The server's API key. Saved in this browser and reused on reloads; also available in Settings → API access.">
           <button id="refreshButton" type="button" class="cyber-btn small">Refresh</button>
           <span id="uiVersion" class="ui-version" title="This page's UI build id — it changes whenever any UI file changes. If it differs after a refresh, you were looking at a stale cached page.">UI v__NC_UI_VERSION__</span>
         </div>
@@ -218,29 +434,71 @@
 
         </section>
 
-        <!-- Extra 2 — Atrium: an interactive isometric map of the real
-             workspaces. Every object is a button that performs the SAME nav
-             click as the sidebar; its badge reads /status and
-             /novaforge/status, and unmetered objects say what they open
-             instead of inventing a number. Hairline figures are imported
-             lazily on the first visit. -->
+        <!-- Extra 2 — Atrium: an isometric digital twin of the real
+             workspaces. Every structure is drawn from what that workspace
+             does; every facility and pipeline is a real keyboard-reachable
+             object. Badges read /status and /novaforge/status, and unmetered
+             workspaces say what they open instead of inventing a number. -->
         <section id="atriumPanel" class="panel iso-panel">
-          <div class="section-head">
+          <div class="section-head iso-head">
             <div>
-              <p class="eyebrow">Spatial workspace</p>
+              <p class="eyebrow">Digital twin · infrastructure</p>
               <h2>Atrium</h2>
-              <p class="iso-intro">Every object is a real workspace. Live badges read <code>/status</code> and <code>/novaforge/status</code>; select an object, or Tab to it and press Enter, to open it.</p>
+              <p class="iso-intro">The real NovaControl architecture, drawn as one environment. Select a facility to read its live state, component, endpoints, dependencies and pipelines — or select a pipeline to trace what actually flows. States are read from <code>/status</code> and <code>/novaforge/status</code>; a workspace with no metered field reports UNKNOWN. Pipelines animate only while a matching activity event is live.</p>
             </div>
             <div class="section-head-actions">
               <span id="isoStatusSource" class="pill">reading status…</span>
               <button id="isoRefreshButton" type="button" class="cyber-btn small">Refresh</button>
             </div>
           </div>
-          <div id="isoScene" class="iso-stage" role="group" aria-label="Interactive NovaControl workspace map"></div>
+
+          <div id="isoLiveStrip" class="iso-live-strip" aria-label="Live infrastructure summary">
+            <span class="iso-live-chip" data-tone="muted">reading…</span>
+          </div>
+
+          <div class="iso-layout">
+            <div class="iso-map" id="isoMap" data-overflow="none">
+              <p id="isoPanHint" class="iso-pan-hint" hidden>Scroll the map sideways to reach all 11 facilities — selecting one brings it into view. On a keyboard, Tab and the arrow keys move between facilities.</p>
+              <div class="iso-viewport">
+                <div class="iso-scroll" id="isoScroll">
+                  <div id="isoScene" class="iso-stage" role="group" aria-label="Interactive NovaControl infrastructure map. Use Tab to reach a facility, Enter to select it, arrow keys to move between facilities, Escape to clear."></div>
+                </div>
+                <span class="iso-fade iso-fade--left" aria-hidden="true"></span>
+                <span class="iso-fade iso-fade--right" aria-hidden="true"></span>
+              </div>
+            </div>
+            <aside id="isoDetail" class="iso-detail" aria-label="Selected object" aria-live="polite">
+              <div class="iso-detail-head">
+                <div>
+                  <p id="isoDetailKind" class="eyebrow">Selected facility</p>
+                  <h3 id="isoDetailTitle">Nothing selected</h3>
+                </div>
+                <span id="isoDetailState" class="iso-detail-state" data-state="UNKNOWN">UNKNOWN</span>
+              </div>
+              <p id="isoDetailPurpose" class="iso-detail-purpose">Select a facility or a pipeline on the map to read what backs it.</p>
+              <dl class="iso-detail-grid">
+                <div><dt>Component</dt><dd id="isoDetailComponent">—</dd></div>
+                <div><dt>Live activity</dt><dd id="isoDetailActivity">No facility selected.</dd></div>
+                <div><dt>Recent event</dt><dd id="isoDetailRecent">—</dd></div>
+                <div><dt>Endpoints</dt><dd id="isoDetailEndpoints">—</dd></div>
+                <div><dt>Depends on</dt><dd id="isoDetailDepends">—</dd></div>
+              </dl>
+              <div class="iso-detail-pipelines">
+                <span class="iso-detail-label">Pipelines</span>
+                <div id="isoDetailPipelines" class="iso-pipe-list">—</div>
+              </div>
+              <div class="iso-detail-actions">
+                <button id="isoDetailOpen" type="button" class="cyber-btn primary" disabled>Open workspace</button>
+                <button id="isoDetailAsk" type="button" class="cyber-btn small" disabled>Ask Nova</button>
+                <button id="isoDetailClose" type="button" class="cyber-btn small" disabled>Clear</button>
+              </div>
+            </aside>
+          </div>
           <div class="iso-meta">
-            <span id="isoArtStatus" aria-live="polite">figures load when the Atrium opens</span>
-            <span class="iso-legend"><span class="iso-legend-dot" aria-hidden="true"></span> live badge · italic = what it opens</span>
-            <span>Figures: <a href="https://github.com/lucasmarkes/hairline" target="_blank" rel="noreferrer">Hairline</a> · MIT © Lucas Marques</span>
+            <span class="iso-legend"><span class="iso-legend-dot" aria-hidden="true"></span> metered live badge</span>
+            <span class="iso-legend"><span class="iso-legend-dot iso-legend-dot--warn" aria-hidden="true"></span> degraded / offline</span>
+            <span class="iso-legend"><span class="iso-legend-dot iso-legend-dot--flow" aria-hidden="true"></span> pipeline · animates only from a real activity event</span>
+            <span class="iso-legend">italic state = what the workspace opens (unmetered)</span>
           </div>
         </section>
 
@@ -1195,7 +1453,7 @@
             </div>
             <div class="button-row">
               <button id="financeExpenseButton" type="button" class="cyber-btn small">Record Expense</button>
-              <input id="financeExpenseApproveId" type="text" class="cyber-input" placeholder="expense id to approve" autocomplete="off">
+              <input id="financeExpenseApproveId" type="text" class="cyber-input" placeholder="expense id to approve" aria-label="Expense ID to approve or pay" autocomplete="off">
               <button id="financeExpenseApproveButton" type="button" class="cyber-btn small">Approve Actual</button>
               <button id="financeExpensePayButton" type="button" class="cyber-btn small">Record Payment</button>
             </div>
@@ -1223,7 +1481,7 @@
               <button id="financeJournalReverseButton" type="button" class="cyber-btn small">Reverse Entry</button>
               <button id="financePeriodCloseButton" type="button" class="cyber-btn small">Close Period</button>
               <button id="financeBudgetButton" type="button" class="cyber-btn small">Create Budget</button>
-              <input id="financeBudgetApproveId" type="text" class="cyber-input" placeholder="budget id" autocomplete="off">
+              <input id="financeBudgetApproveId" type="text" class="cyber-input" placeholder="budget id" aria-label="Budget ID to approve or compare" autocomplete="off">
               <button id="financeBudgetApproveButton" type="button" class="cyber-btn small">Approve Budget</button>
               <button id="financeBudgetReportButton" type="button" class="cyber-btn small">Budget vs Actual</button>
             </div>
@@ -1425,6 +1683,21 @@
               <span>Auto-approve &amp; run commands</span>
             </label>
           </div>
+          <article class="surface cloud-llm-card" id="apiAccessCard">
+            <h3>API access</h3>
+            <p class="cloud-hint">On this machine the app unlocks automatically with a short-lived local session cookie — the admin key is never written into the page or this browser's storage. For a remote page, paste the admin key here; it stays in this browser and is reused on reloads.</p>
+            <div class="cloud-llm-form">
+              <label class="field">
+                <span>API key</span>
+                <input id="apiKeyInput" type="password" class="cyber-input" placeholder="paste the server's API key" autocomplete="off" spellcheck="false">
+              </label>
+            </div>
+            <div class="button-row">
+              <button id="apiKeySaveButton" type="button" class="cyber-btn primary">Unlock</button>
+              <button id="apiKeyForgetButton" type="button" class="cyber-btn danger">Clear key</button>
+              <span id="apiKeyStatus" class="cloud-status" aria-live="polite"></span>
+            </div>
+          </article>
           <article class="surface cloud-llm-card">
             <h3>Cloud LLM (ChatGPT, Gemini, Groq, …)</h3>
             <p class="cloud-hint">Pick a provider and paste its API key — it is stored only on this machine (data/cloud_llm.json, gitignored) and sent nowhere except the provider itself. Saving a key only stores it: your local brain keeps answering until you pick <strong>Cloud LLM</strong> in the Chat panel's Brain switch. Clearing the key falls back to the local brain.</p>
@@ -2803,6 +3076,272 @@
       </div>
     </div>
 
+    <!-- Extra 1 — companion workspace: a live conversation over the SAME
+         /ask brain as Chat, the real activity adapter, the selected Atrium
+         facility and the real operation timeline. -->
+    <aside id="companionPanel" class="companion-panel" data-state="idle" aria-labelledby="companionPanelTitle" hidden>
+      <header class="companion-hero">
+        <div class="companion-hero-glow" aria-hidden="true"></div>
+        <!-- The workspace portrait is the same obsidian sentinel identity as
+             the card; it shares geometry and state lighting, not the avatar
+             runtime used by the separate roaming companion. -->
+        <svg class="companion-core-portrait" viewBox="0 0 160 176" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <radialGradient id="npAura" cx="0.5" cy="0.48" r="0.56">
+                <stop offset="0" stop-color="#4ef0ff" stop-opacity="0.22"></stop>
+                <stop offset="0.42" stop-color="#1b7fa8" stop-opacity="0.1"></stop>
+                <stop offset="0.76" stop-color="#6d28d9" stop-opacity="0.07"></stop>
+                <stop offset="1" stop-color="#6d28d9" stop-opacity="0"></stop>
+              </radialGradient>
+              <linearGradient id="npObsidian" x1="0" y1="0" x2="0.92" y2="1">
+                <stop offset="0" stop-color="#202a3c"></stop>
+                <stop offset="0.22" stop-color="#0d1420"></stop>
+                <stop offset="0.52" stop-color="#05080f"></stop>
+                <stop offset="0.78" stop-color="#111a29"></stop>
+                <stop offset="1" stop-color="#02040a"></stop>
+              </linearGradient>
+              <linearGradient id="npObsidianWarm" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#182235"></stop>
+                <stop offset="0.4" stop-color="#0a101b"></stop>
+                <stop offset="0.72" stop-color="#172139"></stop>
+                <stop offset="1" stop-color="#04060c"></stop>
+              </linearGradient>
+              <linearGradient id="npMetal" x1="0" y1="0" x2="0.94" y2="1">
+                <stop offset="0" stop-color="#c6e9f4" stop-opacity="0.88"></stop>
+                <stop offset="0.18" stop-color="#516579" stop-opacity="0.48"></stop>
+                <stop offset="0.48" stop-color="#111a27" stop-opacity="0.92"></stop>
+                <stop offset="0.78" stop-color="#7aa5bd" stop-opacity="0.5"></stop>
+                <stop offset="1" stop-color="#101724"></stop>
+              </linearGradient>
+              <linearGradient id="npGlass" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#d8ffff" stop-opacity="0.2"></stop>
+                <stop offset="0.2" stop-color="#4ce5ff" stop-opacity="0.1"></stop>
+                <stop offset="0.58" stop-color="#5b8cff" stop-opacity="0.05"></stop>
+                <stop offset="0.82" stop-color="#a78bfa" stop-opacity="0.13"></stop>
+                <stop offset="1" stop-color="#ffffff" stop-opacity="0.02"></stop>
+              </linearGradient>
+              <radialGradient id="npLens" cx="0.5" cy="0.5" r="0.56">
+                <stop offset="0" stop-color="#ffffff"></stop>
+                <stop offset="0.16" stop-color="#c9ffff"></stop>
+                <stop offset="0.4" stop-color="#73f7ff"></stop>
+                <stop offset="0.7" stop-color="#19b8ff"></stop>
+                <stop offset="0.9" stop-color="#1846b8"></stop>
+                <stop offset="1" stop-color="#0a0c23"></stop>
+              </radialGradient>
+              <linearGradient id="npPlasma" x1="0" y1="0" x2="0.2" y2="1">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"></stop>
+                <stop offset="0.3" stop-color="#74f7ff" stop-opacity="0.78"></stop>
+                <stop offset="0.68" stop-color="#3b9dff" stop-opacity="0.72"></stop>
+                <stop offset="1" stop-color="#8b5cf6" stop-opacity="0.35"></stop>
+              </linearGradient>
+              <radialGradient id="npBase" cx="0.5" cy="0.5" r="0.5">
+                <stop offset="0" stop-color="#d3ffff" stop-opacity="0.48"></stop>
+                <stop offset="0.35" stop-color="#43dcff" stop-opacity="0.2"></stop>
+                <stop offset="0.72" stop-color="#245dff" stop-opacity="0.08"></stop>
+                <stop offset="1" stop-color="#6d28d9" stop-opacity="0"></stop>
+              </radialGradient>
+              <linearGradient id="npScan" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#8ffaff" stop-opacity="0"></stop>
+                <stop offset="0.42" stop-color="#eaffff" stop-opacity="0.92"></stop>
+                <stop offset="0.62" stop-color="#8ffaff" stop-opacity="0.38"></stop>
+                <stop offset="1" stop-color="#8ffaff" stop-opacity="0"></stop>
+              </linearGradient>
+              <clipPath id="npLensClip">
+                <path d="M70 66 L80 61.8 L90 66 L80 70.2 Z"></path>
+              </clipPath>
+            </defs>
+            <g class="nova-sentry-scene" aria-hidden="true">
+              <ellipse class="nova-sentry-aura" cx="80" cy="84" rx="57" ry="72" fill="url(#npAura)"></ellipse>
+
+              <g class="nova-crown" data-core-part="crown">
+                <path class="nova-crown-arc" d="M39 43 C46 18 114 18 121 43"></path>
+                <path class="nova-crown-arc nova-crown-arc--dash" d="M53 31 C66 21 94 21 107 31"></path>
+                <path class="nova-crown-shard nova-crown-shard--l" d="M61 19 L66 24 L61 31 L56 25 Z"></path>
+                <path class="nova-crown-shard nova-crown-shard--c" d="M80 8 L86 16 L80 24 L74 16 Z"></path>
+                <path class="nova-crown-shard nova-crown-shard--r" d="M99 19 L104 25 L99 31 L94 24 Z"></path>
+                <circle class="nova-crown-node" cx="80" cy="16" r="1"></circle>
+              </g>
+
+              <g class="nova-wings" data-core-part="wings">
+                <path class="nova-wing-back nova-wing-back--l" d="M80 132 C59 125 43 111 35 92 C26 71 26 45 34 22 C46 39 55 55 62 72 C69 91 74 112 80 129 Z"></path>
+                <path class="nova-wing-back nova-wing-back--r" d="M80 132 C101 125 117 111 125 92 C134 71 134 45 126 22 C114 39 105 55 98 72 C91 91 86 112 80 129 Z"></path>
+                <path class="nova-wing nova-wing--l" d="M79 129 C61 123 46 111 38 93 C29 73 28 48 36 25 C46 39 54 52 60 68 C66 86 72 108 79 126 Z" fill="url(#npObsidian)"></path>
+                <path class="nova-wing nova-wing--r" d="M81 129 C99 123 114 111 122 93 C131 73 132 48 124 25 C114 39 106 52 100 68 C94 86 88 108 81 126 Z" fill="url(#npObsidianWarm)"></path>
+                <path class="nova-wing-glass nova-wing-glass--l" d="M76 119 C63 113 51 102 44 87 C36 69 35 50 40 35 C47 47 53 59 58 73 C64 89 71 105 76 119 Z" fill="url(#npGlass)"></path>
+                <path class="nova-wing-glass nova-wing-glass--r" d="M84 119 C97 113 109 102 116 87 C124 69 125 50 120 35 C113 47 107 59 102 73 C96 89 89 105 84 119 Z" fill="url(#npGlass)"></path>
+                <path class="nova-wing-spec" d="M44 51 C39 71 42 92 54 109"></path>
+                <path class="nova-wing-spec" d="M116 51 C121 71 118 92 106 109"></path>
+                <path class="nova-wing-rim" d="M79 129 C61 123 46 111 38 93 C29 73 28 48 36 25"></path>
+                <path class="nova-wing-rim" d="M81 129 C99 123 114 111 122 93 C131 73 132 48 124 25"></path>
+                <path class="nova-wing-etch" d="M48 44 C43 66 46 89 57 107"></path>
+                <path class="nova-wing-etch nova-wing-etch--b" d="M54 37 C49 60 52 84 63 103"></path>
+                <path class="nova-wing-etch" d="M112 44 C117 66 114 89 103 107"></path>
+                <path class="nova-wing-etch nova-wing-etch--b" d="M106 37 C111 60 108 84 97 103"></path>
+                <path class="nova-wing-inner" d="M78 121 C69 108 63 88 58 72 C53 56 46 41 38 31"></path>
+                <path class="nova-wing-inner" d="M82 121 C91 108 97 88 102 72 C107 56 114 41 122 31"></path>
+                <circle class="nova-wing-node" cx="36" cy="25" r="1.7"></circle>
+                <circle class="nova-wing-node nova-wing-node--violet" cx="124" cy="25" r="1.4"></circle>
+                <circle class="nova-wing-node nova-wing-node--small" cx="44" cy="87" r="0.9"></circle>
+                <circle class="nova-wing-node nova-wing-node--small" cx="116" cy="87" r="0.9"></circle>
+              </g>
+
+              <g class="nova-sentry-body" data-core-part="body">
+                <path class="nova-body" d="M80 31 L97 48 L103 78 L96 115 L80 145 L64 115 L57 78 L63 48 Z" fill="url(#npObsidian)"></path>
+                <path class="nova-body-facet nova-body-facet--l" d="M80 31 L80 145 L64 115 L57 78 L63 48 Z"></path>
+                <path class="nova-body-facet nova-body-facet--r" d="M80 31 L97 48 L103 78 L96 115 L80 145 Z"></path>
+                <path class="nova-body-facet nova-body-facet--top" d="M80 31 L97 48 L80 56 L63 48 Z"></path>
+                <path class="nova-body-rim" d="M80 31 L97 48 L103 78 L96 115 L80 145 L64 115 L57 78 L63 48 Z"></path>
+                <path class="nova-body-seam" d="M80 31 L80 56 M80 78 L80 145"></path>
+                <path class="nova-body-etch" d="M64 57 C69 66 72 77 73 92 M96 57 C91 66 88 77 87 92"></path>
+                <path class="nova-body-etch nova-body-etch--b" d="M60 85 L67 95 L66 109 M100 85 L93 95 L94 109"></path>
+                <path class="nova-glass-spine" d="M80 38 L87 53 L89 82 L84 119 L80 136 L76 119 L71 82 L73 53 Z" fill="url(#npGlass)"></path>
+                <path class="nova-glass-spine-edge" d="M80 38 L87 53 L89 82 L84 119 L80 136 L76 119 L71 82 L73 53 Z"></path>
+                <path class="nova-glass-glint" d="M76 55 C73 76 74 100 78 118"></path>
+                <path class="nova-body-spec" d="M68 55 C64 71 66 91 73 108"></path>
+                <path class="nova-body-spec nova-body-spec--r" d="M91 58 C96 77 94 97 87 114"></path>
+                <path class="nova-body-split" d="M80 31 L77 43 L80 54 L83 43 Z"></path>
+                <path class="nova-body-split-edge" d="M80 31 L77 43 M80 31 L83 43"></path>
+                <path class="nova-shard nova-shard--l" d="M57 91 L47 86 L49 104 L59 109 Z"></path>
+                <path class="nova-shard nova-shard--r" d="M103 91 L113 86 L111 104 L101 109 Z"></path>
+              </g>
+
+              <g class="nova-gyros" data-core-part="orbit">
+                <ellipse class="nova-gyro nova-gyro--a" cx="80" cy="79" rx="45" ry="15" transform="rotate(-24 80 79)"></ellipse>
+                <ellipse class="nova-gyro nova-gyro--b" cx="80" cy="79" rx="36" ry="11" transform="rotate(28 80 79)"></ellipse>
+                <ellipse class="nova-gyro nova-gyro--c" cx="80" cy="79" rx="12" ry="48" transform="rotate(8 80 79)"></ellipse>
+                <circle class="nova-gyro-node" cx="121" cy="60" r="1.6"></circle>
+                <circle class="nova-gyro-node nova-gyro-node--violet" cx="39" cy="95" r="1.2"></circle>
+                <circle class="nova-gyro-node nova-gyro-node--small" cx="80" cy="31" r="0.9"></circle>
+              </g>
+
+              <g class="nova-optic" data-core-part="optic">
+                <path class="nova-optic-halo" d="M58 66 L71 54.5 L89 54.5 L102 66 L89 77.5 L71 77.5 Z"></path>
+                <path class="nova-optic-slot" d="M61 66 L71 58.5 L89 58.5 L99 66 L89 73.5 L71 73.5 Z" fill="url(#npMetal)"></path>
+                <path class="nova-optic-slot-edge" d="M61 66 L71 58.5 L89 58.5 L99 66 L89 73.5 L71 73.5 Z"></path>
+                <path class="nova-optic-well" d="M67 66 L74 61.5 L86 61.5 L93 66 L86 70.5 L74 70.5 Z"></path>
+                <path class="nova-optic-lens" d="M70 66 L80 61.8 L90 66 L80 70.2 Z" fill="url(#npLens)"></path>
+                <g clip-path="url(#npLensClip)">
+                  <path class="nova-optic-facet" d="M80 62 L84 66 L80 70 L76 66 Z"></path>
+                  <path class="nova-optic-blade" d="M80 66 L71 63 M80 66 L89 63 M80 66 L80 69.5"></path>
+                  <rect class="nova-optic-scan" x="64" y="60.2" width="32" height="1.05" fill="url(#npScan)"></rect>
+                  <path class="nova-optic-glint" d="M74 64 L80 62.8 L86 64"></path>
+                </g>
+                <path class="nova-optic-vector" d="M64 66 H70 M90 66 H96"></path>
+                <path class="nova-optic-aperture" d="M80 62.2 L83 66 L80 69.8 L77 66 Z"></path>
+                <path class="nova-optic-pupil" d="M80 64.4 L81.4 66 L80 67.6 L78.6 66 Z"></path>
+                <path class="nova-optic-reticle" d="M80 56.5 V59 M80 73 V75.5 M65 66 H69 M91 66 H95"></path>
+                <circle class="nova-optic-reticle-node" cx="67" cy="66" r="0.55"></circle>
+                <circle class="nova-optic-reticle-node" cx="93" cy="66" r="0.55"></circle>
+              </g>
+
+              <g class="nova-energy" data-core-part="energy">
+                <path class="nova-spine-flow" d="M80 84 V132"></path>
+                <path class="nova-spine-flow nova-spine-flow--b" d="M74 88 C71 100 70 115 74 129"></path>
+                <path class="nova-spine-flow nova-spine-flow--c" d="M86 88 C89 100 90 115 86 129"></path>
+                <path class="nova-wing-vein" d="M58 64 C52 79 54 98 65 115"></path>
+                <path class="nova-wing-vein" d="M102 64 C108 79 106 98 95 115"></path>
+                <path class="nova-spine-node" d="M80 92 L83.5 96 L80 100 L76.5 96 Z"></path>
+                <path class="nova-spine-node nova-spine-node--b" d="M80 109 L83 113 L80 117 L77 113 Z"></path>
+              </g>
+
+              <g class="nova-pulses">
+                <ellipse class="nova-pulse" cx="80" cy="67" rx="23" ry="12"></ellipse>
+                <ellipse class="nova-pulse nova-pulse--b" cx="80" cy="67" rx="31" ry="17"></ellipse>
+              </g>
+
+              <g class="nova-lower" data-core-part="lower">
+                <path class="nova-tail" d="M73 126 L80 145 L87 126 L83 118 L77 118 Z" fill="url(#npObsidianWarm)"></path>
+                <path class="nova-tail-edge" d="M80 120 L80 145"></path>
+                <path class="nova-tail-shard nova-tail-shard--l" d="M62 115 L69 121 L64 138 L56 130 Z" fill="url(#npMetal)"></path>
+                <path class="nova-tail-shard nova-tail-shard--r" d="M98 115 L91 121 L96 138 L104 130 Z" fill="url(#npMetal)"></path>
+                <path class="nova-tail-shard-edge" d="M62 115 L69 121 L64 138"></path>
+                <path class="nova-tail-shard-edge" d="M98 115 L91 121 L96 138"></path>
+                <path class="nova-hover-shard nova-hover-shard--l" d="M48 121 L54 125 L51 136 L45 130 Z"></path>
+                <path class="nova-hover-shard nova-hover-shard--r" d="M112 121 L106 125 L109 136 L115 130 Z"></path>
+              </g>
+
+              <g class="nova-base" data-core-part="platform">
+                <ellipse class="nova-base-glow" cx="80" cy="153" rx="48" ry="13" fill="url(#npBase)"></ellipse>
+                <path class="nova-base-column" d="M75 139 L78 151 H82 L85 139 Z" fill="url(#npBase)"></path>
+                <ellipse class="nova-base-ring nova-base-ring--outer" cx="80" cy="153" rx="43" ry="9"></ellipse>
+                <ellipse class="nova-base-ring nova-base-ring--mid" cx="80" cy="153" rx="31" ry="6.4"></ellipse>
+                <ellipse class="nova-base-ring nova-base-ring--inner" cx="80" cy="153" rx="18" ry="3.6"></ellipse>
+                <path class="nova-base-spoke" d="M80 143 V163 M39 153 H121 M52 148 L108 158 M108 148 L52 158"></path>
+                <circle class="nova-base-node" cx="80" cy="153" r="1.5"></circle>
+                <circle class="nova-base-node nova-base-node--small" cx="46" cy="153" r="0.8"></circle>
+                <circle class="nova-base-node nova-base-node--small" cx="114" cy="153" r="0.8"></circle>
+                <path class="nova-base-shard" d="M35 146 L40 149 L37 156 L32 152 Z"></path>
+                <path class="nova-base-shard" d="M125 146 L120 149 L123 156 L128 152 Z"></path>
+              </g>
+
+              <g class="nova-particles">
+                <circle class="nova-particle" cx="26" cy="57" r="1"></circle>
+                <circle class="nova-particle nova-particle--violet" cx="134" cy="50" r="1.2"></circle>
+                <circle class="nova-particle" cx="22" cy="101" r="0.8"></circle>
+                <circle class="nova-particle nova-particle--violet" cx="138" cy="108" r="1"></circle>
+                <circle class="nova-particle" cx="49" cy="30" r="0.8"></circle>
+                <circle class="nova-particle nova-particle--violet" cx="111" cy="27" r="0.9"></circle>
+                <circle class="nova-particle" cx="45" cy="127" r="0.8"></circle>
+                <circle class="nova-particle nova-particle--violet" cx="116" cy="131" r="0.9"></circle>
+                <circle class="nova-particle" cx="17" cy="79" r="0.6"></circle>
+                <circle class="nova-particle" cx="143" cy="76" r="0.7"></circle>
+              </g>
+            </g>
+          </svg>
+        <div class="companion-hero-copy">
+          <p class="companion-hero-eyebrow">Nova · obsidian sentinel</p>
+          <h2 id="companionPanelTitle">NOVA</h2>
+          <div class="companion-panel-statusline">
+            <span id="companionPanelState" class="companion-state" data-tone="idle">Idle</span>
+            <span id="companionPanelElapsed" class="companion-elapsed"></span>
+          </div>
+          <p id="companionPanelDetail" class="companion-panel-detail">Nova is present and watching the activity channel. Nothing is running yet.</p>
+          <p id="companionPanelTransport" class="companion-transport" data-state="unknown">Activity channel state unknown</p>
+        </div>
+        <button id="companionPanelClose" type="button" class="companion-panel-close" aria-label="Close Nova workspace">&#10005;</button>
+      </header>
+
+      <section class="companion-chat" aria-label="Conversation with Nova">
+        <div class="companion-chat-head">
+          <h3>Conversation</h3>
+          <button id="companionPanelChat" type="button" class="companion-link-btn">Full chat &#8594;</button>
+        </div>
+        <div id="companionChatLog" class="companion-chat-log" role="log" aria-live="polite" aria-label="Nova conversation"></div>
+        <div id="companionSuggestions" class="companion-suggestions" aria-label="Suggested prompts"></div>
+        <form id="companionChatForm" class="companion-chat-form">
+          <label for="companionChatInput" class="sr-only">Message Nova</label>
+          <textarea id="companionChatInput" class="companion-chat-input" rows="1" placeholder="Ask Nova, or pick a prompt above…" autocomplete="off"></textarea>
+          <button id="companionMicButton" type="button" class="companion-mic" title="Dictate into Nova — the browser will ask for microphone permission" aria-label="Dictate to Nova">Mic</button>
+          <button id="companionSendButton" type="submit" class="companion-send" title="Send to the real /ask endpoint">Send</button>
+        </form>
+        <p class="companion-chat-note">Answers come from the same <code>/ask</code> brain as Chat. This conversation stays in this tab: it survives a reload and is lost when the tab closes. <em>Mic</em> uses the browser's speech recognition (and says so when none is exposed). Nova never invents a result; unreadable state is reported as unknown.</p>
+      </section>
+
+      <section class="companion-panel-block companion-panel-block--context" aria-label="Current context">
+        <div class="companion-block-head"><h3>Context</h3><button id="companionExplainAtrium" type="button" class="companion-link-btn">Explain selection</button></div>
+        <div id="companionContext" class="companion-context"></div>
+      </section>
+
+      <section class="companion-panel-block companion-panel-block--roaming" aria-label="Roaming companion">
+        <div class="companion-block-head">
+          <h3>Roaming companion</h3>
+          <span id="roamStatus" class="companion-block-hint">visible · auto position</span>
+        </div>
+        <div class="companion-roam-controls">
+          <button id="roamVisibilityToggle" type="button" class="nova-btn" aria-pressed="true">Hide companion</button>
+          <button id="roamAutoPositionToggle" type="button" class="nova-btn" aria-pressed="true">Auto position</button>
+          <button id="roamAutoExploreToggle" type="button" class="nova-btn" aria-pressed="true">Auto explore</button>
+          <button id="roamResetPosition" type="button" class="nova-btn">Reset position</button>
+        </div>
+        <p class="companion-panel-detail">The roaming companion is a second, separate instance. Hiding it or moving it never touches the sidebar companion or this conversation. Drag it anywhere to place it yourself; with auto position on it only moves when its spot would cover real content.</p>
+      </section>
+
+      <section class="companion-panel-block" aria-label="Activity timeline">
+        <div class="companion-block-head"><h3>Activity timeline</h3><span class="companion-block-hint">real events only</span></div>
+        <ol id="companionTimeline" class="companion-timeline"></ol>
+      </section>
+    </aside>
+
     <!-- Startup splash: fades over the real initializing shell; no fake state. -->
     <div class="nc-splash" aria-hidden="true">
       <div class="nc-splash-inner">
@@ -2833,6 +3372,7 @@
     <script defer src="/static/js/novaforge.js?v=__NC_ASSET_VERSION__"></script>
     <script defer src="/static/js/voice.js?v=__NC_ASSET_VERSION__"></script>
     <script defer src="/static/js/companion.js?v=__NC_ASSET_VERSION__"></script>
+    <script defer src="/static/js/companion-avatar.js?v=__NC_ASSET_VERSION__"></script>
     <script defer src="/static/js/isometric.js?v=__NC_ASSET_VERSION__"></script>
     <script defer src="/static/js/activity-state.js?v=__NC_ASSET_VERSION__"></script>
     <script defer src="/static/js/thinking-orb.js?v=__NC_ASSET_VERSION__"></script>
@@ -2840,5 +3380,48 @@
     <script defer src="/static/js/effects.js?v=__NC_ASSET_VERSION__"></script>
     <script defer src="/static/app.js?v=__NC_ASSET_VERSION__"></script>
     <script defer src="/static/js/nc-os.js?v=__NC_ASSET_VERSION__"></script>
+    <!-- Extra 1 · Nova — the same Bible Strong avatar, visible over the
+         workspace without opening the bottom companion tab. Exploration is
+         read-only: it turns the head, moves between checked dock positions and
+         quotes what the page already shows. Nothing is opened or changed. -->
+    <aside id="novaFloat" class="nova-float" data-dock="br" data-visible="true" data-state="idle" aria-label="Nova companion">
+      <div class="nova-float-bubble" id="novaBubble" role="status" aria-live="polite" hidden></div>
+      <div class="nova-float-tools">
+        <div class="nova-float-head">
+          <span class="nova-float-name">Nova</span>
+          <span id="novaFloatState" class="nova-float-state" data-state="idle">idle</span>
+          <button id="novaFloatClose" type="button" class="nova-float-close" aria-label="Hide the visible avatar" title="Hide the visible avatar">&#215;</button>
+        </div>
+        <p id="novaFloatStatus" class="nova-float-status" role="status" aria-live="polite" hidden></p>
+        <div class="nova-float-actions">
+          <button id="novaFloatTalk" type="button" class="nova-btn nova-btn--primary">Talk</button>
+          <button id="novaFloatPanel" type="button" class="nova-btn">Panel</button>
+          <button id="novaFloatToggle" type="button" class="nova-btn" aria-pressed="true">Hide</button>
+        </div>
+        <details class="nova-float-settings">
+        <summary>Companion controls</summary>
+        <p class="nova-explore-where">Exploring: <span id="novaExploreWhere">&#8212;</span></p>
+        <button id="novaExploreToggle" type="button" class="nova-btn" aria-pressed="true">Auto-explore</button>
+        <button id="novaExplorePause" type="button" class="nova-btn" aria-pressed="false">Pause</button>
+        <label class="nova-field" for="novaExploreFrequency">Every
+          <select id="novaExploreFrequency">
+            <option value="8000">8 s</option>
+            <option value="15000">15 s</option>
+            <option value="30000">30 s</option>
+            <option value="60000">60 s</option>
+          </select>
+        </label>
+        <button id="novaResetPosition" type="button" class="nova-btn">Reset position</button>
+        <button id="novaAvatarFile" type="button" class="nova-btn">Load .avatar.json</button>
+        <button id="novaAvatarClear" type="button" class="nova-btn" hidden>Use the installed avatar</button>
+        <p class="nova-explore-note" id="novaExploreNote" hidden></p>
+        <p class="nova-explore-note">Exploration reads the page only. Nova never opens a destination, clicks, submits, approves or changes a setting.</p>
+          <input id="novaAvatarFileInput" type="file" accept=".json,application/json" hidden>
+        </details>
+      </div>
+      <div class="nova-float-avatar" id="novaFloatAvatar">
+        <div id="novaAvatarFloatMount" class="nova-avatar-mount nova-avatar-mount--float"></div>
+      </div>
+    </aside>
   </body>
 </html>

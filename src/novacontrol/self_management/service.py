@@ -240,8 +240,13 @@ class SelfManagementService:
             raise ValueError("A resolved incident has no recovery to recommend.")
         if incident.state is IncidentState.ESCALATED:
             raise ValueError("An escalated incident needs operator investigation before retry.")
-        self.incidents.mark_recovery_pending(incident.id)
-        actions = self.recovery.recommend(self.incidents.get(incident.id))
+        actions = self.recovery.recommend(incident)
+        # Only an incident with an actual registered action is pending recovery.
+        # Moving a component with no safe action into RECOVERY_PENDING made the
+        # UI report a recovery in progress that could never happen, and the
+        # incident stayed in that state until a later health pass.
+        if actions:
+            self.incidents.mark_recovery_pending(incident.id)
         learning: Mapping[str, Any] = {}
         if self._learning_advice is not None:
             try:

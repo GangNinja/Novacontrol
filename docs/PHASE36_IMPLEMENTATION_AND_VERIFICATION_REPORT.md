@@ -6,6 +6,17 @@
 **Branch:** `main` (the workspace already contained uncommitted Phase 27–35 work)  
 **Commit/push/deploy:** none performed.
 
+> **Addendum 2026-12-10:** Group 3 closure revalidated this phase. The product
+detail click-freeze and the mutation-refresh error were fixed by separating
+`loadProductProjectDetail` from the window wrapper and using the implementation
+for internal refreshes, with regressions. Launch readiness was clicked end to end.
+The workspace was inspected at 1440×900 and 390×844. The post-fix full suite
+passed in three non-overlapping batches (7,165 passed, 4 skipped, 0 failed).
+Requirement 36.24 is PASS;
+36.11, 36.13, 36.15 and 36.22 remain PARTIAL for the stated provider/scope
+limits. See
+[`GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md`](GROUP3_COMPLETE_REMEDIATION_AND_CLOSURE_2026-12-09.md).
+
 ## 1. Repository reconnaissance
 
 The implementation was built against the running seams, not only the documentation:
@@ -291,3 +302,30 @@ These are not fabricated as complete. They are bounded by the phase's no-deploy/
 | Full Phase 36 verification | **PASS WITH LIMITATIONS** | 35 phase tests (29 service + 6 HTTP), 152 focused web/API/contract tests with 1,254 subtests, 348 neighbour tests with 89 subtests, mypy/API/JS checks pass; limitations above are explicit. |
 
 **Verdict: PASS WITH LIMITATIONS.** The integrated Phase 36 lifecycle is implemented and verified on the real NovaControl application. No deployment, external launch, commit or push was performed, and Phase 37 was not started.
+
+## Group 3 Package A addendum (2026-12-15)
+
+Row 22 (scheduler autonomy): **PARTIAL**. Product tick in `ProductService`
+(`autonomous_tick`, per-product claims) and `application.py` ticker, with
+`ProductAutonomySettings` (enabled by default, operator decision D2). 18 scheduler
+tests and 2 wiring tests pass; integration script 18/18. Limits: the ticker runs
+READY tasks only; code generation (36.11) stays open. Rows 11, 13 and 15 not started.
+Details: `docs/GROUP3_PACKAGE_A_IMPLEMENTATION_AND_ACCEPTANCE_2026-12-15.md`.
+
+## Closure pass correction (2026-12-15)
+
+- Row 22 (scheduler integration and authorization): PARTIAL.
+- Sensitive-role gate in `ProductService.run_task`; named approval route added (667 routes; `docs/API.md` regenerated).
+- Isolated acceptance: `integration_acceptance.py` 20/20, exit 0. Restart does not re-run work.
+- Open: the product autonomy tick has no HTTP route; expired and blocked states not covered end to end.
+- Evidence: `tmp/group3_package_a_2026-12-15/`.
+
+## Final closure pass (2026-12-15)
+
+- Architecture decision: the product autonomy tick stays **internal** (started in `NovaControlApplication.start()`, stopped in `stop()`). No HTTP route is added; rationale in `docs/GROUP3_PACKAGE_A_IMPLEMENTATION_AND_ACCEPTANCE_2026-12-15.md` §10.1. `docs/API.md` unchanged at 667 routes.
+- Row 22 (scheduler autonomy and authorization): **PASS for the internal architecture** — `ProductAutonomyApplicationTests` (2 tests): real ticker thread runs READY tasks without a run call, parks a sensitive task, `/product/status` shows autonomy, repeated ticks do not double-run, stop freezes ticks, restart is idempotent, HTTP approval + retry + tick runs the task once. `test_45`: interrupted RUNNING task recovers to PENDING and is bounded. Isolated acceptance `integration_acceptance.py`: **27/27 checks, exit 0**.
+- Defect fixed in this pass: the tick parked any READY sensitive task and skipped it even when a valid approval existed, and the refusal left no record. Now it parks only when `_sensitive_task_refusal` returns a reason, writes `sensitive_task_refused` (actor `autonomy`, `authorized: false`) and persists; approved tasks stay READY and `run_task` re-checks the gate. Approval event carries `authorized: true`.
+- Tested files: `tests/test_phase36_product_pipeline.py` 29 passed, `tests/test_phase36_product_api.py` 10 passed, `tests/test_group3_package_a_autonomy.py` 53 passed; all in focused run **177 passed, 667 subtests, exit 0** (`focused_final.log`). `test_web_api.py`: 80 passed, 75 subtests, exit 0 (`web_api_final.log`).
+- Notice: `GET /product/status` now includes the `autonomy` object (`ProductService.status()`); the render-product UI shows `task.review_reason` (static JS assertion; not viewed in a browser).
+- Limits: no live browser/desktop automation used; `render-product.js` change verified by static assertion only; no revoke route for sensitive approvals; 36.11, 13 and 15 stay open.
+- Evidence: `tmp/group3_package_a_2026-12-15/` (`focused_final.log`, `app_path_tests.log`, `integration_acceptance_run3.log`, `integration_acceptance.json`).

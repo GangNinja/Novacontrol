@@ -21,6 +21,7 @@ from typing import Any
 
 from novacontrol.agents.models import AgentRole, AgentTask, AgentTaskStatus
 from novacontrol.product.architecture import approve_architecture, build_architecture
+from novacontrol.product.autonomy import SENSITIVE_ROLES, ProductAutonomy
 from novacontrol.product.errors import (
     ApprovalRequired,
     BudgetExceeded,
@@ -176,6 +177,9 @@ class ProductService:
         self.max_task_attempts = max(1, min(5, int(max_task_attempts)))
         self.max_iterations = max(1, min(5, int(max_iterations)))
         self._clock = clock or utcnow
+        self._autonomy = ProductAutonomy()
+        self._autonomy_fault: Exception | None = None
+        self._autonomy_claims: set[str] = set()
         self._projects: dict[str, ProductProject] = {}
         self._loaded = False
         self._load_errors: list[str] = []
@@ -609,8 +613,19 @@ class ProductService:
         tasks = project.tasks()
         completed = sum(1 for task in tasks if task.get("status") == TaskState.COMPLETED.value)
         scan = self._workspace_scan(project)
+        plan_view: dict[str, Any] = dict(plan) if plan else plan
+        if plan:
+            visible: list[dict[str, Any]] = []
+            for task in tasks:
+                row = dict(task)
+                authorization = self._sensitive_authorization(project, task)
+                if authorization is not None:
+                    row["authorization"] = authorization
+                visible.append(row)
+            plan_view["tasks"] = visible
         return {
             **project.to_dict(),
+            "plan": plan_view,
             "summary": project.summary(),
             "quality": quality_snapshot(project),
             "workspace": scan,
@@ -1084,6 +1099,102 @@ class ProductService:
             elif any(row and row.get("status") in {TaskState.FAILED.value, TaskState.BLOCKED.value} for row in rows):
                 milestone["status"] = "blocked"
 
+    def _sensitive_approval_row(
+        self, project: ProductProject, task_id: str
+    ) -> Mapping[str, Any] | None:
+        """Return the most recent sensitive-task approval row for one task."""
+        for row in reversed(project.approvals):
+            if not isinstance(row, Mapping):
+                continue
+            if row.get("kind") != ApprovalKind.SENSITIVE_TASK.value:
+                continue
+            if str(row.get("target_id", "")) != str(task_id):
+                continue
+            return row
+        return None
+
+    def _sensitive_authorization(
+        self, project: ProductProject, task: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Read model for a sensitive task: approved, expired, revoked, never_approved or invalid.
+
+        Returns None for non-sensitive roles. The latest approval row decides the
+        state so a revocation or a newer approval takes effect without erasing the
+        earlier decision record. Reasons contain no secrets.
+        """
+        role = str(task.get("role", ""))
+        if role not in SENSITIVE_ROLES:
+            return None
+        row = self._sensitive_approval_row(project, str(task.get("id", "")))
+        info: dict[str, Any] = {
+            "role": role,
+            "state": "never_approved",
+            "reason": (
+                f"Sensitive role '{role}' needs operator approval before it can run; "
+                "parked for review."
+            ),
+            "approval_id": "",
+            "approved_by": "",
+            "approved_at": "",
+            "expires_at": "",
+            "revoked_by": "",
+            "revoked_at": "",
+        }
+        if row is None:
+            return info
+        info.update(
+            {
+                "approval_id": str(row.get("approval_id", "")),
+                "approved_by": _text(row.get("actor")),
+                "approved_at": str(row.get("at", "")),
+                "expires_at": str(row.get("expires_at", "")),
+                "revoked_by": _text(row.get("revoked_by")),
+                "revoked_at": str(row.get("revoked_at", "")),
+            }
+        )
+        if row.get("revoked") is True:
+            info["state"] = "revoked"
+            info["reason"] = "Sensitive task approval was revoked; parked for review."
+            return info
+        if row.get("approved") is not True or not _text(row.get("actor")):
+            info["state"] = "invalid"
+            info["reason"] = "Sensitive task has no valid operator approval; parked for review."
+            return info
+        if str(row.get("role", "")) != role:
+            info["state"] = "invalid"
+            info["reason"] = "Sensitive task approval names a different role; parked for review."
+            return info
+        try:
+            expires = datetime.fromisoformat(str(row.get("expires_at", "")))
+        except ValueError:
+            info["state"] = "invalid"
+            info["reason"] = "Sensitive task approval has a malformed expiry; parked for review."
+            return info
+        if expires.tzinfo is None:
+            info["state"] = "invalid"
+            info["reason"] = "Sensitive task approval has a malformed expiry; parked for review."
+            return info
+        if expires <= self._clock():
+            info["state"] = "expired"
+            info["reason"] = "Sensitive task approval has expired; parked for review."
+            return info
+        info["state"] = "approved"
+        info["reason"] = ""
+        return info
+
+    def _sensitive_task_refusal(self, project: ProductProject, task: dict[str, Any]) -> str | None:
+        """Return a refusal reason for a sensitive-role task, or None when it may run.
+
+        Non-sensitive roles are never refused here. A sensitive role needs a stored
+        approval row: kind ``sensitive_task``, the same task id and role, approved by
+        a named actor, not revoked, and not yet expired. Any other shape is refused.
+        The reason holds no secret and no approval body.
+        """
+        authorization = self._sensitive_authorization(project, task)
+        if authorization is None:
+            return None
+        return str(authorization["reason"]) or None
+
     async def run_task(self, product_id: str, task_id: str, *, actor: str = "") -> dict[str, Any]:
         project = self._get(product_id)
         self._require_active(project)
@@ -1109,9 +1220,31 @@ class ProductService:
                     "That task is waiting for its dependencies; run the dependency first."
                 )
             actor_name = _text(actor) or self.actor
+            # Sensitive roles need a stored, unexpired operator approval for this
+            # task and role. This gate runs in the one execution path, so a manipulated
+            # or restored READY record cannot bypass it.
+            refusal = self._sensitive_task_refusal(project, task)
+            if refusal is not None:
+                task["status"] = TaskState.NEEDS_REVIEW.value
+                task["review_reason"] = refusal
+                task["updated_at"] = self._clock().isoformat()
+                self._event(
+                    project,
+                    "sensitive_task_refused",
+                    actor=actor_name,
+                    detail={
+                        "task_id": task_id,
+                        "role": task.get("role"),
+                        "reason": refusal,
+                        "authorized": False,
+                    },
+                )
+                self._persist()
+                return task
             task["status"] = TaskState.RUNNING.value
             task["attempts"] = int(task.get("attempts", 0)) + 1
             task["last_error"] = ""
+            task["review_reason"] = ""
             task["updated_at"] = self._clock().isoformat()
             self._event(
                 project,
@@ -1166,6 +1299,195 @@ class ProductService:
             self._persist()
             return task
 
+    def approve_sensitive_task(
+        self,
+        product_id: str,
+        task_id: str,
+        *,
+        actor: str,
+        expires_at: str,
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Record a named, time-limited operator approval for one sensitive task."""
+        project = self._get(product_id)
+        self._require_active(project)
+        task = project.task(task_id)
+        if task is None:
+            raise ProductConflict(f"Unknown task: {task_id}")
+        if str(task.get("role", "")) not in SENSITIVE_ROLES:
+            raise ProductValidationError("Only a sensitive-role task needs this approval.")
+        approver = _text(actor)
+        if not approver:
+            raise ProductValidationError("A sensitive-task approval must name the approving actor.")
+        try:
+            expiry = datetime.fromisoformat(str(expires_at))
+        except ValueError as exc:
+            raise ProductValidationError("expires_at must be an ISO 8601 datetime.") from exc
+        if expiry.tzinfo is None:
+            raise ProductValidationError("expires_at must include a timezone.")
+        if expiry <= self._clock():
+            raise ProductValidationError("expires_at is already in the past.")
+        row = self._approval(
+            project,
+            ApprovalKind.SENSITIVE_TASK,
+            target_id=task_id,
+            approved=True,
+            actor=approver,
+            note=_text(note)[:500],
+            extra={
+                "role": str(task.get("role")),
+                "expires_at": expiry.isoformat(),
+                "approval_id": new_id("sapr"),
+            },
+        )
+        if (
+            task.get("status") == TaskState.NEEDS_REVIEW.value
+            and self._sensitive_task_refusal(project, task) is None
+        ):
+            # The gate reason is stale as soon as a valid approval exists.
+            stale = _text(task.get("review_reason")).lower()
+            if "sensitive" in stale or "operator approval" in stale:
+                task["review_reason"] = ""
+                task["updated_at"] = self._clock().isoformat()
+        self._event(
+            project,
+            "sensitive_task_approved",
+            actor=approver,
+            detail={
+                "task_id": task_id,
+                "role": task.get("role"),
+                "approval_id": row["approval_id"],
+                "expires_at": expiry.isoformat(),
+                "authorized": True,
+            },
+        )
+        self._persist()
+        return row
+
+    def _revocation_view(
+        self,
+        project: ProductProject,
+        task: dict[str, Any],
+        row: Mapping[str, Any],
+        *,
+        already_revoked: bool,
+    ) -> dict[str, Any]:
+        authorization = self._sensitive_authorization(project, task) or {}
+        return {
+            "product_id": project.id,
+            "task_id": str(task.get("id", "")),
+            "role": str(task.get("role", "")),
+            "approval_id": str(row.get("approval_id", "")),
+            "state": "revoked",
+            "authorization_state": str(authorization.get("state", "")),
+            "approved_by": _text(row.get("actor")),
+            "approved_at": str(row.get("at", "")),
+            "expires_at": str(row.get("expires_at", "")),
+            "revoked_by": _text(row.get("revoked_by")),
+            "revoked_at": str(row.get("revoked_at", "")),
+            "note": str(row.get("revocation_note", "")),
+            "already_revoked": already_revoked,
+            "task_status": str(task.get("status", "")),
+            "review_reason": str(task.get("review_reason", "")),
+            "authorized": False,
+        }
+
+    def revoke_sensitive_task(
+        self,
+        product_id: str,
+        task_id: str,
+        *,
+        actor: str,
+        approval_id: str = "",
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Revoke a stored sensitive-task approval; a repeated revoke is idempotent.
+
+        The revocation is stored on the approval row and persisted, so the gate
+        refuses the task again on this run and after a restart. A READY task is
+        parked at once. Revoking an unknown approval is a conflict; revoking an
+        approval that is already revoked returns the stored revocation without a
+        second event or change.
+        """
+        project = self._get(product_id)
+        self._require_active(project)
+        task = project.task(task_id)
+        if task is None:
+            raise ProductConflict(f"Unknown task: {task_id}")
+        role = str(task.get("role", ""))
+        if role not in SENSITIVE_ROLES:
+            raise ProductValidationError("Only a sensitive-role task has a sensitive approval.")
+        revoker = _text(actor)
+        if not revoker:
+            raise ProductValidationError(
+                "A sensitive-task revocation must name the revoking actor."
+            )
+        wanted = _text(approval_id)
+        row: Mapping[str, Any] | None = None
+        if wanted:
+            for candidate in reversed(project.approvals):
+                if not isinstance(candidate, Mapping):
+                    continue
+                if candidate.get("kind") != ApprovalKind.SENSITIVE_TASK.value:
+                    continue
+                if str(candidate.get("target_id", "")) != task_id:
+                    continue
+                if str(candidate.get("approval_id", "")) == wanted:
+                    row = candidate
+                    break
+            if row is None:
+                raise ProductConflict(
+                    f"Unknown sensitive-task approval for {task_id}: {wanted}"
+                )
+        else:
+            row = self._sensitive_approval_row(project, task_id)
+            if row is None:
+                raise ProductConflict("There is no sensitive-task approval to revoke.")
+        already = row.get("revoked") is True
+        if not already:
+            now = self._clock()
+            mutable = dict(row)
+            mutable["revoked"] = True
+            mutable["revoked_by"] = revoker
+            mutable["revoked_at"] = now.isoformat()
+            mutable["revocation_note"] = _text(note)[:500]
+            for index in range(len(project.approvals) - 1, -1, -1):
+                candidate = project.approvals[index]
+                if candidate is row:
+                    project.approvals[index] = mutable
+                    break
+            row = mutable
+            self._event(
+                project,
+                "sensitive_task_revoked",
+                actor=revoker,
+                detail={
+                    "task_id": task_id,
+                    "role": role,
+                    "approval_id": str(row.get("approval_id", "")),
+                    "approved_by": _text(row.get("actor")),
+                    "approved_at": str(row.get("at", "")),
+                    "expires_at": str(row.get("expires_at", "")),
+                    "authorized": False,
+                },
+            )
+            refusal = self._sensitive_task_refusal(project, task)
+            if task.get("status") == TaskState.READY.value:
+                task["status"] = TaskState.NEEDS_REVIEW.value
+                task["review_reason"] = refusal or (
+                    "Sensitive task approval was revoked; parked for review."
+                )
+                task["updated_at"] = now.isoformat()
+            elif task.get("status") == TaskState.NEEDS_REVIEW.value and not _text(
+                task.get("review_reason")
+            ):
+                task["review_reason"] = refusal or (
+                    "Sensitive task approval was revoked; parked for review."
+                )
+                task["updated_at"] = now.isoformat()
+            self._persist()
+        return self._revocation_view(project, task, row, already_revoked=already)
+
     async def run_ready_tasks(
         self, product_id: str, *, limit: int = 4, actor: str = ""
     ) -> dict[str, Any]:
@@ -1214,6 +1536,122 @@ class ProductService:
             ),
             "cancelled": project.cancelled,
             "bounded": True,
+        }
+
+    # ── Phase 36 row 22: local autonomy (no manual run call) ──────────────
+
+    def autonomy_status(self) -> dict[str, Any]:
+        return self._autonomy.to_dict()
+
+    def start_autonomy(self) -> dict[str, Any]:
+        """Register the product tick once. Repeat calls keep one schedule."""
+        if self._autonomy.state == "running" and self._autonomy.registered_schedules:
+            return self.autonomy_status()
+        self._autonomy.set_state("initializing")
+        try:
+            if self._autonomy_fault is not None:
+                raise self._autonomy_fault
+            self._autonomy.register()
+            self._autonomy.set_state("running")
+        except Exception as exc:  # a broken init must be visible, not healthy
+            self._autonomy.last_error = str(exc)
+            self._autonomy.set_state("failed")
+        return self.autonomy_status()
+
+    def stop_autonomy(self) -> dict[str, Any]:
+        self._autonomy.set_state("stopped")
+        return self.autonomy_status()
+
+    async def autonomous_tick(self, *, limit: int = 4) -> dict[str, Any]:
+        """Run ready, non-sensitive tasks across started products. Bounded.
+
+        Sensitive roles are parked as needs_review and never executed. Each
+        product is isolated: one failure is recorded and the tick continues.
+        """
+        if self._autonomy.state not in {"running", "degraded", "recovering"}:
+            return {
+                "dispatched": 0,
+                "parked": 0,
+                "dispatched_product_ids": [],
+                "errors": [],
+                "skipped": self._autonomy.state,
+                "financial_action": False,
+                "external_provider_used": False,
+            }
+        dispatched = 0
+        parked = 0
+        product_ids: list[str] = []
+        errors: list[str] = []
+        budget = max(0, int(limit))
+        for project in list(self._projects.values()):
+            if budget <= 0:
+                break
+            if project.cancelled or not project.development_started_at:
+                continue
+            if project.state not in {
+                ProductState.DEVELOPMENT.value,
+                ProductState.INTERNAL_TESTING.value,
+                ProductState.QA_IN_PROGRESS.value,
+            }:
+                continue
+            refused_here = False
+            for task in project.tasks():
+                if (
+                    str(task.get("role")) in SENSITIVE_ROLES
+                    and task.get("status") == TaskState.READY.value
+                ):
+                    # Park an unapproved sensitive task. An approved one keeps READY:
+                    # run_task re-checks the same gate before it can execute.
+                    refusal = self._sensitive_task_refusal(project, task)
+                    if refusal is None:
+                        continue
+                    task["status"] = TaskState.NEEDS_REVIEW.value
+                    task["review_reason"] = refusal
+                    task["updated_at"] = self._clock().isoformat()
+                    self._event(
+                        project,
+                        "sensitive_task_refused",
+                        actor="autonomy",
+                        detail={
+                            "task_id": task["id"],
+                            "role": task.get("role"),
+                            "reason": refusal,
+                            "authorized": False,
+                        },
+                    )
+                    refused_here = True
+                    parked += 1
+            if refused_here:
+                self._persist()
+            # One tick owns a product at a time. A concurrent tick skips it.
+            if project.id in self._autonomy_claims:
+                continue
+            self._autonomy_claims.add(project.id)
+            try:
+                result = await self.run_ready_tasks(project.id, limit=budget, actor="autonomy")
+            except Exception as exc:  # one product must not stop the tick
+                errors.append(f"{project.id}: {exc}")
+                continue
+            finally:
+                self._autonomy_claims.discard(project.id)
+            ran = (
+                int(result.get("completed", 0))
+                + int(result.get("needs_review", 0))
+                + int(result.get("failed", 0))
+            )
+            if ran:
+                dispatched += ran
+                product_ids.append(project.id)
+                budget -= ran
+        self._autonomy.record_tick(dispatched=dispatched, parked=parked, errors=errors)
+        return {
+            "dispatched": dispatched,
+            "parked": parked,
+            "dispatched_product_ids": product_ids,
+            "errors": errors,
+            "skipped": "",
+            "financial_action": False,
+            "external_provider_used": False,
         }
 
     def record_task_result(
@@ -2102,6 +2540,7 @@ class ProductService:
                 "release_preparation",
                 "launch_readiness",
             ),
+            "autonomy": self.autonomy_status(),
             "load_errors": list(self._load_errors),
         }
 

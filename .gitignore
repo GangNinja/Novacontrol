@@ -46,3 +46,7 @@ build_workspace/
 
 # Local UI-audit run output (a server log from scripts/ui_audit.py, never product)
 /.ui_audit/
+
+# Local runtime PID files and acceptance evidence (reports cite these paths)
+*.pid
+/docs/evidence/

@@ -270,6 +270,33 @@ class AgenticOrchestrator:
         if self._stop_requested(state, cancel_event):
             return
 
+        if step.kind is StepKind.DISCOVER:
+            # A read-only inspection changes nothing on screen, so there is no
+            # UI change to verify against: its typed outcome (a unique match, or
+            # an explicit refusal) IS the evidence. Ambiguity ends the task with
+            # a clarification request instead of a retry, because searching the
+            # same window again cannot disambiguate two equal matches.
+            discovery_verification = {
+                "status": (
+                    VerificationStatus.PASS.value
+                    if outcome.success
+                    else VerificationStatus.FAIL.value
+                ),
+                "reason": outcome.detail,
+                "observation": "discovery",
+            }
+            state.verification = {
+                **state.verification,
+                f"step:{step.id}": discovery_verification,
+            }
+            await self._announce(
+                "agentcore.step_verified", state, {"verification": discovery_verification}
+            )
+            self._mark_step(state, step.id, "done" if outcome.success else "failed")
+            if not outcome.success:
+                state.transition(TaskPhase.FAILED)
+            return
+
         # OBSERVE after, then VERIFY — never trust a bare return code.
         after = await self._observe(state, f"after:{step.id}")
         bound_ref = target.ref if target is not None and target.ok else None
@@ -359,6 +386,33 @@ class AgenticOrchestrator:
                 if url:
                     return await self.actions.navigate(url)
                 return await self.actions.click_element(before, step.target)
+            if step.kind is StepKind.DISCOVER:
+                # The window comes from what was OBSERVED, never from the plan:
+                # a step cannot name a window it was not authorized to inspect.
+                bound = self._bound_target(before)
+                ref = bound.ref if bound is not None and bound.ok else None
+                parameters = dict(step.parameters or {})
+                description = str(parameters.get("name") or step.target or step.description)
+                if ref is None:
+                    return ActionOutcome(
+                        False,
+                        "uia_discover",
+                        description,
+                        detail=(
+                            "Refusing to inspect for a control: no objective-bound "
+                            "window was established, and discovery never widens to "
+                            "the whole desktop."
+                        ),
+                    )
+                return await self.actions.discover_element(
+                    description,
+                    window_handle=ref.handle,
+                    window_pid=ref.pid,
+                    automation_id=str(parameters.get("automation_id") or ""),
+                    control_type=str(parameters.get("control_type") or ""),
+                    context=tuple(str(item) for item in parameters.get("context") or ()),
+                    operation=str(parameters.get("operation") or ""),
+                )
             if step.kind is StepKind.DESKTOP:
                 bound = self._bound_target(before)
                 ref = bound.ref if bound is not None and bound.ok else None

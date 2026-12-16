@@ -58,6 +58,20 @@ class DesktopActionType(StrEnum):
     # Draft a chat message in a desktop messaging app. Nothing is sent: the
     # chat opens with the text typed and the user presses Send.
     COMPOSE_MESSAGE = "compose_message"
+    # Element-scoped UI Automation operations (DF-6). Each addresses ONE control
+    # through that control's own automation pattern, so no keyboard or mouse
+    # event exists to leak. The runner refuses — never falls back to the
+    # keyboard — when the control does not expose the required pattern, which is
+    # what makes these the action-layer door into the live-verified UIA profile.
+    # Read-only inspection: resolve ONE control from a typed description and
+    # return the addressing parameters an UIA_* action needs. It is an action
+    # because it must travel through the same approval, permission and audit
+    # layers, and it never changes the desktop.
+    UIA_DISCOVER = "uia_discover"
+    UIA_SET_VALUE = "uia_set_value"
+    UIA_INVOKE = "uia_invoke"
+    UIA_SELECT = "uia_select"
+    UIA_TOGGLE = "uia_toggle"
 
 
 class DesktopActionStatus(StrEnum):

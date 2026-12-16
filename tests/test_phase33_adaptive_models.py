@@ -390,6 +390,26 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("exceeds the budget", " ".join(cloud.rejected_because))
         self.assertTrue(decision.found)
 
+    def test_latency_budget_uses_category_keyed_observations(self) -> None:
+        """A real measured run must count even though observations are categorised."""
+        router, _ = _router()
+        _cloud(router)
+        router.configure_preferences(allow_cloud=True, latency_budget_ms=1000)
+        endpoint = next(
+            item for item in router.endpoints() if item.provider_id == "cloud:test"
+        )
+        task = router.classifier.classify("say hello")
+        router.record_observation(
+            endpoint, task, success=True, latency_ms=5000, usage={}, retries=0
+        )
+        decision = router.route("say hello")
+        cloud = next(
+            item for item in decision.candidates if item.endpoint.provider_id == "cloud:test"
+        )
+        self.assertFalse(cloud.eligible)
+        self.assertIn("exceeds the budget", " ".join(cloud.rejected_because))
+        self.assertIn("5000", " ".join(cloud.rejected_because))
+
     def test_unknown_price_is_not_treated_as_free(self) -> None:
         router, _ = _router()
         _cloud(router, price=None)
@@ -690,6 +710,14 @@ class RoutingApiTests(unittest.TestCase):
             "/models/routing/providers", json={"provider_id": "missing", "enabled": True}
         )
         self.assertEqual(bad_provider.status_code, 404)
+        # The preview must agree with /ask: the same fast NLU intent is used, so
+        # a machine-status question is deterministic instead of a model task.
+        ram = self._client.post(
+            "/models/routing/route", json={"text": "What is my current RAM usage?"}
+        )
+        self.assertEqual(ram.status_code, 200, ram.text)
+        self.assertTrue(ram.json()["deterministic"], ram.text)
+        self.assertFalse(ram.json()["model"])
 
     def test_real_routing_and_completion_through_app_adapters(self) -> None:
         self._app.model_router.register_cloud_model(

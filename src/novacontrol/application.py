@@ -208,6 +208,7 @@ from novacontrol.knowledge import (
 from novacontrol.memory import (
     KnowledgeAccess,
     KnowledgeCategory,
+    KnowledgeContext,
     KnowledgeKind,
     KnowledgePrivacy,
     KnowledgeRetention,
@@ -219,6 +220,7 @@ from novacontrol.memory import (
     SqliteMemoryStore,
     remember_explicit_text,
 )
+from novacontrol.memory.routing import unavailable_context
 from novacontrol.models import (
     KeepAliveSettings,
     ModelCapability,
@@ -1628,6 +1630,11 @@ class NovaControlApplication:
         self.personal_memory = PersonalKnowledgeService(
             self.memory, publish=self._personal_event
         )
+        # Phase 33 consumes a bounded, current projection of the SAME Phase 32
+        # records. The provider is a callable, so the brain never imports the
+        # memory service or gains mutation access to it.
+        if hasattr(self.brain, "set_routing_preference_provider"):
+            self.brain.set_routing_preference_provider(self._routing_preferences)
         self.self_improvement = SelfImprovementEngine(Path.cwd())
         # Explore publishes its progress on the ONE app-wide bus, so a single
         # activity channel (/events/stream) sees research steps live instead of
@@ -2273,6 +2280,7 @@ class NovaControlApplication:
         # work, and nothing is left running after a stop.
         self._automation_ticker: asyncio.Task[None] | None = None
         self._automation_ticks = 0
+        self._product_autonomy_ticker: asyncio.Task[None] | None = None
         # ── Phase 30: persistent objectives and personal operations ─────────
         # The service composes the layers above rather than replacing them: it
         # schedules nothing itself (the ticker below calls it), executes nothing
@@ -2301,6 +2309,12 @@ class NovaControlApplication:
         self.operations.subscribe(
             execute_task=self._execute_operation_task,
             reassess_task=self._reassess_operation_task,
+            # Policy B (operator-approved 2026-12-04): an objective task whose
+            # `agent` is "pipeline:<goal>" runs the Phase 28 collaboration engine
+            # instead of the single-agent request path. The service still owns
+            # the lifecycle, the permission layer and the approval gate; this is
+            # only the run.
+            run_pipeline=self._run_operation_pipeline,
             publish=self._operations_event,
             persist=self.persist,
         )
@@ -3399,12 +3413,14 @@ class NovaControlApplication:
             # must not prevent the rest of the application from starting.
             self.personal_memory.last_error = "personal knowledge index could not be loaded"
         self._start_automation_ticker()
+        self._start_product_autonomy_ticker()
         self._start_operations_ticker()
         self._start_self_management_ticker()
 
     async def stop(self) -> None:
         self._stop_self_management_ticker()
         self._stop_operations_ticker()
+        self._stop_product_autonomy_ticker()
         self._stop_automation_ticker()
         # NovaForge sessions go first: stopping one releases held input through
         # the verified path while the desktop worker is still alive, and writes
@@ -3759,6 +3775,46 @@ class NovaControlApplication:
             "context_keys": sorted(str(key) for key in context)[:12],
         }
 
+    def _routing_preferences(self, text: str) -> dict[str, Any]:
+        """The bounded Phase 32 projection for Phase 33, with a safe fallback.
+
+        Routing must never fail because memory is unavailable, still loading or
+        contains a malformed record. The returned mapping is data only; it
+        cannot grant a capability or authorize cloud execution.
+        """
+        service = getattr(self, "personal_memory", None)
+        if service is None:
+            return unavailable_context(
+                text, reason="personal knowledge service is not configured"
+            ).to_dict()
+        try:
+            context = service.routing_preferences(text)
+        except Exception as exc:  # a memory fault must not break model selection
+            return unavailable_context(
+                text,
+                reason=f"personal knowledge read failed: {type(exc).__name__}",
+            ).to_dict()
+        if not isinstance(context, dict):
+            return unavailable_context(
+                text, reason="personal knowledge returned an invalid context"
+            ).to_dict()
+        return context
+
+    def _routing_intent(self, text: str) -> Any | None:
+        """The existing fast NLU intent, or None when it cannot be resolved.
+
+        Adaptive routing is not a second understanding layer: it consumes the
+        same intent the request path already computes, so a deterministic
+        task is classified as one. A failure here leaves the router's own
+        text classification in charge rather than failing the request.
+        """
+        try:
+            understood = self.intelligence.understand(text)
+            structured = getattr(understood, "intent", understood)
+            return getattr(structured, "intent", structured)
+        except Exception:
+            return None
+
     def adaptive_model_status(self) -> dict[str, Any]:
         """Providers, endpoints, preferences, measured health and last route."""
         self._sync_model_router()
@@ -3779,21 +3835,29 @@ class NovaControlApplication:
     ) -> dict[str, Any]:
         """The selection for one request, including rejected candidates."""
         self._sync_model_router()
+        # Use the SAME fast understanding the request path uses. Without this,
+        # a tool-answerable question ("what is my RAM usage?") was previewed as
+        # a model task while /ask answered it deterministically in milliseconds.
+        intent = self._routing_intent(text)
+        memory_context = self._routing_preferences(text)
         started = time.perf_counter()
         decision = self.model_router.route(
             text,
+            intent=intent,
             has_image=has_image,
             local_only=local_only or not self.brain.cloud_allowed,
             requires_tools=requires_tools,
             requires_structured_output=requires_structured_output,
             latency_sensitivity=latency_sensitivity,
+            memory_preferences=memory_context.get("preferences"),
+            memory_context=memory_context,
         )
         return {
             **decision.to_dict(),
             "selection_ms": round((time.perf_counter() - started) * 1000.0, 3),
         }
 
-    async     def route_model_complete(
+    async def route_model_complete(
         self,
         text: str,
         *,
@@ -3805,12 +3869,17 @@ class NovaControlApplication:
         """Execute one routed completion with the real adapters and fallbacks."""
         self._sync_model_router()
         body = list(messages or [{"role": "user", "content": text}])
+        intent = self._routing_intent(text)
+        memory_context = self._routing_preferences(text)
         started = time.perf_counter()
         restricted = bool(local_only or not self.brain.cloud_allowed)
         outcome = await self.model_router.complete(
             body,
             text=text,
+            intent=intent,
             local_only=restricted,
+            memory_preferences=memory_context.get("preferences"),
+            memory_context=memory_context,
             timeout_seconds=timeout_seconds,
             **provider_kwargs,
         )
@@ -3819,6 +3888,7 @@ class NovaControlApplication:
             "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
             "provider_switched": bool(outcome.fallback_used),
             "local_only": restricted,
+            "memory_context": memory_context,
         }
 
     def configure_model_routing(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -4105,9 +4175,16 @@ class NovaControlApplication:
         # Phase 27: a correction at the start of a request is feedback about the
         # PREVIOUS one, so it is applied before this request is understood.
         self._detect_learning_correction(text)
-        personal_context = await self.personal_memory.context_for(
-            text, access=KnowledgeAccess.user(), budget_tokens=300
-        )
+        try:
+            personal_context = await self.personal_memory.context_for(
+                text, access=KnowledgeAccess.user(), budget_tokens=300
+            )
+        except Exception:
+            # Memory is an input, not a prerequisite. An unavailable/corrupt
+            # memory store must not turn an otherwise answerable request into a
+            # crash; the brain proceeds with no personal context and records no
+            # false memory success.
+            personal_context = KnowledgeContext("")
         learning_started = time.perf_counter()
         self._continual_suggestion = (
             self.continual.recommend(text).to_dict()
@@ -4130,6 +4207,10 @@ class NovaControlApplication:
                     if personal_context.text
                     else {}
                 ),
+                # The memory handler reuses this already-bounded retrieval
+                # instead of issuing a second personal-memory query in the same
+                # request. The value is internal data, never serialized.
+                "personal_knowledge_hits": personal_context.hits,
             },
         )
         task = self.tasks.create(text, kind="ask")
@@ -8184,6 +8265,52 @@ class NovaControlApplication:
         if ticker is not None and not ticker.done():
             ticker.cancel()
 
+    def product_autonomy_enabled(self) -> bool:
+        """Whether the local product pipeline ticks on its own."""
+        return bool(self.config.product_autonomy.enabled)
+
+    def _start_product_autonomy_ticker(self) -> None:
+        """Start the product tick when the runtime starts. Idempotent."""
+        if self._product_autonomy_ticker is not None and not self._product_autonomy_ticker.done():
+            return
+        if not self.product_autonomy_enabled():
+            return
+        self._product_service_autonomy_state("running")
+        self._product_autonomy_ticker = asyncio.get_running_loop().create_task(
+            self._product_autonomy_loop()
+        )
+
+    def _stop_product_autonomy_ticker(self) -> None:
+        ticker = self._product_autonomy_ticker
+        self._product_autonomy_ticker = None
+        if ticker is not None and not ticker.done():
+            ticker.cancel()
+        self._product_service_autonomy_state("stopped")
+
+    def _product_service_autonomy_state(self, state: str) -> None:
+        service = getattr(self, "product_pipeline", None)
+        if service is None:
+            return
+        if state == "running":
+            service.start_autonomy()
+        else:
+            service.stop_autonomy()
+
+    async def _product_autonomy_loop(self) -> None:
+        """Sleep, then tick: never tick at boot, so a restart is not a burst."""
+        interval = float(self.config.product_autonomy.tick_seconds)
+        while True:
+            await asyncio.sleep(interval)
+            service = getattr(self, "product_pipeline", None)
+            if service is None:
+                continue
+            try:
+                await service.autonomous_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # one broken product must not kill the tick
+                continue
+
     async def _automation_loop(self) -> None:
         """Sleep, then tick — never tick at boot, so a restart is not a burst."""
         interval = float(self.config.automation.tick_seconds)
@@ -8474,6 +8601,53 @@ class NovaControlApplication:
             # A verified pipeline PASS covers the instruction as a whole, so the
             # declared steps it names are recorded as verified by that verdict.
             steps=tuple(task.steps) if verified else (),
+        )
+
+    async def _run_operation_pipeline(self, task: OperationTask) -> TaskOutcome:
+        """Policy B: launch one objective's live agent pipeline.
+
+        The collaboration engine is the Phase 28 execution surface already used
+        by `/collaboration/run`; this method does not add a second planner or a
+        second agent runner. Authorization is the task's own approval state — a
+        task that was never approved reaches the engine as ``authorize=False``,
+        so a plan that writes or executes is refused there and the objective
+        records a FAILED (unverified) attempt instead of a completion.
+        """
+        goal = str(task.instruction).strip()
+        if not goal:
+            return TaskOutcome(verified=False, error="the pipeline task states no objective")
+        try:
+            run = await self.collaboration.run(
+                goal,
+                authorize=bool(task.approved),
+                # The task id is the idempotency key: a retried attempt returns
+                # the earlier collaboration task instead of launching a second
+                # live run of the same work.
+                idempotency_key=f"objective:{task.id}",
+                source="operations",
+            )
+        except Exception as exc:  # a pipeline that raised is an unverified run
+            return TaskOutcome(
+                verified=False,
+                detail=f"{type(exc).__name__}: {exc}",
+                error=f"{type(exc).__name__}: {exc}",
+            )
+        status = run.status
+        # A collaboration is verified only when the engine says COMPLETED; a
+        # PARTIAL or DECLINED run is recorded as an unverified attempt.
+        if status.value == "completed":
+            summary = f"collaboration {run.id} completed ({run.mode.value})"
+            return TaskOutcome(
+                verified=True,
+                detail=summary,
+                evidence=(f"collaboration:{run.id}", summary),
+                steps=tuple(task.steps),
+            )
+        reason = run.error or f"the pipeline ended {status.value}"
+        return TaskOutcome(
+            verified=False,
+            detail=(f"collaboration {run.id}: {reason}")[:300],
+            error=str(reason)[:300],
         )
 
     async def _run_approved_operation_plan(
@@ -13135,9 +13309,17 @@ class NovaControlApplication:
             }
         # Recall path: structured personal knowledge first (it carries validity,
         # confidence and provenance), then taught facts and conversation text.
-        personal_hits = await self.personal_memory.retrieve(
-            text, access=KnowledgeAccess.user(), limit=3
-        )
+        # handle_request already retrieved the bounded personal context for this
+        # exact text; reuse its records rather than querying the same index twice.
+        prefetched = request.context.get("personal_knowledge_hits")
+        if isinstance(prefetched, (list, tuple)):
+            personal_hits = tuple(prefetched)[:3]
+        elif getattr(self, "personal_memory", None) is not None:
+            personal_hits = await self.personal_memory.retrieve(
+                text, access=KnowledgeAccess.user(), limit=3
+            )
+        else:
+            personal_hits = ()
         taught = await self.list_knowledge(text, limit=3)
         conversation = await self.memory.retrieve(MemoryNamespace.CONVERSATION, text, limit=5)
         results = [r.record.to_dict() | {"score": r.score} for r in conversation]
@@ -14387,6 +14569,27 @@ class NovaControlApplication:
         }
         return token
 
+    def _approval_family(self, token: str, command: str) -> str:
+        """The device family of the plan a pending token approves, without consuming it.
+
+        Raises the same ValueError (HTTP 403) ``_consume_approval`` would for an
+        unknown, expired or mismatched token, so a caller can dispatch on the
+        stored plan BEFORE any routing decision and a token that cannot execute
+        says why instead of the command being re-routed.
+        """
+        record = self._pending_approvals.get(token)
+        if record is None:
+            raise ValueError(
+                "Approval token is unknown. Plan the command again and approve the freshly previewed action."
+            )
+        if time.time() > record["expires_at"]:
+            self._pending_approvals.pop(token, None)
+            raise ValueError("Approval token has expired. Plan the command again and approve it within the time window.")
+        if record["command"] != command:
+            raise ValueError("Approval token does not match this command. Re-plan and approve the exact command.")
+        plan = record.get("plan") or {}
+        return str(plan.get("family", "") or "")
+
     def _consume_approval(self, token: str, command: str) -> dict[str, Any]:
         """Validate and consume a single-use approval token for a specific command."""
         record = self._pending_approvals.get(token)
@@ -15385,6 +15588,26 @@ class NovaControlApplication:
             return await self.attach_game("")
         if game_kind == "launch":
             return await self.execute_game_launch(command, approval_token=approval_token)
+        # A token names the plan it approves, and that plan names its device
+        # family. Routing a TOKENED execute by brain intent re-dispatched the
+        # phrased command instead: an approved desktop discovery whose phrase the
+        # router read differently from the /desktop/plan parser came back as
+        # "not_an_action" without ever running - a valid approval silently
+        # discarded and reported as "nothing detected". The stored plan wins.
+        if approval_token:
+            family = self._approval_family(approval_token, command)
+            if family == "desktop":
+                return await self.execute_desktop_command(
+                    command, approval_token=approval_token, correlation_id=correlation_id
+                )
+            if family == "browser":
+                return await self.execute_browser_command(
+                    command, approval_token=approval_token, correlation_id=correlation_id
+                )
+            if family == "phone":
+                return await self.execute_phone_command(
+                    command, approval_token=approval_token, correlation_id=correlation_id
+                )
         decision = self.brain.decide(BrainRequest(text=command, context=self.status()))
         if decision.intent is BrainIntent.DESKTOP_AUTOMATION:
             return await self.execute_desktop_command(command, approval_token=approval_token, correlation_id=correlation_id)

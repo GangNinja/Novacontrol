@@ -1122,6 +1122,30 @@ class AutomationSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class ProductAutonomySettings:
+    """Phase 36 row 22: local autonomous product-pipeline ticking.
+
+    On by default for local use (operator decision D2, 2026-12-15). The tick
+    only runs tasks that existing policy allows; sensitive roles park for
+    review and no external provider is ever activated by it.
+    """
+
+    enabled: bool = True
+    tick_seconds: float = 30.0
+
+    def to_mapping(self) -> dict[str, Any]:
+        return {"enabled": self.enabled, "tick_seconds": self.tick_seconds}
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> ProductAutonomySettings:
+        defaults = cls()
+        return cls(
+            enabled=_bool_setting(data, "enabled", defaults.enabled),
+            tick_seconds=_tick_value(data.get("tick_seconds"), defaults.tick_seconds),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ResourceSettings:
     """Phase 14: the lines a load decision is made against, as configuration.
 
@@ -1669,6 +1693,7 @@ class NovaControlConfig:
     decision: DecisionSettings = field(default_factory=DecisionSettings)
     planning: PlanningSettings = field(default_factory=PlanningSettings)
     automation: AutomationSettings = field(default_factory=AutomationSettings)
+    product_autonomy: ProductAutonomySettings = field(default_factory=ProductAutonomySettings)
     # Phase 14: the resource governor's thresholds and the model-layer limits
     # read from the same section, so one file describes this machine's comfort
     # lines rather than each service carrying its own constants.
@@ -1765,6 +1790,9 @@ class NovaControlConfig:
             decision=DecisionSettings.from_mapping(_mapping(data.get("decision", {}))),
             planning=PlanningSettings.from_mapping(_mapping(data.get("planning", {}))),
             automation=AutomationSettings.from_mapping(_mapping(data.get("automation", {}))),
+            product_autonomy=ProductAutonomySettings.from_mapping(
+                _mapping(data.get("product_autonomy", {}))
+            ),
             resources=ResourceSettings.from_mapping(_mapping(data.get("resources", {}))),
             evaluation=EvaluationSettings.from_mapping(_mapping(data.get("evaluation", {}))),
             training=TrainingSettings.from_mapping(_mapping(data.get("training", {}))),
@@ -1915,6 +1943,17 @@ class NovaControlConfig:
                     os.getenv("NOVACONTROL_AUTOMATION_MAX_FAILURES"),
                     base.automation.max_failures,
                     maximum=MAX_AUTOMATION_FAILURES,
+                ),
+            ),
+            product_autonomy=replace(
+                base.product_autonomy,
+                enabled=_parse_bool(
+                    os.getenv("NOVACONTROL_PRODUCT_AUTONOMY_ENABLED"),
+                    default=base.product_autonomy.enabled,
+                ),
+                tick_seconds=_tick_value(
+                    os.getenv("NOVACONTROL_PRODUCT_AUTONOMY_TICK_SECONDS"),
+                    base.product_autonomy.tick_seconds,
                 ),
             ),
             # Phase 27: the live switches, read on the same rules as every other

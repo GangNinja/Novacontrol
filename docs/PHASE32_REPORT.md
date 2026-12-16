@@ -422,3 +422,120 @@ documentation. The limitations in §8 are explicit boundaries of the verified
 environment, not hidden claims of universal coverage.
 
 No Phase 33 work was started. No commit or push was made.
+
+## Appendix — Independent Group 2 audit (2026-12-08)
+
+This appendix is additive; the historical acceptance text above is unchanged.
+
+**Independent Phase 32 verdict: PARTIAL.** The core lifecycle was demonstrated
+on a real isolated server: storage and retrieval, correction with version
+history, 409 conflict handling, unverified inference not replacing a verified
+fact, project isolation, sensitive/private access, deletion, export and restart
+durability. Final memory state after the audit: 8 records, 1 relation, current 6
+/ contradicted 1 / superseded 1; post-restart **8/8** durability checks.
+
+Open findings:
+
+- **D1 affected this phase.** `POST /memory/personal/{id}/resolve` accepted a
+truthy non-boolean `keep` (`"false"`) and resolved the conflict. It now rejects
+any non-boolean with HTTP 422; regression in `tests/test_phase32_api.py`.
+- Relation creation returned 200, but relation traversal was not confirmed from
+the live response; consolidation and Phase 27–31 integration were not
+independently exercised. Those rows are **PARTIAL**, not PASS.
+- No external vector store is configured. The optional-vector-unavailable
+scenario is **NOT TESTED**, not silently accepted.
+- `/ask` memory recall was correct but slow: 49,955 ms and 12,744 ms when the
+  local model performed NLU.
+
+Verification: Phase 32 memory **32 passed**, Phase 32 API **6 passed**; affected
+suites **201 passed / 712 subtests**. Full audit:
+[GROUP2_ACCEPTANCE_AUDIT_2026-12-08.md](GROUP2_ACCEPTANCE_AUDIT_2026-12-08.md);
+defects:
+[GROUP2_DEFECT_REGISTER_2026-12-08.md](GROUP2_DEFECT_REGISTER_2026-12-08.md).
+No commit or push was made.
+
+## Addendum — IG-1 consumes Phase 32 preferences (2026-12-08)
+
+Phase 32 now provides the bounded, read-only `routing_preferences(query)`
+projection used by Phase 33. It reads the SAME `PersonalKnowledgeService` and
+shared SQLite store; no second preference database or retrieval engine was
+added.
+
+Only current, verified, explicit (`user`/`correction`), public/personal records
+with a supported routing key are projected. Private/sensitive, inferred,
+superseded, contradicted, expired and unrelated records are excluded. The
+context caps at 6 signals, caps content at 240 characters and reports ignored
+keys/reasons without echoing their content. It is recomputed on every call, so
+correction and deletion apply immediately.
+
+The router applies the signals only after capability, availability, privacy,
+cloud-authorization, cost and hardware gates. Preferred-model selection is a
+score among already-eligible endpoints; `local_only` can reject cloud but cannot
+open it. All eight IG-1 scenarios are covered in
+`tests/test_group2_ig1_integration.py` (30 tests), including HTTP routing,
+missing-memory fallback, project scoping and restart durability.
+
+The live memory recall path now takes **241.3–337.2 ms** (six `/ask` samples
+plus scenario A) versus the historical 49,955 ms, with fast NLU and no model
+loaded. The live run disabled NLU model escalation because only ~3 GB RAM was
+free; the default 8B path is not claimed as re-run. Full evidence:
+[GROUP2_IG1_MEMORY_ADAPTIVE_INTELLIGENCE_REMEDIATION_2026-12-08.md](GROUP2_IG1_MEMORY_ADAPTIVE_INTELLIGENCE_REMEDIATION_2026-12-08.md).
+
+## Addendum — Group 2 residual closure (2026-12-08)
+
+No Phase 32 behavior changed in this pass. The Phase 32 memory/API suites re-ran
+inside the 304-test Group 2 command; the live server stored and recalled a
+current, verified preference through the real API, and the preference survived a
+restart. Private and free-form instruction records remained excluded from
+routing, and recall retrieved once (`context_for` 1, `retrieve` 1).
+
+Phase 32 rows remain **11 PASS / 4 PARTIAL / 1 NOT TESTED / 0 BLOCKED / 0 FAIL**.
+The open rows are relation traversal (32.5), consolidation inspection (32.7),
+Phase 27–28 integration (32.12), the original A–G scenarios (32.13) and the
+external-vector-unavailable case (32.V). The Phase 33.12 integration gap that
+motivated this pass is now closed; see
+[GROUP2_PHASE33_12_CROSS_PHASE_VERIFICATION_2026-12-08.md](GROUP2_PHASE33_12_CROSS_PHASE_VERIFICATION_2026-12-08.md).
+
+Evidence: `tmp/group2_residual_closure_2026-12-08/live_cross_phase_evidence.json`,
+`live_restart_evidence.json`, `final_group2_suites.log`. Group 2 remains
+**PARTIAL**. No commit, push or deploy was made.
+
+## Addendum — Complete remediation (2026-12-08)
+
+Phase 32 is now **16/16 PASS**. The prior residual addendum is preserved above.
+
+- **32.5 relations:** real graph traversal and restart reload are covered by
+  `test_graph_retrieval_returns_connected_record` and
+  `test_relations_survive_restart`; the new consolidation regression also walks
+  the redirected edge.
+- **32.7 consolidation:** `test_duplicate_records_merge_with_provenance_and_undo`
+  verifies merge counts, canonical content, provenance and undo.
+- **D11 fixed:** consolidation now redirects incoming relation endpoints to the
+  canonical record (`_redirect_relations`), preserving relation id and
+  provenance. Before the fix, a relation into the lower-confidence duplicate was
+  orphaned. Regression:
+  `tests/test_group2_complete_remediation.py::ConsolidationRelationRegressionTests`.
+- **32.12 Phase 27–31 integration:** the real Phase 29/31 seams, Phase 28 agent
+  context and shared pipeline tests all pass, together with the 519-test
+  cross-phase set.
+- **32.13 A–G:** equivalent real-application tests re-exercise acquisition and
+  restart (A), project continuity (B), decision supersession (C), contradiction
+  resolution (D), relevance isolation (E), correction/deletion (F) and scoped
+  agent/skill context (G).
+- **32.V:** PASS as *not applicable*. No external vector store is configured
+  anywhere in `src`; `HashingVectorIndex` is in-process and not wired to personal
+  search. The implemented lexical path is tested and does not claim vector
+  success. No unavailable-store behaviour is claimed.
+
+Verification: Phase 32 suite inside **180 passed** Group 2 set; full `mypy src`
+clean (560 files, default and win32); API reference in sync. Group 2 verdict:
+**SOFTWARE REMEDIATION COMPLETE — ENVIRONMENTAL ACCEPTANCE PENDING**, with only
+33.C cloud completion blocked. No commit, push or deploy.
+
+### Full repository regression addendum — 2026-12-09
+
+The complete suite ran in eight batches: **7,123 passed, 4 skipped (optional
+PySide6), 0 failed** of 7,127. Phase 32’s 16 PASS rows are unchanged; no new
+product defect was found. A test-only **T-01** wait correction in two NovaForge
+autonomy tests is recorded in the final report. 33.C remains BLOCKED. Report:
+[GROUP2_FINAL_FULL_REPOSITORY_REGRESSION_2026-12-09.md](GROUP2_FINAL_FULL_REPOSITORY_REGRESSION_2026-12-09.md).

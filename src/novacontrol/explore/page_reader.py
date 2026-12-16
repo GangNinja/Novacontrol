@@ -24,7 +24,7 @@ from html import unescape
 from html.parser import HTMLParser
 import logging
 import re
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
 
 from novacontrol.performance import TtlCache
@@ -146,6 +146,19 @@ def tidy_text(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+# A bot-check page is HTML with a sentence in it, so the prose test alone
+# admitted it: a live answer quoted "Please wait while your request is being
+# verified…" as a technology news story. These pages are not evidence.
+_CHALLENGE_PAGE = re.compile(
+    r"\b(?:please\s+wait\s+while\s+your\s+request\s+is\s+being\s+verified|"
+    r"checking\s+your\s+browser|"
+    r"verif(?:y|ying)\s+(?:that\s+)?you\s+are\s+(?:a\s+)?human|"
+    r"enable\s+javascript\s+and\s+cookies|"
+    r"ddos\s+protection\s+by)\b",
+    re.IGNORECASE,
+)
+
+
 def _looks_like_prose(text: str) -> bool:
     """True when a block reads as a sentence, not as a menu or a byline.
 
@@ -153,6 +166,8 @@ def _looks_like_prose(text: str) -> bool:
     sentence mark. A block of nav labels ("Home Shop About Contact") has the
     first two and fails the third.
     """
+    if _CHALLENGE_PAGE.search(text):
+        return False
     letters = sum(character.isalpha() for character in text)
     if letters < len(text) * 0.55:
         return False
@@ -190,6 +205,46 @@ def extract_prose(html: str, *, max_chars: int = _DEFAULT_MAX_CHARS) -> str:
         if total >= max_chars:
             break
     return "\n\n".join(blocks)[:max_chars]
+
+
+def _markdown_alternate_url(html: str, base_url: str) -> str:
+    """The URL of a page's explicit Markdown-for-agents alternate, if any."""
+    tag = ""
+    for candidate in re.finditer(r"<link\b[^>]*>", html, re.IGNORECASE):
+        text = candidate.group(0)
+        if (
+            re.search(r"\brel=[\"']alternate[\"']", text, re.IGNORECASE)
+            and re.search(r"\btype=[\"']text/markdown[\"']", text, re.IGNORECASE)
+        ):
+            tag = text
+            break
+    if not tag:
+        return ""
+    href = re.search(r"href=[\"']([^\"']+)[\"']", tag, re.IGNORECASE)
+    if not href:
+        return ""
+    alternate = urljoin(base_url, href.group(1))
+    return "" if alternate.rstrip("/") == base_url.rstrip("/") else alternate
+
+
+def _markdown_alternate(html: str, base_url: str) -> str:
+    """Read a page's explicit Markdown-for-agents alternate, if it declares one.
+
+    Script-rendered schedule pages often expose a plain Markdown twin through
+    ``<link rel="alternate" type="text/markdown">``. Reading that twin is the
+    same page's content, not a different source, and it keeps tables (dates,
+    vehicles, status) that the prose extractor cannot see.
+    """
+    alternate = _markdown_alternate_url(html, base_url)
+    if not alternate:
+        return ""
+    try:
+        request = Request(alternate, headers={"User-Agent": _USER_AGENT})
+        with urlopen(request, timeout=8) as response:
+            return _decode(response.read(1_000_000), response.headers.get_content_charset())
+    except Exception as exc:
+        logger.debug("Markdown alternate read failed for %s: %s", alternate, exc)
+        return ""
 
 
 def _decode(raw: bytes, charset: str | None) -> str:
@@ -266,15 +321,27 @@ class PageReader:
         except Exception as exc:
             logger.debug("Page read failed for %s: %s", url, exc)
             return ""
-        return extract_prose(_decode(raw, charset), max_chars=self.max_chars)
+        html = _decode(raw, charset)
+        alternate = _markdown_alternate(html, url)
+        if alternate.strip():
+            return alternate[: self.max_chars]
+        return extract_prose(html, max_chars=self.max_chars)
 
-    async def read_many(self, urls: Sequence[str], *, limit: int | None = None) -> dict[str, str]:
+    async def read_many(
+        self,
+        urls: Sequence[str],
+        *,
+        limit: int | None = None,
+        deadline_seconds: float | None = None,
+    ) -> dict[str, str]:
         """Read several pages concurrently; returns {url: prose} for the reads
         that produced text. Unreadable pages are simply absent from the result.
 
         Fetching is blocking I/O, so each page is read on a worker thread and
         the whole batch is capped by one deadline — a single slow host must not
-        hold the research run open.
+        hold the research run open. ``deadline_seconds`` lets the caller shrink
+        that cap to what is left of its OWN request deadline (the batch never
+        waits longer than either bound).
         """
         unique: list[str] = []
         seen: set[str] = set()
@@ -294,8 +361,11 @@ class PageReader:
             async with gate:
                 return url, await asyncio.to_thread(self.read, url)
 
+        budget = self.batch_deadline_seconds
+        if deadline_seconds is not None:
+            budget = max(0.05, min(budget, deadline_seconds))
         tasks = [asyncio.create_task(_one(url)) for url in targets]
-        done, pending = await asyncio.wait(tasks, timeout=self.batch_deadline_seconds)
+        done, pending = await asyncio.wait(tasks, timeout=budget)
         for task in pending:
             task.cancel()
         if pending:

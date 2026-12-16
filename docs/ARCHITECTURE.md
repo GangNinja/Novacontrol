@@ -113,6 +113,12 @@ checked from the live customer/lead record and approval-gated, with a
 disabled-by-default narrow policy and no configured sender unless one is injected. No deployment, external launch, bulk
 message, payment, refund, paid campaign or contractual commitment path exists.
 
+## Recent remediation additions (2026-12)
+
+- **Explore Phase 2:** the provider stack adds OpenAlex, a bounded HTTP pool, per-provider timeouts, transient retries, diagnostics and a circuit breaker that does not open on timeouts or empty results. Query building keeps years, symbols and quoted entities; claim records carry source id, passage, publication date, reporting period, status and contradictions; temporal handling covers year-only periods and current-personnel wording; the LLM detection cache shares a failed localhost Ollama probe for 15 s so boot does not pay repeated socket timeouts. Answer quality remains **PARTIAL** because free providers are unstable and some evidence is wrong or incomplete.
+- **Group 3 Package A:** `business/synthesis.py` provides deterministic, source-grounded draft synthesis; `product/autonomy.py` and `ProductService` add an internal READY-task autonomous ticker started and stopped by `NovaControlApplication` (no HTTP tick route by design). Sensitive roles (`browser`, `desktop_automation`) require a named, unexpired approval and are audited; `POST /product/projects/{product_id}/tasks/{task_id}/sensitive-approval` is the 667th route. Package A remains **PARTIAL — NOT CLOSED**.
+- **DF-6 JARVIS discovery and UIA mapping:** `desktop/uia_control_types.py` and `intelligence/control_target.py` feed element/control-type mapping into the verified UIA path. Containment remains **PARTIAL** (UIA live-verified, isolated session BLOCKED, interactive keyboard injection BEST_EFFORT).
+
 ## Module Boundaries
 
 Each module is expected to expose a narrow adapter to the runtime. Internal details stay private to that module.

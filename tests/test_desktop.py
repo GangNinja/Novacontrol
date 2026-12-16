@@ -587,6 +587,17 @@ class ProbingRunner(LocalDesktopRunner):
     async def _window_lines(self):
         return self._probe_lines
 
+    async def _window_records(self):
+        if self._probe_lines is None:
+            return None
+        records = []
+        for index, line in enumerate(self._probe_lines):
+            name, _, title = line.partition("|")
+            records.append(
+                {"name": name, "title": title, "handle": 7000 + index, "pid": 1234}
+            )
+        return records
+
     async def _stage_and_paste_windows(self, text: str, *, bound=None) -> None:
         self.pasted = text
 

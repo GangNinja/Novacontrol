@@ -31,15 +31,20 @@ function setupVoice() {
     for (let index = event.resultIndex; index < event.results.length; index += 1) {
       transcript += event.results[index][0].transcript;
       if (!event.results[index].isFinal) {
-        byId("chatInput").value = transcript.trim();
+        const live = voiceTargetInput();
+        if (live) live.value = transcript.trim();
         return;
       }
     }
     transcript = transcript.trim();
     if (!transcript) return;
-    byId("chatInput").value = transcript;
+    const target = voiceTargetInput();
+    if (target) target.value = transcript;
     if (window.NovaActivity) window.NovaActivity.voiceProcessing();
-    if (state.voiceMode === "conversation") {
+    if (state.voiceTarget === "companion" && window.NovaCompanion && typeof window.NovaCompanion.submitTranscript === "function") {
+      setVoiceStatus("Sent to Nova");
+      window.NovaCompanion.submitTranscript(transcript);
+    } else if (state.voiceMode === "conversation") {
       setVoiceStatus("Thinking...");
       submitChat({ speak: true });
     } else {
@@ -81,9 +86,16 @@ function setupVoice() {
   stopVoiceButton.addEventListener("click", stopVoiceChat);
 }
 
-function startVoice(mode) {
+/* The one microphone can dictate into Chat or into the Nova workspace; the
+ * active surface is chosen when capture starts and reset to Chat after. */
+function voiceTargetInput() {
+  return state.voiceTarget === "companion" ? byId("companionChatInput") : byId("chatInput");
+}
+
+function startVoice(mode, target) {
   if (!state.recognition) return;
   state.voiceMode = mode;
+  state.voiceTarget = target === "companion" ? "companion" : "chat";
   try { state.recognition.abort(); } catch {}
   try {
     state.recognition.start();
@@ -160,6 +172,12 @@ function setVoiceStatus(text) {
   if (status) status.textContent = text;
 }
 
+function clearVoiceNotice() {
+  const stream = byId("chatStream");
+  if (!stream) return;
+  stream.querySelectorAll(".voice-notice").forEach((node) => node.remove());
+}
+
 function renderVoiceNotice(text) {
   const stream = byId("chatStream");
   if (!stream) return;
@@ -177,15 +195,51 @@ function speakLast() {
     return;
   }
   const text = state.lastText || "No response yet.";
+  // A notice from an earlier attempt describes that attempt; leaving it up
+  // while a new utterance speaks contradicts what the reader is hearing.
+  clearVoiceNotice();
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
+  let started = false;
+  // A browser can accept the utterance and never start it (no output device, an
+  // engine that never initialised). Without this check the control looks like it
+  // worked while nothing is said and no error ever arrives.
+  const watchdog = setTimeout(() => {
+    if (started || window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
+    setVoiceStatus("Speech did not start");
+    renderVoiceNotice(
+      "Speech did not start — this browser reported a voice but never began playback. Check the device's audio output, then press Speak again."
+    );
+    if (window.NovaCompanion) window.NovaCompanion.onSpeechEnd();
+    if (window.NovaActivity) window.NovaActivity.voiceEnd();
+  }, 1600);
+  const settle = () => { if (watchdog) clearTimeout(watchdog); };
   utterance.onstart = () => {
+    started = true;
+    settle();
+    clearVoiceNotice();
     setVoiceStatus("Speaking...");
     if (window.NovaCompanion) window.NovaCompanion.onSpeechStart();
     if (window.NovaActivity) window.NovaActivity.voiceSpeaking();
   };
   utterance.onend = () => {
+    settle();
     setVoiceStatus(state.voiceChatActive ? "Voice ready" : "Voice output ready");
+    if (window.NovaCompanion) window.NovaCompanion.onSpeechEnd();
+    if (window.NovaActivity) window.NovaActivity.voiceEnd();
+  };
+  // A voice can exist and still refuse to speak (no output device, the engine
+  // was never started, a policy block). Silence with a "Speaking" status is
+  // exactly the failure this handler exists to surface.
+  utterance.onerror = (event) => {
+    settle();
+    const code = event && event.error ? String(event.error) : "unknown";
+    // The page cancelling its own utterance is not a failure.
+    if (code === "canceled" || code === "cancelled" || code === "interrupted") return;
+    setVoiceStatus("Speech failed");
+    renderVoiceNotice(
+      `Speech output failed (${code}). The answer is still on screen — check the device's audio output, then press Speak again.`
+    );
     if (window.NovaCompanion) window.NovaCompanion.onSpeechEnd();
     if (window.NovaActivity) window.NovaActivity.voiceEnd();
   };

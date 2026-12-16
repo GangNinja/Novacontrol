@@ -85,6 +85,13 @@ class SkillService:
         self.evidence: list[SkillEvidence] = []
         self.executions: dict[str, SkillExecution] = {}
         self.adaptation_failures: list[dict[str, Any]] = []
+        #: Policy C (operator-approved 2026-12-04): learning may adapt or
+        #: deprecate a skill from accumulated evidence. Every action is recorded
+        #: here with the evidence that justified it, the version it replaced is
+        #: kept, and rollback is the catalog's existing one.
+        self.autonomy_actions: list[dict[str, Any]] = []
+        self.autonomy_enabled = True
+        self.max_autonomy_actions = 100
         self.last_error = ""
         self.max_evidence = max(50, int(max_evidence))
         self.max_executions = max(10, int(max_executions))
@@ -467,6 +474,43 @@ class SkillService:
         resume: bool = False,
         transfer: bool = False,
     ) -> dict[str, Any]:
+        """Execute one skill, then let learning review the evidence it left.
+
+        The review is Policy C's automatic half: it reads the reliability the run
+        just changed and may adapt or deprecate a version. It runs AFTER the
+        result is decided and can never alter it — an exception in the review is
+        swallowed so a curation idea cannot turn a real execution into an error.
+        """
+        result = await self._execute(
+            skill_id,
+            inputs=inputs,
+            goal=goal,
+            approved=approved,
+            version=version,
+            environment=environment,
+            execution_id=execution_id,
+            resume=resume,
+            transfer=transfer,
+        )
+        try:
+            self.autonomy_review()
+        except Exception:  # a review is advice about the library, never the run
+            pass
+        return result
+
+    async def _execute(
+        self,
+        skill_id: str,
+        *,
+        inputs: Mapping[str, Any] | None = None,
+        goal: str = "",
+        approved: bool = False,
+        version: int | None = None,
+        environment: str = "",
+        execution_id: str = "",
+        resume: bool = False,
+        transfer: bool = False,
+    ) -> dict[str, Any]:
         try:
             skill = self.catalog.get(skill_id, version)
         except KeyError as exc:
@@ -802,6 +846,7 @@ class SkillService:
             "evidence": [row.to_dict() for row in self.evidence],
             "executions": [row.to_dict() for row in self.executions.values()],
             "adaptation_failures": [dict(row) for row in self.adaptation_failures],
+            "autonomy_actions": [dict(row) for row in self.autonomy_actions],
         }
 
     @classmethod
@@ -830,6 +875,9 @@ class SkillService:
         for item in data.get("adaptation_failures", ()) or ():
             if isinstance(item, Mapping):
                 service.adaptation_failures.append(dict(item))
+        for item in data.get("autonomy_actions", ()) or ():
+            if isinstance(item, Mapping):
+                service.autonomy_actions.append(dict(item))
         return service
 
     # -- internals -------------------------------------------------------------
@@ -900,6 +948,192 @@ class SkillService:
         self.evidence.append(row)
         if len(self.evidence) > self.max_evidence:
             del self.evidence[: len(self.evidence) - self.max_evidence]
+
+    # -- Policy C: automatic adaptation and deprecation ------------------------
+
+    #: Evidence thresholds fixed before the policy ran, so a single bad run can
+    #: never retire a skill and one refusal can never spawn an adaptation.
+    AUTONOMY_MIN_TRIALS = 4
+    AUTONOMY_MIN_FAILURES = 3
+    AUTONOMY_SUCCESS_FLOOR = 0.5
+    AUTONOMY_MIN_TRANSFER_FAILURES = 2
+    AUTONOMY_ACTIONS_PER_REVIEW = 3
+
+    def autonomy_review(self) -> dict[str, Any]:
+        """Policy C: adapt or deprecate skills from the evidence they accumulated.
+
+        Two decisions, both conservative and both reversible:
+
+        * **deprecate** a non-deprecated version whose record shows at least
+          ``AUTONOMY_MIN_FAILURES`` failures over ``AUTONOMY_MIN_TRIALS`` trials
+          and a success rate below ``AUTONOMY_SUCCESS_FLOOR``. The version stays
+          in the catalog — deprecation is a lifecycle state, never a deletion —
+          and ``rollback`` can bring the earlier version back.
+        * **adapt** a VALIDATED skill that keeps failing to transfer into ONE
+          named environment: the adaptation is a NEW version built by the
+          existing transfer engine, it inherits no validation, and it cannot run
+          until it has been validated on its own evidence.
+
+        Bounded per call, and it never touches a deprecated version's history or
+        the permission layer: no skill gains a scope or an approval here.
+        """
+        if not self.autonomy_enabled:
+            return {"enabled": False, "actions": [], "reviewed": 0}
+        actions: list[dict[str, Any]] = []
+        reviewed = 0
+        for skill in self.catalog.all():
+            if len(actions) >= self.AUTONOMY_ACTIONS_PER_REVIEW:
+                break
+            reviewed += 1
+            if skill.lifecycle is SkillLifecycle.DEPRECATED:
+                continue
+            reliability = skill.reliability
+            decided = reliability.successes + reliability.failures
+            if (
+                decided >= self.AUTONOMY_MIN_TRIALS
+                and reliability.failures >= self.AUTONOMY_MIN_FAILURES
+                and reliability.success_rate < self.AUTONOMY_SUCCESS_FLOOR
+            ):
+                reason = (
+                    f"{reliability.failures} of {decided} verified runs failed "
+                    f"(success rate {reliability.success_rate:.2f})"
+                )
+                previous_lifecycle = skill.lifecycle
+                self.deprecate(skill.id, skill.version, reason=f"autonomy: {reason}")
+                actions.append(
+                    self._record_autonomy_action(
+                        "deprecated",
+                        skill,
+                        reason=reason,
+                        previous_lifecycle=previous_lifecycle,
+                        evidence=[
+                            f"trials={decided}",
+                            f"failures={reliability.failures}",
+                            f"success_rate={reliability.success_rate}",
+                        ],
+                    )
+                )
+                continue
+            if (
+                skill.lifecycle is SkillLifecycle.VALIDATED
+                and reliability.transfers_failed >= self.AUTONOMY_MIN_TRANSFER_FAILURES
+            ):
+                environment = self._dominant_failed_environment(skill)
+                if environment is None:
+                    continue
+                result = self.adapt(
+                    skill.id,
+                    goal=f"run in {environment}",
+                    environment=environment,
+                    requested_by="autonomy:learning",
+                    version=skill.version,
+                )
+                if result.skill is None:
+                    continue
+                actions.append(
+                    self._record_autonomy_action(
+                        "adapted",
+                        result.skill,
+                        reason=(
+                            f"{reliability.transfers_failed} transfer attempts failed "
+                            f"against {environment}"
+                        ),
+                        evidence=[
+                            f"source_version={skill.version}",
+                            f"new_version={result.skill.version}",
+                            f"environment={environment}",
+                            f"transfers_failed={reliability.transfers_failed}",
+                        ],
+                    )
+                )
+        return {"enabled": True, "actions": actions, "reviewed": reviewed}
+
+    def _dominant_failed_environment(self, skill: Skill) -> str | None:
+        counts: dict[str, int] = {}
+        for row in self.adaptation_failures:
+            if str(row.get("skill_id")) != skill.id:
+                continue
+            if int(row.get("source_version") or 0) != skill.version:
+                continue
+            environment = str(row.get("environment") or "").strip().lower()
+            if not environment or environment == "any":
+                continue
+            counts[environment] = counts.get(environment, 0) + 1
+        if not counts:
+            return None
+        ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        return ordered[0][0] if ordered[0][1] >= self.AUTONOMY_MIN_TRANSFER_FAILURES else None
+
+    def restore_autonomy_action(
+        self, skill_id: str, version: int, *, reason: str = "operator rollback"
+    ) -> Skill:
+        """Undo an automatic deprecation, restoring the version's own lifecycle.
+
+        Deprecation is a lifecycle state, never a deletion: the version object
+        was never removed, so recovery is putting back the lifecycle that was
+        recorded with the decision. The restoration is itself an audit entry.
+        """
+        entry = next(
+            (
+                row
+                for row in reversed(self.autonomy_actions)
+                if str(row.get("skill_id")) == skill_id
+                and int(row.get("version") or 0) == version
+                and row.get("action") == "deprecated"
+            ),
+            None,
+        )
+        if entry is None:
+            raise ValueError(
+                f"no automatic deprecation of {skill_id} v{version} is recorded"
+            )
+        skill = self.catalog.get(skill_id, version)
+        previous = SkillLifecycle(
+            str(entry.get("previous_lifecycle") or SkillLifecycle.VALIDATED.value)
+        )
+        metadata = {
+            key: value
+            for key, value in dict(skill.metadata).items()
+            if key != "deprecated_reason"
+        }
+        restored = self.catalog.update(
+            skill.with_(lifecycle=previous, metadata=metadata)
+        )
+        if previous is SkillLifecycle.VALIDATED:
+            self.catalog.promote(skill_id, version)
+        self._record_autonomy_action(
+            "restored",
+            restored,
+            reason=reason,
+            evidence=[f"reverted {entry.get('at', '')}"],
+        )
+        return restored
+
+    def _record_autonomy_action(
+        self,
+        action: str,
+        skill: Skill,
+        *,
+        reason: str,
+        evidence: Sequence[str],
+        previous_lifecycle: SkillLifecycle | None = None,
+    ) -> dict[str, Any]:
+        entry = {
+            "action": action,
+            "skill_id": skill.id,
+            "version": skill.version,
+            "lifecycle": skill.lifecycle.value,
+            "reason": str(reason),
+            "evidence": [str(item) for item in evidence],
+            "actor": "autonomy:learning",
+            "at": utcnow().isoformat(),
+        }
+        if previous_lifecycle is not None:
+            entry["previous_lifecycle"] = previous_lifecycle.value
+        self.autonomy_actions.append(entry)
+        self.autonomy_actions = self.autonomy_actions[-self.max_autonomy_actions :]
+        self._save()
+        return dict(entry)
 
     def _record_transfer_failure(
         self,

@@ -35,6 +35,11 @@ dev = [
   "mypy>=1.10",
   "coverage>=7.5",
   "httpx>=0.27",  # required by fastapi.testclient.TestClient
+  # Windows-only: tests/test_df6_uia_control_types.py reads the installed
+  # UIAutomationCore typelib through comtypes to prove the 41 control-type
+  # identifiers come from the platform rather than from a guess. Without it the
+  # Windows run errors on the import; the marker keeps non-Windows installs clean.
+  "comtypes>=1.4; sys_platform == 'win32'",
 ]
 database = [
   "sqlalchemy>=2.0",

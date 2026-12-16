@@ -201,6 +201,23 @@ class ApiSurface:
                 ApiRoute("POST", "/product/projects/{product_id}/tasks/{task_id}/run", "Execute one dependency-ready task through the existing agent registry or configured executor.", authenticated=True),
                 ApiRoute("POST", "/product/projects/{product_id}/tasks/{task_id}/result", "Record an externally verified task result with evidence; body: `verified`, `summary`, `evidence`, optional `files`.", authenticated=True),
                 ApiRoute("POST", "/product/projects/{product_id}/tasks/{task_id}/retry", "Retry a failed, blocked, cancelled or needs-review task within its attempt budget.", authenticated=True),
+                ApiRoute(
+                    "POST",
+                    "/product/projects/{product_id}/tasks/{task_id}/sensitive-approval",
+                    "Record a named, time-limited operator approval for one sensitive-role task "
+                    "(browser or desktop automation); body: `expires_at` (ISO 8601 with "
+                    "timezone), optional `note`. The approver is the authenticated principal. "
+                    "Without a valid, unexpired approval the task is refused and parked for review.",
+                    authenticated=True,
+                ),
+                ApiRoute(
+                    "POST",
+                    "/product/projects/{product_id}/tasks/{task_id}/sensitive-approval/revoke",
+                    "Revoke a stored sensitive-task approval; body: optional `approval_id`, "
+                    "optional `note`. The revoker is the authenticated principal. A revoked "
+                    "approval cannot authorize execution, and a repeated revoke is idempotent.",
+                    authenticated=True,
+                ),
                 ApiRoute("POST", "/product/projects/{product_id}/environment/validate", "Validate the isolated workspace and runtime; dependencies and builds are separate evidence.", authenticated=True),
                 ApiRoute("POST", "/product/projects/{product_id}/workspace/files", "Write a reviewed file inside the isolated product workspace; body: `path`, `content`, optional `expected_sha256`, `overwrite`.", authenticated=True),
                 ApiRoute("POST", "/product/projects/{product_id}/workspace/cleanup", "Delete only this product's isolated workspace; body: `approved`.", authenticated=True),
@@ -1019,7 +1036,7 @@ class ApiSurface:
                 ApiRoute("POST", "/agent/run", "Run the full agentic loop for a natural-language goal.", authenticated=True),
                 ApiRoute("GET", "/agent/metrics", "Agentic evaluation metrics (success, recovery, verification rates).", authenticated=True),
                 ApiRoute("GET", "/agent/knowledge", "Application knowledge graph: workflows, confidence, freshness.", authenticated=True),
-                ApiRoute("POST", "/explore", "Research a topic and return an Explore report.", authenticated=True),
+                ApiRoute("POST", "/explore", "Research a topic and return an Explore report. Source objects include additive source_class, publisher, published_at and retrieved_at provenance fields.", authenticated=True),
                 ApiRoute("GET", "/explore/trending", "Current daily research topics from live top-story news (rotating window).", authenticated=True),
                 ApiRoute("GET", "/activity", "Recent completed actions (commands, research, learning) for the web timeline.", authenticated=True),
                 ApiRoute("GET", "/events/stream", "Live activity channel: the application EventBus as SSE."),

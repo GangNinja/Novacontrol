@@ -1,5 +1,13 @@
 # Extra 2 — Interactive Isometric UI (the Atrium)
 
+
+> **Current status — 2026-12-01.** The 2026-11-02 acceptance below is
+> superseded by the experience transformation. Hairline figures were replaced by
+> bespoke SVG structures; the map was re-scored at **8.9/10** (not 10/10; no 10
+> is claimed). Evidence, design, limitations and the weighted score are in
+> `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/README.md` and `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/SCORES.md`. The current suite is
+> **23 tests**, all passing.
+
 **Acceptance report.** Scope is Extra 2 only. Extra 1 (animated companion) and the
 NovaForge workstream were inspected and preserved; no Extra 3 / NovaMarket work was
 started.
@@ -267,3 +275,59 @@ rather than disguised, figures are lazily loaded and cleaned up, and the layout
 holds from desktop down to a 520 px panel. One real defect uncovered by this
 verification — static assets sharing the API rate-limit budget — was fixed and
 re-verified.
+
+---
+
+## Addendum — 2026-12-01 experience transformation
+
+The Hairline figures were replaced by NovaControl's own isometric scene: one SVG
+plate, eleven extruded facilities with architecture-specific silhouettes, and
+nine labelled arrowed pipelines. Every facility and pipeline is focusable,
+selectable and inspectable; `Open workspace` still performs the sidebar nav
+click, and the detail panel now reports recent events and pipeline chips in
+addition to state, component, endpoints and dependencies.
+
+The honesty rules were strengthened: unmetered facilities still report what they
+open, UNKNOWN stays UNKNOWN, a failed read becomes ERROR (not OFFLINE), the live
+strip counts error and offline separately, and navigation survives a total status
+failure. Flows animate only from matching real activity; reduced motion stops the
+dash animation while keeping the live path visible.
+
+- 23 tests pass, covering the new SVG scene, facility/pipeline selection,
+  keyboard movement from focus, badge/summary fields, error/offline separation,
+  refresh, polling lifecycle and idempotent setup.
+- The duplicated legacy Extra 2 CSS block that was overriding the new scene was
+  removed. The narrow-screen map keeps its geometry and pans; on phones the
+  Atrium takes the full width.
+- Evidence: overview, facility, pipeline, live flow, keyboard, failed status,
+  reduced motion, 160% zoom and five responsive widths in `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/after/`.
+- Remaining limits: mobile panning, some label crowding at mid widths, no
+  screen-reader pass and no long live run observed. The weighted score is
+  **8.9/10**, not 10/10.
+
+## Independent audit correction — 2026-12-01
+
+An independent audit found two Extra 2 defects and fixed both:
+
+1. **Narrow-screen reachability.** At 390 px only 3 of 11 facilities were fully
+   visible, 5 were entirely off-screen, no hint or edge fade said the map
+   continued, and selecting `settings` left `scrollLeft` at 0 with the inspector
+   off-screen. At 768 px 372 px were hidden the same way. The report's "holds
+   from desktop down to a 520 px panel" overstates the old behaviour. The map
+   now has a horizontal scroll viewport, edge fades, a one-line pan hint above
+   the map and auto-reveal on selection; measured at 390 px, selecting
+   `settings` pans to `scrollLeft` 448 and the inspector is inside the viewport.
+2. **Reduced motion.** The media query named `.iso-beacon`/`.iso-ember`/
+   `.iso-ring`, which no element carries, and an unqualified `.iso-select-ring`
+   that lost to the selection animation rule. Real selectors now stop the
+   selection ring, core ring/beacon, antenna tip, forge glow, rack LEDs and flow
+   dashes; computed `animation-name` is `none` while the live path stays
+   visible.
+
+The suite is now **26 tests**, all passing (the banner above says 23).
+Navigation survives a total status failure with `ERROR 7 · UNKNOWN 4`, and a
+failed read is never OFFLINE. Not verified: screen-reader output, real browser
+zoom, touch-drag panning on a physical phone. Full evidence and the separate
+score (8.6) are in
+`docs/evidence/extra1-extra2-independent-audit-2026-12-01/AUDIT_REPORT.md`.
+Extra 2 is conditionally accepted, not fully accepted.

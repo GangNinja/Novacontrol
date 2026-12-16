@@ -115,7 +115,7 @@ function renderFinanceRecordLists(detail, dashboard) {
       target.appendChild(financeRow(
         `${financeMoney(row.reporting_amount, venture.reporting_currency)} · ${financeLabel(row.category)}`,
         `${row.status} / ${row.approval_status}`,
-        [`${row.vendor || "vendor unrecorded"} · payment ${row.payment_status} · ${row.transaction_date}`, row.supporting_reference ? `Support: ${row.supporting_reference}` : "No supporting reference recorded"],
+        [`ID ${row.id}`, `${row.vendor || "vendor unrecorded"} · payment ${row.payment_status} · ${row.transaction_date}`, row.supporting_reference ? `Support: ${row.supporting_reference}` : "No supporting reference recorded"],
       ));
     });
   }
@@ -136,7 +136,7 @@ function renderFinanceRecordLists(detail, dashboard) {
       target.appendChild(financeRow(
         `${budget.name || budget.budget_id} · ${financeMoney(budget.total_actual)} / ${financeMoney(budget.total_budget)}`,
         budget.status,
-        [`${budget.period?.start || ""} → ${budget.period?.end || ""} · variance ${financeMoney(budget.total_variance)}`, budget.available ? "Approved budget" : "Draft/rejected: comparison only, not authorized spending"],
+        [`ID ${budget.budget_id}`, `${budget.period?.start || ""} → ${budget.period?.end || ""} · variance ${financeMoney(budget.total_variance)}`, budget.available ? "Approved budget" : "Draft/rejected: comparison only, not authorized spending"],
       ));
     });
   }
@@ -193,6 +193,32 @@ function renderFinanceList(target, data) {
   });
 }
 
+/* A budget comparison is a report about one budget, so it gets its own shape.
+ * Rendering it through the venture-list renderer printed "No venture exists"
+ * beside a successful comparison. */
+function renderFinanceBudgetReport(target, data) {
+  const report = data || {};
+  if (!report.budget_id) {
+    target.appendChild(el("p", "muted", "No budget comparison was returned."));
+    return;
+  }
+  const head = el("div", "surface-head-row");
+  head.appendChild(el("h4", "", report.name || report.budget_id));
+  head.appendChild(el("span", "pill", financeLabel(report.status)));
+  target.appendChild(head);
+  target.appendChild(el("p", "muted", `ID ${report.budget_id} · ${report.period?.start || ""} → ${report.period?.end || ""} · ${report.currency || ""}`));
+  target.appendChild(el("p", "", `Budget ${financeMoney(report.total_budget)} · actual ${financeMoney(report.total_actual)} · variance ${financeMoney(report.total_variance)}`));
+  target.appendChild(el("p", "muted", report.available ? "Approved budget: comparison against approved actuals." : "Draft/rejected budget: comparison only, not authorized spending."));
+  (report.lines || []).forEach((line) => {
+    target.appendChild(financeRow(
+      `${line.label || line.account_code} · ${financeMoney(line.actual)} / ${financeMoney(line.budget)}`,
+      line.over_budget ? "over budget" : "within budget",
+      [`${line.account_code}${line.product_ref ? ` · product ${line.product_ref}` : ""} · variance ${financeMoney(line.variance)}`],
+    ));
+  });
+  if (report.note) target.appendChild(el("p", "muted", report.note));
+}
+
 function renderFinanceDetail(target, data) {
   const venture = data.venture || {};
   const summary = data.summary || {};
@@ -224,6 +250,12 @@ function venturesafe(value) {
 
 function renderFinanceDashboard(target, data) {
   const venture = data.venture || {};
+  // A refresh with no venture open has no figures to show. Printing zero money
+  // cards beside "No alert" invented a balance sheet that no record supports.
+  if (!venture.id) {
+    target.appendChild(el("p", "muted", "No venture is open. Create one, or open a venture from the list, to load its dashboard."));
+    return;
+  }
   const currency = venture.reporting_currency || data.revenue?.currency || "";
   const revenue = data.revenue || {};
   const expenses = data.expenses || {};
@@ -423,7 +455,7 @@ function setupFinanceWorkspace() {
   byId("financeBudgetReportButton").addEventListener("click", () => {
     const id = financeValue("financeBudgetApproveId");
     if (!id) { showToast("Enter a budget ID"); return; }
-    run("financeBudgetList", "financeList", async () => requestJson(financePath(`/budgets/${encodeURIComponent(id)}/report`)), "financeBudgetReportButton", { loadingText: "Comparing approved actuals with the budget…" });
+    run("financeBudgetList", "financeBudgetReport", async () => requestJson(financePath(`/budgets/${encodeURIComponent(id)}/report`)), "financeBudgetReportButton", { loadingText: "Comparing approved actuals with the budget…" });
   });
   byId("financeForecastButton").addEventListener("click", () => financeAction("financeForecastButton", "Building an assumption-explicit forecast…", async () => {
     const assumptions = financeJson("financeForecastAssumptions", "Forecast assumptions") || {};

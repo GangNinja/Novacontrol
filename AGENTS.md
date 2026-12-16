@@ -42,7 +42,7 @@
 - `_capacity` takes a collection, not a collection name. A failed mutation must not leave the stored record half-changed: validate/post first, then commit record fields and persist.
 - The service's configured actor receives a READ-ONLY membership on venture creation so the advisory agent can read HTTP-principal ventures. Never give it a mutation role or bypass explicit principal role checks. Roles: viewer < analyst < approver < admin.
 - `dashboard` includes income statement, balance sheet and trial balance; a management report includes explicit `sections` labelled actual/estimate/forecast/observation plus P&L, cash flow, budgets, forecast, risks and human-authorized recommendations. Do not regress these to revenue/expense summaries only.
-- 49 authenticated `/finance*` method/path pairs (42 paths) bring the API to 617 routes. A new finance route still needs the handler, `ApiSurface`, `ROUTE_CONSUMERS`, regenerated `docs/API.md` and a test. `render-finance.js` self-binds the Finance panel; every mutation uses `run(...)` and refreshes, never a raw JSON card.
+- 49 authenticated `/finance*` method/path pairs (42 paths) brought the API to 617 routes at Phase 38; the generated reference is now **667 routes** (verified 2026-12-16; see `docs/API.md`). A new finance route still needs the handler, `ApiSurface`, `ROUTE_CONSUMERS`, regenerated `docs/API.md` and a test. `render-finance.js` self-binds the Finance panel; every mutation uses `run(...)` and refreshes, never a raw JSON card.
 - Verification assets: `tests/test_phase38_finops_service.py`, `tests/test_phase38_finops_api.py`, the two Phase 38 docs. No payment/bank/purchase/invoice-approval/commitment path exists; report those boundaries as disabled, never as unverified features.
 
 ## Customer growth (Phase 37)
@@ -106,7 +106,7 @@
 - Composition recognizes inputs produced by earlier composed skills and `compose_and_execute` binds verified declared outputs into the next skill's inputs. `POST /skills/compose/execute` and `POST /skills/promote` are part of the 15-route surface; the route-consumer contract still marks every `/skills*` row `no-render` until a panel exists.
 - Checkpoints are `SkillExecution.completed_steps`; `resume` skips them. Phase 30 `agent="skill:<id>"` resumes the matching non-completed execution when the task is approved, so an approval retry cannot replay earlier side effects.
 - Phase 27 `recommend` is advisory but does affect retrieval ordering: prefer-tools add a small score, avoid-tools subtract more and both are named with strategy/evidence ids. It must never grant permission.
-- Verification assets: `tests/test_phase31_skills.py` (31 tests incl. real app integration), `tests/test_web_api.py -k SkillApi`, `tmp/phase31/verify_phase31.py` (scenarios A–F; real tool and desktop executions; Scenario C selects an application with no live process so the launcher's fresh-window check is honest; evidence in `tmp/phase31/evidence.json`), `docs/SKILLS.md`, `docs/PHASE31_REPORT.md`. API reference is in sync at **434 routes**.
+- Verification assets: `tests/test_phase31_skills.py` (31 tests incl. real app integration), `tests/test_web_api.py -k SkillApi`, `tmp/phase31/verify_phase31.py` (scenarios A–F; real tool and desktop executions; Scenario C selects an application with no live process so the launcher's fresh-window check is honest; evidence in `tmp/phase31/evidence.json`), `docs/SKILLS.md`, `docs/PHASE31_REPORT.md`. API reference was in sync at **434 routes** at Phase 31; the current generated reference is **667 routes** (check with `python scripts/generate_api_reference.py --check`).
 
 ## User preferences
 
@@ -412,7 +412,7 @@
   gates are unchanged; Phase 31 returns skill matches and personal context as
   separate evidence. Personal facts never become continual-learning strategies
   or grant permission.
-- The API surface is 11 `/memory/personal*` routes (445 total), authenticated
+- The API surface is 11 `/memory/personal*` routes (445 at Phase 32; current total is 667 in `docs/API.md`), authenticated
   and `no-render` until a panel exists. Conflict acquisition returns HTTP 409
   with the inspectable conflict; sensitive export requires an explicit opt-in.
   The five-part route contract still applies: handler, `ApiSurface`,
@@ -431,6 +431,6 @@
 - Evaluation must keep component `method`, `confidence`, evidence, source metrics and missing inputs, and must multiply the weighted score by coverage. A venture below the policy minimum is unranked, never ranked highly on sparse data.
 - Allocation, scenario, recommendation and decision records are advisory: `applied=false`; approving an allocation creates no budget, and approving a decision executes nothing. The service must not gain funds-transfer, purchase, contract, campaign, launch, ledger-finalization, venture-closure or record-deletion methods.
 - Stale source data suppresses threshold alerts. Refresh updates an existing open alert rather than duplicating it. Reports are frozen with source timestamps and a hash; do not regenerate an existing report in place.
-- Contract: 49 authenticated `/portfolio*` method/path pairs in all three places (decorator, `ApiSurface.default()`, `ROUTE_CONSUMERS`). The generated API reference is currently 666 routes; run `python scripts/generate_api_reference.py --check` after route changes.
+- Contract: 49 authenticated `/portfolio*` method/path pairs in all three places (decorator, `ApiSurface.default()`, `ROUTE_CONSUMERS`). The generated API reference is currently **667 routes** (666 after Phase 39; Group 3 Package A added the sensitive-approval route); run `python scripts/generate_api_reference.py --check` after route changes.
 - UI: `render-portfolio.js` is loaded by `index.html`, dispatched by `render-utils.js`, and calls `setupPortfolioWorkspace()` at script end. Keep all values API-derived; label `NOT CALCULABLE`, simulated and recommendation values explicitly.
 - Verification (2026-11-24): `tests/test_phase39_portfolio_service.py` (20) + `tests/test_phase39_portfolio_api.py` (8) pass; relevant regression group 284 tests / 1,559 subtests; portfolio mypy clean; project-wide mypy still has 8 pre-existing errors outside this package; real loopback workflow 19/19. Full suite was not run.

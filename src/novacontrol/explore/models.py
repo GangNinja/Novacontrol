@@ -38,6 +38,17 @@ class ResearchSource:
     # shipping six pages of article text to the browser on every report would
     # bloat the response for a field the UI does not render.
     content: str = ""
+    # Presentation/provenance metadata. Kept separate from source_type (which
+    # records the query that found the source) so credibility and query intent
+    # are not conflated.
+    source_class: str = ""
+    publisher: str = ""
+    published_at: str = ""
+    retrieved_at: str = ""
+    # Where a snippet came from when it is not a search-engine blurb: "lead"
+    # for a validated Wikipedia lead paragraph. Additive provenance, never a
+    # substitute for `content` (the full page text used by synthesis).
+    snippet_source: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -45,6 +56,11 @@ class ResearchSource:
             "url": self.url,
             "snippet": self.snippet,
             "source_type": self.source_type,
+            "source_class": self.source_class,
+            "publisher": self.publisher,
+            "published_at": self.published_at,
+            "retrieved_at": self.retrieved_at,
+            "snippet_source": self.snippet_source,
         }
 
 

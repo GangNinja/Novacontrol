@@ -45,6 +45,13 @@ DEFAULT_TASK_SCOPE = "operations.task.run"
 
 Executor = Callable[[Any], Awaitable[TaskOutcome]]
 Reassessor = Callable[[Any], Awaitable["tuple[bool, str]"]]
+#: Policy B: one objective task launched as a live multi-agent pipeline. The same
+#: shape as ``Executor`` because the service treats both as "run this task and
+#: tell me what was verified".
+PipelineExecutor = Callable[[Any], Awaitable[TaskOutcome]]
+#: The agent prefix that declares a task IS a pipeline launch. Anything else
+#: (a skill, a named agent) keeps its own existing path.
+PIPELINE_AGENT_PREFIX = "pipeline:"
 Publisher = Callable[..., None]
 Persister = Callable[[], None]
 
@@ -61,6 +68,7 @@ class OperationsService:
         permissions: PermissionManager | None = None,
         execute_task: Executor | None = None,
         reassess_task: Reassessor | None = None,
+        run_pipeline: PipelineExecutor | None = None,
         publish: Publisher | None = None,
         persist: Persister | None = None,
         enabled: bool = True,
@@ -72,6 +80,10 @@ class OperationsService:
         self.permissions = permissions
         self._execute_task = execute_task
         self._reassess_task = reassess_task
+        #: Policy B (operator-approved 2026-12-04): the live multi-agent pipeline
+        #: one objective task can launch. It is a seam like ``execute_task`` — the
+        #: service owns the lifecycle and the gate, the application owns the run.
+        self._run_pipeline = run_pipeline
         self._publish = publish
         self._persist = persist
         self.enabled = bool(enabled)
@@ -90,10 +102,13 @@ class OperationsService:
         *,
         execute_task: Executor | None = None,
         reassess_task: Reassessor | None = None,
+        run_pipeline: PipelineExecutor | None = None,
         publish: Publisher | None = None,
         persist: Persister | None = None,
     ) -> None:
         """Wire the application seams after construction (boot order)."""
+        if run_pipeline is not None:
+            self._run_pipeline = run_pipeline
         if execute_task is not None:
             self._execute_task = execute_task
         if reassess_task is not None:
@@ -358,7 +373,24 @@ class OperationsService:
             self._save()
             return {"status": "waiting_approval", "task": waiting.to_dict(), "reason": reason}
 
-        if self._execute_task is None:
+        pipeline_task = task.agent.strip().lower().startswith(PIPELINE_AGENT_PREFIX)
+        if pipeline_task and self._run_pipeline is None:
+            blocked = self.manager.block_task(
+                objective_id,
+                task_id,
+                reason=(
+                    "this task names a live agent pipeline and no pipeline is wired, "
+                    "so nothing was started"
+                ),
+                now=clock,
+            )
+            self._save()
+            return {
+                "status": "blocked",
+                "task": blocked.to_dict(),
+                "reason": blocked.error,
+            }
+        if not pipeline_task and self._execute_task is None:
             self.manager.block_task(
                 objective_id,
                 task_id,
@@ -427,8 +459,10 @@ class OperationsService:
             task_id=task_id,
             attempt=running.attempts,
         )
+        executor = self._run_pipeline if pipeline_task else self._execute_task
+        assert executor is not None  # guarded above; the state machine starts nothing else
         try:
-            outcome = await self._execute_task(running)
+            outcome = await executor(running)
         except Exception as exc:  # an executor that raised is a failed task
             outcome = TaskOutcome(
                 verified=False,

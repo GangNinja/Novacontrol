@@ -50,6 +50,7 @@ function render(targetId, data, type = "generic") {
   else if (type === "customerTicket") renderCustomerTicket(target, data);
   else if (type === "customerSales") renderCustomerSalesBrief(target, data);
   else if (type === "financeList") renderFinanceList(target, data);
+  else if (type === "financeBudgetReport") renderFinanceBudgetReport(target, data);
   else if (type === "financeDetail") renderFinanceDetail(target, data);
   else if (type === "financeDashboard") renderFinanceDashboard(target, data);
   else if (type === "portfolioList") renderPortfolioList(target, data);
@@ -60,6 +61,45 @@ function render(targetId, data, type = "generic") {
   else if (type === "visionClick" && data && data.action === "guided_click") renderVisionClickResult(target, data);
   else renderGeneric(target, data);
   state.lastText = textForSpeech(data);
+}
+
+/* A truthful result classification, read only from fields the backend really
+ * returned. Absent fields mean "not reported" and do not turn into a guess. */
+function runOutcome(data) {
+  const payload = data && typeof data === "object" ? data : {};
+  const status = typeof payload.status === "string" ? payload.status : "";
+  if (status === "waiting_for_approval" || status === "waiting_for_phone_bridge") {
+    return {
+      waiting: true,
+      waitingDetail: status === "waiting_for_phone_bridge"
+        ? "Waiting for a paired phone — approval is not the missing step"
+        : "Waiting for your approval",
+    };
+  }
+  if (status === "not_an_action" || payload.executed === false) {
+    return {
+      executed: false,
+      partialDetail: typeof payload.message === "string" && payload.message
+        ? payload.message
+        : "No action was executed — nothing changed",
+    };
+  }
+  if (payload.actions_completed === 0 || payload.completed_steps === 0) {
+    return { executed: false, partialDetail: "No action was executed — nothing changed" };
+  }
+  if (status === "failed" || status === "error" || payload.ok === false) {
+    return {
+      failed: true,
+      errorDetail: typeof payload.error === "string" && payload.error ? payload.error : status || "The request failed",
+    };
+  }
+  if (payload.partial === true) {
+    return { partial: true, partialDetail: "Partially completed — some steps did not run" };
+  }
+  if (payload.verified === false) {
+    return { verified: false, verifyDetail: "Finished without verification" };
+  }
+  return {};
 }
 
 async function run(targetId, type, task, buttonId, options = {}) {
@@ -81,15 +121,20 @@ async function run(targetId, type, task, buttonId, options = {}) {
   if (window.NovaActivity) window.NovaActivity.runStart(type, { loadingText: options.loadingText || "", correlationId });
   try {
     const data = await task();
+    // The run has ANSWERED. Close its slot before rendering: a progress frame
+    // the server published a moment earlier can still be in flight on the SSE
+    // channel, and applying it after the result would set the companion back to
+    // "Executing / Running action 1/1" with nothing left that could ever clear
+    // it — the same stuck face this scoping exists to prevent.
+    if (family) finishActivitySlot(correlationId);
     await drainProgressSteps(); // let fast runs still show each stage visibly
     render(targetId, data, type);
-    if (window.NovaCompanion) {
-      // A plan awaiting approval is a real, named stop — the companion says so
-      // rather than calling the request "complete".
-      const waiting = Boolean(data) && (data.status === "waiting_for_approval" || data.status === "waiting_for_phone_bridge");
-      window.NovaCompanion.onRunResult(type, { waiting });
-      if (window.NovaActivity) window.NovaActivity.runResult(type, { waiting });
-    }
+    // ONE classification of what this run actually produced. A payload that
+    // says nothing executed, only part ran, or verification did not pass is
+    // never reported as SUCCESS by the companion.
+    const outcome = runOutcome(data);
+    if (window.NovaCompanion) window.NovaCompanion.onRunResult(type, outcome);
+    if (window.NovaActivity) window.NovaActivity.runResult(type, { waiting: Boolean(outcome.waiting) });
     showToast(options.successToast || "Action completed");
     if (options.onSuccess) options.onSuccess(data);
   } catch (error) {
@@ -98,7 +143,7 @@ async function run(targetId, type, task, buttonId, options = {}) {
     if (window.NovaActivity) window.NovaActivity.runError(String((error && error.message) || error));
     if (options.onError) options.onError(error);
   } finally {
-    if (family) releaseActivitySlot(correlationId);
+    if (family) finishActivitySlot(correlationId); // idempotent; covers the error path
     if (buttonId) setButtonLoading(buttonId, false);
   }
 }
@@ -118,7 +163,7 @@ function activityFamily(type) {
 }
 
 function activitySourceUrl() {
-  const token = byId("tokenInput").value.trim();
+  const token = apiKey();
   return token ? `/events/stream?token=${encodeURIComponent(token)}` : "/events/stream";
 }
 
@@ -149,8 +194,24 @@ function registerActivitySlot(correlationId, family, targetId) {
   }
 }
 
-function releaseActivitySlot(correlationId) {
-  if (correlationId) ACTIVITY_SLOTS.delete(correlationId);
+// Runs that already reported their result. Their frames may still arrive (the
+// server publishes progress while the request is in flight), but they describe
+// work that is OVER: a late one must never overwrite the result the page is
+// showing, and must never be adopted by another run that is still open.
+const ACTIVITY_FINISHED = new Set();
+const ACTIVITY_FINISHED_MAX = 24;
+
+function finishActivitySlot(correlationId) {
+  if (!correlationId) return;
+  ACTIVITY_SLOTS.delete(correlationId);
+  ACTIVITY_FINISHED.add(correlationId);
+  while (ACTIVITY_FINISHED.size > ACTIVITY_FINISHED_MAX) {
+    ACTIVITY_FINISHED.delete(ACTIVITY_FINISHED.values().next().value);
+  }
+}
+
+function activityRunFinished(correlationId) {
+  return Boolean(correlationId) && ACTIVITY_FINISHED.has(correlationId);
 }
 
 function activitySlotForEvent(family, correlationId) {
@@ -240,11 +301,19 @@ function onActivityEvent(event) {
   let data = {};
   try { data = JSON.parse(event.data); } catch (_) { return; }
   const family = String(event.type || "").split(".")[0];
-  // The live step is real work in progress, whoever started it, so the
-  // companion shows it even when no panel owns the frame.
-  if (window.NovaCompanion) window.NovaCompanion.onProgress(data);
+  // A frame for a run that already reported its result is stale, whatever it
+  // says: it must not revive that run, nor be adopted by someone else's.
+  if (activityRunFinished(String(data.correlation_id || ""))) return;
   const slot = activitySlotForEvent(family, data.correlation_id);
+  // Only a frame this page's OWN run owns may set the companion's WORKING
+  // state. The channel is app-wide, so a CLI run, another tab or an out-of-band
+  // API call also reaches it — but nothing here can ever clear that frame's
+  // state, and the face used to stay "WORKING / Running action 1/1" forever
+  // after someone else's execution. App-wide work still shows in the activity
+  // timeline and the orbs, which are global by design; the companion reports
+  // this page's operation, and `command.completed` keeps its global notice.
   if (!slot) return;
+  if (window.NovaCompanion) window.NovaCompanion.onProgress(data);
   appendLiveStep(slot.targetId, data.detail || data.step || "");
 }
 

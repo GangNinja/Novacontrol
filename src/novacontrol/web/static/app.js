@@ -189,7 +189,9 @@ function setupActions() {
       window.runAutoApproved = window.runAutoApproved || {};
       window.runAutoApproved[command] = jarvisRun;
     }
-    run("jarvisOutput", "command", () => requestJson(jarvisPlanEndpoint(), { command }), "jarvisPlanButton", {
+    const correlationId = newCorrelationId();
+    run("jarvisOutput", "command", () => requestJson(jarvisPlanEndpoint(), { command, correlation_id: correlationId }), "jarvisPlanButton", {
+      correlationId,
       onSuccess: (data) => setJarvisRunAvailability(data),
     });
   };
@@ -197,7 +199,12 @@ function setupActions() {
     const command = byId("jarvisInput").value.trim();
     if (!command) { showToast("Type a command first"); return; }
     state.lastQuery = command;
-    const execute = (token) => requestJson(jarvisExecuteEndpoint(), { command, approval_token: token });
+    // ONE id for this execution: the body carries it so the server echoes it on
+    // every progress frame. Without it the frames arrive under an id this page
+    // never opened, land as a FOREIGN "working" activity that no local result
+    // can close, and the companion keeps reporting an operation that is over.
+    const correlationId = newCorrelationId();
+    const execute = (token) => requestJson(jarvisExecuteEndpoint(), { command, approval_token: token, correlation_id: correlationId });
     run("jarvisOutput", "command", async () => {
       const stored = approvalFor(command);
       if (stored) {
@@ -212,6 +219,7 @@ function setupActions() {
       if (!fresh) return plan; // not an executable action — show the planned result
       return execute(fresh);
     }, "jarvisRunButton", {
+      correlationId,
       onSuccess: (data) => {
         setJarvisRunAvailability(data); // executed results re-enable
         if (data && data.status === "executed") {
@@ -697,6 +705,8 @@ function setupActions() {
   byId("saveSettingsButton").addEventListener("click", saveSettings);
   byId("clearCliButton").addEventListener("click", () => { byId("cliOutput").textContent = ""; });
 
+  setupApiAccess(); // Settings → API access: paste/save the server's key
+
   // Cloud LLM card: populate the provider picker, wire connect/remove.
   setupCloudLlmCard();
   byId("cloudTestButton").addEventListener("click", () => testCloudLlm());
@@ -704,6 +714,81 @@ function setupActions() {
   byId("cloudClearButton").addEventListener("click", () => removeCloudLlm());
 
   byId("clearTasksButton").addEventListener("click", () => clearAllTasks());
+}
+
+/* ── API access (Settings → API access) ───────────────────── */
+
+let apiAccessHintShown = false;
+
+function setApiKeyStatus(text, tone) {
+  const node = byId("apiKeyStatus");
+  if (!node) return;
+  node.textContent = text || "";
+  node.classList.toggle("is-ok", tone === "ok");
+  node.classList.toggle("is-error", tone === "error");
+}
+
+// Ask the server whether the CURRENT key is accepted. /status is the cheapest
+// authenticated read and the one the whole UI depends on.
+async function verifyApiKey() {
+  try {
+    const payload = await requestJson("/status");
+    const modules = payload && payload.app && Array.isArray(payload.app.modules) ? payload.app.modules.length : 0;
+    setApiKeyStatus(`Full access — ${modules} modules available.`, "ok");
+    return true;
+  } catch (error) {
+    setApiKeyStatus(`Key rejected: ${String(error.message || error)}`, "error");
+    return false;
+  }
+}
+
+// A credential change re-launches the page: every panel, the SSE channel and
+// the companion bind their auth at boot, so a clean reload is the ONE path that
+// leaves nothing stuck in its pre-unlock 401 state (the "some sections are
+// missing until I refresh" report).
+function reloadAfterApiKeyChange() {
+  window.setTimeout(() => window.location.reload(), 350);
+}
+
+async function unlockApiAccess() {
+  const input = byId("apiKeyInput");
+  const key = input ? input.value.trim() : "";
+  if (!key) {
+    showToast("Paste the API key first");
+    if (input) input.focus();
+    return;
+  }
+  rememberApiKey(key);
+  if (!(await verifyApiKey())) return;
+  showToast("API key accepted — loading the full app");
+  reloadAfterApiKeyChange();
+}
+
+function forgetApiAccess() {
+  rememberApiKey("");
+  setApiKeyStatus("Key cleared — reloading locked.", "error");
+  // ?forget=1 also drops the short-lived local session cookie, so a local page
+  // really locks instead of being re-issued a session by the reload.
+  window.setTimeout(() => { window.location.href = "/?forget=1"; }, 350);
+}
+
+function setupApiAccess() {
+  hydrateApiKey(); // a saved key unlocks the page before the first request
+  byId("apiKeySaveButton").addEventListener("click", unlockApiAccess);
+  byId("apiKeyForgetButton").addEventListener("click", forgetApiAccess);
+  byId("apiKeyInput").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") unlockApiAccess();
+  });
+  // The sidebar field is the SAME credential, never a second one: saving there
+  // persists it and reloads the panels that were locked.
+  byId("tokenInput").addEventListener("change", async () => {
+    const key = rememberApiKey(byId("tokenInput").value);
+    if (!key) return;
+    if (await verifyApiKey()) {
+      showToast("API key accepted — loading the full app");
+      reloadAfterApiKeyChange();
+    }
+  });
 }
 
 /* ── Recent Activity (Command Center timeline) ────────────── */
@@ -988,8 +1073,23 @@ async function refreshStatus() {
     if (window.NovaActivity) window.NovaActivity.setTasks(status.app.tasks || []);
     await syncBrainSwitch();
     await loadSettings();
+    setApiKeyStatus(
+      status.auth_enabled
+        ? `Full access — ${status.app.modules.length} modules available.`
+        : "No key required on this server (local access).",
+      "ok"
+    );
   } catch (error) {
-    setStatus(String(error.message || error));
+    const message = String(error.message || error);
+    const locked = /authentication required|bearer token/i.test(message);
+    setStatus(locked ? "API key required — Settings → API access" : message);
+    setApiKeyStatus(`Locked: ${message}`, "error");
+    // One nudge per load: the sidebar field and the Settings card are the only
+    // ways in, and a locked page otherwise just looks broken.
+    if (locked && !apiKey() && !apiAccessHintShown) {
+      apiAccessHintShown = true;
+      showToast("API key required — paste it in Settings → API access");
+    }
   }
 }
 
@@ -1019,9 +1119,11 @@ function showRoutingPreview(data) {
     el(
       "p",
       "",
-      data && data.model
-        ? `${String(data.model)} via ${String(data.provider_id || "provider")}`
-        : "No compatible model is available for this task."
+      data && data.deterministic
+        ? "Handled by the local deterministic path; no model call is needed."
+        : data && data.model
+          ? `${String(data.model)} via ${String(data.provider_id || "provider")}`
+          : "No compatible model is available for this task."
     )
   );
   (Array.isArray(data && data.rationale) ? data.rationale : []).slice(0, 6).forEach((reason) => {
@@ -1054,8 +1156,11 @@ function setupModelRouting() {
         const text = byId("modelRoutingPrompt").value.trim();
         if (!text) { showToast("Enter a task to preview"); return; }
         const data = await requestJson("/models/routing/route", { text });
-        showRoutingPreview(data);
+        // Refresh the catalogue BEFORE rendering the preview: the refresh
+        // rebuilds #modelRoutingStatus, so rendering first erased the result
+        // the operator had just asked for.
         await refreshModelRouting();
+        showRoutingPreview(data);
         return;
       }
       if (target.id === "modelRoutingApplyButton") {
@@ -1568,7 +1673,7 @@ async function refreshBusinessList() {
   return data;
 }
 
-async function loadBusinessOpportunity(id) {
+async function loadBusinessOpportunityDetail(id) {
   if (!id) return null;
   businessSelectedId = id;
   const data = await requestJson(`/business/opportunities/${encodeURIComponent(id)}`);
@@ -1577,8 +1682,12 @@ async function loadBusinessOpportunity(id) {
   byId("businessAssessCard").hidden = false;
   return data;
 }
+// Keep the implementation name distinct from the window entry point. A
+// function declaration and its window property share one binding, so a
+// wrapper that called loadBusinessOpportunity here would call itself and
+// recurse until the page froze.
 window.loadBusinessOpportunity = (id) =>
-  run("businessDetail", "business", () => loadBusinessOpportunity(id), null, {
+  run("businessDetail", "business", () => loadBusinessOpportunityDetail(id), null, {
     loadingText: "Loading opportunity evidence…",
   });
 

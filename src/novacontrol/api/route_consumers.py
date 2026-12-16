@@ -120,6 +120,11 @@ ROUTE_CONSUMERS: dict[tuple[str, str], str] = {
     ("POST", "/product/projects/{product_id}/tasks/{task_id}/run"): "no-render",
     ("POST", "/product/projects/{product_id}/tasks/{task_id}/result"): "no-render",
     ("POST", "/product/projects/{product_id}/tasks/{task_id}/retry"): "no-render",
+    ("POST", "/product/projects/{product_id}/tasks/{task_id}/sensitive-approval"): "no-render",
+    (
+        "POST",
+        "/product/projects/{product_id}/tasks/{task_id}/sensitive-approval/revoke",
+    ): "no-render",
     ("POST", "/product/projects/{product_id}/environment/validate"): "no-render",
     ("POST", "/product/projects/{product_id}/workspace/files"): "no-render",
     ("POST", "/product/projects/{product_id}/workspace/cleanup"): "no-render",

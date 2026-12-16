@@ -45,6 +45,8 @@ The implementation was built against these existing seams:
   reference.
 - The static sidebar, panel, renderer dispatch and CSS conventions.
 - Phase 35, 36 and 37 services as **read-only readers**, never copied stores.
+  A linked product's `opportunity_id` is resolved through the Phase 35 reader and
+  reported under `detail.links.opportunities`.
 - NovaMarket's NM-03 append-only double-entry ledger as a design reference only;
   no NovaMarket trading, portfolio or paper-ledger record is imported.
 
@@ -566,10 +568,13 @@ change or external financial commitment is executed here."
 1. **No live external financial provider.** Payments, bank feeds and invoice
    delivery are intentionally disabled. "Paid" is a recorded observation, not a
    transfer executed by NovaControl.
-2. **No live Phase 35/36/37 linkage data in this workspace.** Readers are wired,
-   tests use injected fakes, and missing links are reported rather than copied or
-   invented. The customer reader enriches CAC/LTV/health when a Phase 37
-   workspace exists.
+2. **Phase 35/36/37 linkage.** Readers are wired, and missing links are reported
+   rather than copied or invented. At Phase 38 acceptance no live linked records
+   existed. A 2026-12-09 disposable cross-phase run now exercises a validated
+   opportunity, launched product, authorized customer workspace and linked
+   finance venture. It uses deterministic evidence/runner fixtures, not live
+   external providers. The customer reader enriches CAC/LTV/health when a Phase
+   37 workspace exists.
 3. **The ledger is a single-entry-per-stage operational ledger**, not a
    tax-compliance package. It has no multi-book consolidation, tax filing,
    payroll, inventory costing method or foreign-currency revaluation engine.

@@ -82,7 +82,7 @@ architecture, and domain language stay separate.
 | Asset | Licence | Use |
 | --- | --- | --- |
 | `lucasmarkes/hairline` (@0.5.1) | MIT © 2026 Lucas Marques | vendored in NovaControl only, licence + attribution in `static/vendor/hairline/` |
-| Bible Strong Avatar Lab | AGPL-3.0-only | **no code used anywhere**; NovaControl reads a user-exported `.avatar.json` definition only |
+| Bible Strong Avatar Lab | Studio AGPL-3.0; runtime packages **MIT** | corrected 2026-12-01: both apps now render the exported `nova.avatar.json` with the official MIT runtime (`@bible-strong/avatar-web` 1.3.0 / `avatar-react` 1.3.0); no Studio code is used — see `EXTRA1_AVATAR_LAB_INTEGRATION_REPORT.md` |
 | `hongkiat/Hairline` (brief) | n/a | not the project described; the quoted figures match lucasmarkes/hairline |
 | NovaMarket isometric art | first-party | drawn from the app's tokens; no attribution obligation |
 

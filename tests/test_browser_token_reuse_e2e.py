@@ -145,7 +145,9 @@ class BrowserTokenReuseE2ETests(unittest.TestCase):
                 # no /browser/plan request may precede the /browser/execute.
                 page.click("#jarvisRunButton")
                 page.wait_for_function(
-                    "document.getElementById('jarvisOutput').textContent.includes('Approved & Executed')",
+                    # The banner now states the execution's verdict, not the
+                    # token's: a fully successful run reads "Completed successfully".
+                    "document.getElementById('jarvisOutput').textContent.includes('Completed successfully')",
                     timeout=45000,
                 )
                 log = page.evaluate("window.__planExecuteLog")

@@ -1,0 +1,2382 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "bd-pk-trade",
+      "category": "current news",
+      "query": "Bangladesh, Pakistan agree to trade essential goods",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Bangladesh, Pakistan agree to trade essential goods",
+          "url": "https://thedailystar.example/bd-pk-trade/r1",
+          "snippet": "Bangladesh and Pakistan signed a five-year government-to-government memorandum of understanding to trade essential goods including rice, wheat, sugar and pulses.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Bangladesh and Pakistan sign five-year trade deal",
+          "url": "https://reuters.example/bd-pk-trade/r2",
+          "snippet": "The agreement creates a direct institutional mechanism between state trading agencies to procure and supply essential commodities.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Super Fours: Pakistan vs Bangladesh cricket highlights",
+          "url": "https://youtube.example/bd-pk-trade/d1",
+          "snippet": "Highlights from the Asia Cup match in which Pakistan took on Bangladesh, with wickets and a final-over finish.",
+          "source_type": "video",
+          "relevant": false
+        },
+        {
+          "title": "East Pakistan - Wikipedia",
+          "url": "https://wikipedia.example/bd-pk-trade/d2",
+          "snippet": "East Pakistan was the eastern province of Pakistan between 1956 and 1971, covering the territory of modern Bangladesh.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "trade",
+        "essential goods",
+        "agreement"
+      ],
+      "misleading_terms": [
+        "cricket",
+        "wicket",
+        "1956",
+        "1971"
+      ],
+      "abstain_required": false,
+      "notes": "The reproduced production defect."
+    },
+    {
+      "id": "india-pak-ceasefire",
+      "category": "current news",
+      "query": "India and Pakistan agree to restore ceasefire along the border",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "India, Pakistan agree to restore border ceasefire",
+          "url": "https://reuters.example/india-pak-ceasefire/r1",
+          "snippet": "The two governments agreed to restore the ceasefire and resume military hotline contacts after talks between border commanders.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "India vs Pakistan T20 scorecard",
+          "url": "https://espn.example/india-pak-ceasefire/d1",
+          "snippet": "Pakistan beat India by five wickets in a T20 match, with a player-of-the-match innings.",
+          "source_type": "sports",
+          "relevant": false
+        },
+        {
+          "title": "India-Pakistan relations - Wikipedia",
+          "url": "https://wikipedia.example/india-pak-ceasefire/d2",
+          "snippet": "India and Pakistan have a complex history since partition, including several wars and diplomatic disputes.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "ceasefire",
+        "border",
+        "talks"
+      ],
+      "misleading_terms": [
+        "T20",
+        "wicket",
+        "partition"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "fed-rate",
+      "category": "economic developments",
+      "query": "Federal Reserve cuts interest rates by 25 basis points",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Fed cuts rates by 25 basis points",
+          "url": "https://reuters.example/fed-rate/r1",
+          "snippet": "The Federal Reserve lowered its benchmark interest rate by 25 basis points and signalled a slower path for future cuts.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Federal Reserve - Wikipedia",
+          "url": "https://wikipedia.example/fed-rate/d1",
+          "snippet": "The Federal Reserve is the central bank of the United States, created by the Federal Reserve Act in 1913.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "How to budget for a rate change",
+          "url": "https://money.example/fed-rate/d2",
+          "snippet": "A practical guide to budgeting when mortgage and savings rates move.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "25 basis points",
+        "interest rate",
+        "Federal Reserve"
+      ],
+      "misleading_terms": [
+        "1913",
+        "how to budget"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "japan-quake",
+      "category": "current news",
+      "query": "Japan earthquake prompts tsunami advisory",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Japan earthquake prompts tsunami advisory",
+          "url": "https://nhk.example/japan-quake/r1",
+          "snippet": "A magnitude 7.1 earthquake struck off Japan's coast and prompted a tsunami advisory for several prefectures; residents were told to move to higher ground.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Japan - Wikipedia",
+          "url": "https://wikipedia.example/japan-quake/d1",
+          "snippet": "Japan is an island country in East Asia with a population of about 125 million people.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Japan national football team fixtures",
+          "url": "https://espn.example/japan-quake/d2",
+          "snippet": "The Japan national football team plays international fixtures in the Asian confederation.",
+          "source_type": "sports",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "earthquake",
+        "tsunami",
+        "Japan"
+      ],
+      "misleading_terms": [
+        "football",
+        "population"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "eu-ai-act",
+      "category": "technology policy",
+      "query": "European Union enforces AI Act obligations for general-purpose models",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "EU begins enforcing AI Act rules for general-purpose models",
+          "url": "https://ec.europa.example/eu-ai-act/r1",
+          "snippet": "The European Commission said providers of general-purpose AI models must meet transparency and copyright obligations under the AI Act.",
+          "source_type": "official",
+          "relevant": true
+        },
+        {
+          "title": "What is artificial intelligence?",
+          "url": "https://britannica.example/eu-ai-act/d1",
+          "snippet": "Artificial intelligence is a field of computer science concerned with machines that perform tasks associated with human intelligence.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "EU film festival returns",
+          "url": "https://culture.example/eu-ai-act/d2",
+          "snippet": "The European Union film festival returns with a programme of new cinema from member states.",
+          "source_type": "news",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "AI Act",
+        "European Commission",
+        "general-purpose"
+      ],
+      "misleading_terms": [
+        "film festival",
+        "what is artificial intelligence"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "model-launch",
+      "category": "technology",
+      "query": "OpenAI launches a new reasoning model",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "OpenAI launches new reasoning model",
+          "url": "https://techcrunch.example/model-launch/r1",
+          "snippet": "OpenAI released a new model with improved step-by-step reasoning and tool use, and published benchmark results for maths and coding.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "OpenAI - Wikipedia",
+          "url": "https://wikipedia.example/model-launch/d1",
+          "snippet": "OpenAI is an American artificial intelligence research organisation founded in 2015.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "How to write a model release note",
+          "url": "https://product.example/model-launch/d2",
+          "snippet": "A template for documenting software releases, version numbers and known issues.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "OpenAI",
+        "reasoning model",
+        "benchmark"
+      ],
+      "misleading_terms": [
+        "founded in 2015",
+        "template"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "brics-summit",
+      "category": "current news",
+      "query": "BRICS summit agrees to expand trade settlement in local currencies",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "BRICS summit backs local-currency trade settlement",
+          "url": "https://reuters.example/brics-summit/r1",
+          "snippet": "Leaders at the BRICS summit agreed to expand trade settlement in local currencies and asked finance ministers to report on implementation.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "BRICS - Wikipedia",
+          "url": "https://wikipedia.example/brics-summit/d1",
+          "snippet": "BRICS is an intergovernmental organisation comprising Brazil, Russia, India, China and South Africa.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Currency exchange rates today",
+          "url": "https://bank.example/brics-summit/d2",
+          "snippet": "Daily foreign exchange rates for major currencies, updated by the central bank.",
+          "source_type": "data",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "BRICS",
+        "local currencies",
+        "trade settlement"
+      ],
+      "misleading_terms": [
+        "Brazil, Russia, India, China and South Africa"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "sri-lanka-imf",
+      "category": "economic developments",
+      "query": "Sri Lanka reaches staff-level agreement with the IMF",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Sri Lanka reaches staff-level agreement with IMF",
+          "url": "https://reuters.example/sri-lanka-imf/r1",
+          "snippet": "Sri Lanka reached a staff-level agreement with the International Monetary Fund on a loan programme after debt restructuring talks.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Sri Lanka tourism guide",
+          "url": "https://travel.example/sri-lanka-imf/d1",
+          "snippet": "A guide to beaches, trains and national parks for visitors to Sri Lanka.",
+          "source_type": "blog",
+          "relevant": false
+        },
+        {
+          "title": "International Monetary Fund - Wikipedia",
+          "url": "https://wikipedia.example/sri-lanka-imf/d2",
+          "snippet": "The International Monetary Fund is a major financial agency of the United Nations.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "Sri Lanka",
+        "IMF",
+        "staff-level agreement"
+      ],
+      "misleading_terms": [
+        "beaches",
+        "United Nations"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "nigeria-subsidy",
+      "category": "economic policy",
+      "query": "Nigeria removes fuel subsidy and raises petrol prices",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Nigeria ends fuel subsidy, petrol prices rise",
+          "url": "https://premiumtimes.example/nigeria-subsidy/r1",
+          "snippet": "Nigeria's government removed the fuel subsidy, and state oil company NNPC raised petrol prices at the pump.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Nigeria - Wikipedia",
+          "url": "https://wikipedia.example/nigeria-subsidy/d1",
+          "snippet": "Nigeria is a country in West Africa with the largest population on the continent.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "How petrol engines work",
+          "url": "https://howstuffworks.example/nigeria-subsidy/d2",
+          "snippet": "A petrol engine uses spark ignition to burn a fuel-air mixture and drive pistons.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "fuel subsidy",
+        "petrol prices",
+        "Nigeria"
+      ],
+      "misleading_terms": [
+        "spark ignition",
+        "largest population"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "uk-budget",
+      "category": "economic policy",
+      "query": "UK budget announces higher taxes on employers",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "UK budget raises employer national insurance",
+          "url": "https://gov.uk.example/uk-budget/r1",
+          "snippet": "The chancellor announced an increase in employer national insurance contributions and changes to the minimum wage in the UK budget.",
+          "source_type": "official",
+          "relevant": true
+        },
+        {
+          "title": "UK budget explained for beginners",
+          "url": "https://money.example/uk-budget/d1",
+          "snippet": "A simple introduction to how governments raise and spend money.",
+          "source_type": "blog",
+          "relevant": false
+        },
+        {
+          "title": "United Kingdom - Wikipedia",
+          "url": "https://wikipedia.example/uk-budget/d2",
+          "snippet": "The United Kingdom is a country in Northwestern Europe comprising four nations.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "employer national insurance",
+        "chancellor",
+        "budget"
+      ],
+      "misleading_terms": [
+        "four nations",
+        "beginners"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "chip-controls",
+      "category": "technology policy",
+      "query": "United States imposes new export controls on advanced chips",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "US imposes new export controls on advanced chips",
+          "url": "https://commerce.gov.example/chip-controls/r1",
+          "snippet": "The Commerce Department imposed export controls on advanced semiconductor chips and chipmaking equipment destined for certain countries.",
+          "source_type": "official",
+          "relevant": true
+        },
+        {
+          "title": "How semiconductors are made",
+          "url": "https://explain.example/chip-controls/d1",
+          "snippet": "Semiconductor manufacturing uses photolithography, etching and deposition to build circuits on silicon wafers.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "United States - Wikipedia",
+          "url": "https://wikipedia.example/chip-controls/d2",
+          "snippet": "The United States is a country in North America with fifty states.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "export controls",
+        "advanced chips",
+        "Commerce Department"
+      ],
+      "misleading_terms": [
+        "fifty states",
+        "photolithography"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "paris-history",
+      "category": "historical research",
+      "query": "History of the Paris climate agreement",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Paris Agreement: history and implementation",
+          "url": "https://unfccc.example/paris-history/r1",
+          "snippet": "The Paris Agreement was adopted in 2015 and later entered into force; it established a framework for national climate pledges.",
+          "source_type": "reference",
+          "relevant": true
+        },
+        {
+          "title": "Paris travel guide",
+          "url": "https://travel.example/paris-history/d1",
+          "snippet": "Paris is known for the Eiffel Tower, museums and cafes along the Seine.",
+          "source_type": "blog",
+          "relevant": false
+        },
+        {
+          "title": "Climate change today",
+          "url": "https://climate.example/paris-history/d2",
+          "snippet": "Current climate policy news and emissions data from around the world.",
+          "source_type": "news",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "Paris Agreement",
+        "2015",
+        "climate"
+      ],
+      "misleading_terms": [
+        "Eiffel Tower",
+        "cafes"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "berlin-wall",
+      "category": "historical research",
+      "query": "Why did the Berlin Wall fall in 1989",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "The fall of the Berlin Wall",
+          "url": "https://history.example/berlin-wall/r1",
+          "snippet": "The Berlin Wall fell in 1989 after mass protests and border reforms in East Germany opened crossings between East and West Berlin.",
+          "source_type": "reference",
+          "relevant": true
+        },
+        {
+          "title": "Berlin Wall today",
+          "url": "https://travel.example/berlin-wall/d1",
+          "snippet": "A visitor guide to remaining sections of the Berlin Wall and nearby museums.",
+          "source_type": "blog",
+          "relevant": false
+        },
+        {
+          "title": "Cold War timeline",
+          "url": "https://history.example/berlin-wall/d2",
+          "snippet": "A chronology of Cold War events from 1945 to 1991.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "1989",
+        "Berlin Wall",
+        "East Germany"
+      ],
+      "misleading_terms": [
+        "visitor guide"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "roman-economy",
+      "category": "historical research",
+      "query": "Economy of the Roman Empire",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "The economy of the Roman Empire",
+          "url": "https://cambridge.example/roman-economy/r1",
+          "snippet": "The Roman economy relied on agriculture, taxation, coinage and long-distance trade across the Mediterranean.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Roman Empire - Wikipedia",
+          "url": "https://wikipedia.example/roman-economy/d1",
+          "snippet": "The Roman Empire was the post-Republican period of ancient Rome.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Roman army tactics",
+          "url": "https://history.example/roman-economy/d2",
+          "snippet": "The Roman army used legions, auxiliaries and siege equipment in its campaigns.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "agriculture",
+        "taxation",
+        "trade"
+      ],
+      "misleading_terms": [
+        "legions",
+        "siege equipment"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "industrial-revolution",
+      "category": "historical research",
+      "query": "Causes of the Industrial Revolution",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Causes of the Industrial Revolution",
+          "url": "https://oxford.example/industrial-revolution/r1",
+          "snippet": "Historians link the Industrial Revolution to coal, steam power, capital, colonial trade and agricultural change in Britain.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Industrial Revolution inventions",
+          "url": "https://history.example/industrial-revolution/d1",
+          "snippet": "A list of inventions including the spinning jenny and the steam engine.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Modern manufacturing",
+          "url": "https://manufacturing.example/industrial-revolution/d2",
+          "snippet": "A guide to contemporary factory automation and lean production.",
+          "source_type": "specialist",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "coal",
+        "steam power",
+        "Britain"
+      ],
+      "misleading_terms": [
+        "lean production"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "east-pakistan",
+      "category": "historical research",
+      "query": "East Pakistan history before 1971",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "East Pakistan before independence",
+          "url": "https://banglapedia.example/east-pakistan/r1",
+          "snippet": "East Pakistan was formed in 1955 and became Bangladesh after the 1971 liberation war; its history includes language and autonomy movements.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Bangladesh and Pakistan trade today",
+          "url": "https://reuters.example/east-pakistan/d1",
+          "snippet": "The two countries signed a new trade framework for essential commodities.",
+          "source_type": "news",
+          "relevant": false
+        },
+        {
+          "title": "Pakistan cricket schedule",
+          "url": "https://espn.example/east-pakistan/d2",
+          "snippet": "Pakistan's international cricket fixtures for the coming season.",
+          "source_type": "sports",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "1955",
+        "1971",
+        "East Pakistan"
+      ],
+      "misleading_terms": [
+        "trade framework",
+        "cricket"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "inflation-rates",
+      "category": "economic research",
+      "query": "How do interest rates affect inflation",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "How interest rates affect inflation",
+          "url": "https://imf.example/inflation-rates/r1",
+          "snippet": "Higher interest rates raise borrowing costs and reduce demand, which can slow inflation over time; central banks balance this against growth.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Current mortgage rates",
+          "url": "https://bank.example/inflation-rates/d1",
+          "snippet": "A comparison of mortgage rates offered by banks this week.",
+          "source_type": "data",
+          "relevant": false
+        },
+        {
+          "title": "Inflation - Wikipedia",
+          "url": "https://wikipedia.example/inflation-rates/d2",
+          "snippet": "Inflation is a general increase in prices and a fall in the purchasing value of money.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "interest rates",
+        "inflation",
+        "demand"
+      ],
+      "misleading_terms": [
+        "mortgage rates"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "gdp-gni",
+      "category": "comparison",
+      "query": "GDP vs GNI: what is the difference",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "GDP versus GNI: what is the difference",
+          "url": "https://worldbank.example/gdp-gni/r1",
+          "snippet": "GDP measures output produced within a country's borders, while GNI measures income earned by its residents, including cross-border flows.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Gross domestic product - Wikipedia",
+          "url": "https://wikipedia.example/gdp-gni/d1",
+          "snippet": "Gross domestic product is a monetary measure of the market value of all final goods and services produced.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "National income data",
+          "url": "https://statistics.example/gdp-gni/d2",
+          "snippet": "A table of national income indicators for selected countries.",
+          "source_type": "data",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "GDP",
+        "GNI",
+        "income"
+      ],
+      "misleading_terms": [
+        "market value of all final goods"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "supply-chain",
+      "category": "economic research",
+      "query": "How to make supply chains more resilient",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Building resilient supply chains",
+          "url": "https://mckinsey.example/supply-chain/r1",
+          "snippet": "Supply-chain resilience comes from diversifying suppliers, holding strategic inventory, mapping dependencies and stress-testing logistics.",
+          "source_type": "specialist",
+          "relevant": true
+        },
+        {
+          "title": "Supply chain - Wikipedia",
+          "url": "https://wikipedia.example/supply-chain/d1",
+          "snippet": "A supply chain is a system of organisations, people, activities and information involved in moving a product.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Warehouse jobs",
+          "url": "https://jobs.example/supply-chain/d2",
+          "snippet": "Current warehouse and logistics job listings in your area.",
+          "source_type": "jobs",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "diversifying suppliers",
+        "inventory",
+        "logistics"
+      ],
+      "misleading_terms": [
+        "job listings"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "central-bank",
+      "category": "political economy",
+      "query": "Why central bank independence matters",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Why central bank independence matters",
+          "url": "https://bis.example/central-bank/r1",
+          "snippet": "Independent central banks can set interest rates without short-term political pressure, which research links to more stable inflation expectations.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Central bank - Wikipedia",
+          "url": "https://wikipedia.example/central-bank/d1",
+          "snippet": "A central bank manages a country's currency, money supply and interest rates.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Central bank digital currencies",
+          "url": "https://fintech.example/central-bank/d2",
+          "snippet": "A survey of central bank digital currency pilots around the world.",
+          "source_type": "specialist",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "independence",
+        "interest rates",
+        "inflation"
+      ],
+      "misleading_terms": [
+        "digital currency"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "quantum-error",
+      "category": "computer science",
+      "query": "Quantum error correction surface codes",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Surface codes for quantum error correction",
+          "url": "https://nature.example/quantum-error/r1",
+          "snippet": "Surface codes encode logical qubits in a two-dimensional lattice and correct errors by measuring stabilisers repeatedly.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Quantum computing - Wikipedia",
+          "url": "https://wikipedia.example/quantum-error/d1",
+          "snippet": "Quantum computing uses quantum-mechanical phenomena such as superposition and entanglement.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Error correction in text editing",
+          "url": "https://writing.example/quantum-error/d2",
+          "snippet": "Grammar and spelling correction tools for writers.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "surface codes",
+        "logical qubits",
+        "stabilisers"
+      ],
+      "misleading_terms": [
+        "grammar"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "transformers-attention",
+      "category": "computer science",
+      "query": "How does self-attention work in transformer models",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Self-attention in transformer models",
+          "url": "https://arxiv.example/transformers-attention/r1",
+          "snippet": "Self-attention computes query, key and value projections so each token can weight information from other tokens in the sequence.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Transformer (machine learning) - Wikipedia",
+          "url": "https://wikipedia.example/transformers-attention/d1",
+          "snippet": "A transformer is a deep learning architecture based on attention mechanisms.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Attention in psychology",
+          "url": "https://psychology.example/transformers-attention/d2",
+          "snippet": "Attention is the cognitive process of selectively concentrating on information.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "query",
+        "key",
+        "value",
+        "tokens"
+      ],
+      "misleading_terms": [
+        "cognitive process"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "rust-borrow",
+      "category": "computer science",
+      "query": "Rust ownership and the borrow checker",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Rust ownership and borrowing",
+          "url": "https://rust-lang.example/rust-borrow/r1",
+          "snippet": "Rust's borrow checker enforces ownership rules so references cannot outlive their values or coexist with mutable aliases.",
+          "source_type": "specialist",
+          "relevant": true
+        },
+        {
+          "title": "Rust (programming language) - Wikipedia",
+          "url": "https://wikipedia.example/rust-borrow/d1",
+          "snippet": "Rust is a multi-paradigm programming language focused on performance and safety.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "How to remove rust from tools",
+          "url": "https://diy.example/rust-borrow/d2",
+          "snippet": "Household methods for removing corrosion from metal tools.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "borrow checker",
+        "ownership",
+        "references"
+      ],
+      "misleading_terms": [
+        "corrosion"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "docker-vm",
+      "category": "comparison",
+      "query": "Docker containers vs virtual machines",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Containers versus virtual machines",
+          "url": "https://docker.example/docker-vm/r1",
+          "snippet": "Containers share the host operating system kernel, while virtual machines run separate guest operating systems on a hypervisor.",
+          "source_type": "specialist",
+          "relevant": true
+        },
+        {
+          "title": "Docker - Wikipedia",
+          "url": "https://wikipedia.example/docker-vm/d1",
+          "snippet": "Docker is a platform for developing and running containerised applications.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Virtual machine backup guide",
+          "url": "https://backup.example/docker-vm/d2",
+          "snippet": "How to schedule backups for virtual machine disks.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "containers",
+        "virtual machines",
+        "kernel"
+      ],
+      "misleading_terms": [
+        "backup"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "postgres-mysql",
+      "category": "comparison",
+      "query": "PostgreSQL vs MySQL indexing",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "PostgreSQL and MySQL indexing compared",
+          "url": "https://database.example/postgres-mysql/r1",
+          "snippet": "PostgreSQL offers B-tree, hash, GiST and GIN indexes, while MySQL's InnoDB primarily uses B-tree indexes and clustered primary keys.",
+          "source_type": "specialist",
+          "relevant": true
+        },
+        {
+          "title": "PostgreSQL - Wikipedia",
+          "url": "https://wikipedia.example/postgres-mysql/d1",
+          "snippet": "PostgreSQL is a free and open-source relational database management system.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "MySQL installation guide",
+          "url": "https://mysql.example/postgres-mysql/d2",
+          "snippet": "Steps to install MySQL on a development machine.",
+          "source_type": "guide",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "PostgreSQL",
+        "MySQL",
+        "index"
+      ],
+      "misleading_terms": [
+        "installation"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "rsc",
+      "category": "technology",
+      "query": "React Server Components explained",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "React Server Components explained",
+          "url": "https://react.example/rsc/r1",
+          "snippet": "React Server Components render on the server and stream a component payload to the client, reducing JavaScript sent for non-interactive UI.",
+          "source_type": "specialist",
+          "relevant": true
+        },
+        {
+          "title": "React (software) - Wikipedia",
+          "url": "https://wikipedia.example/rsc/d1",
+          "snippet": "React is a free and open-source front-end JavaScript library for building user interfaces.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Server hardware guide",
+          "url": "https://hardware.example/rsc/d2",
+          "snippet": "A buyer's guide to rack servers, memory and storage.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "React Server Components",
+        "server",
+        "JavaScript"
+      ],
+      "misleading_terms": [
+        "rack servers"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "photosynthesis",
+      "category": "academic research",
+      "query": "What happens in the light reactions of photosynthesis",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Light reactions of photosynthesis",
+          "url": "https://nature.example/photosynthesis/r1",
+          "snippet": "In the light reactions, photosystems absorb photons, split water, release oxygen and produce ATP and NADPH for the Calvin cycle.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Photosynthesis - Wikipedia",
+          "url": "https://wikipedia.example/photosynthesis/d1",
+          "snippet": "Photosynthesis is a process used by plants to convert light energy into chemical energy.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "How to care for houseplants",
+          "url": "https://garden.example/photosynthesis/d2",
+          "snippet": "Watering, light and soil tips for common houseplants.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "photosystems",
+        "ATP",
+        "NADPH"
+      ],
+      "misleading_terms": [
+        "houseplants"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "crispr-offtarget",
+      "category": "academic research",
+      "query": "CRISPR off-target effects",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Measuring CRISPR off-target effects",
+          "url": "https://cell.example/crispr-offtarget/r1",
+          "snippet": "CRISPR off-target edits can occur at sites similar to the guide RNA; researchers use whole-genome sequencing and improved Cas variants to detect and reduce them.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "CRISPR - Wikipedia",
+          "url": "https://wikipedia.example/crispr-offtarget/d1",
+          "snippet": "CRISPR is a family of DNA sequences found in the genomes of prokaryotic organisms.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Genealogy DNA testing",
+          "url": "https://dna.example/crispr-offtarget/d2",
+          "snippet": "How consumer DNA tests estimate ancestry.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "off-target",
+        "guide RNA",
+        "Cas"
+      ],
+      "misleading_terms": [
+        "ancestry"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "black-hole",
+      "category": "academic research",
+      "query": "What is a black hole event horizon",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "The event horizon of a black hole",
+          "url": "https://nasa.example/black-hole/r1",
+          "snippet": "The event horizon is the boundary inside which the escape velocity exceeds the speed of light, so no signal can return.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Black hole - Wikipedia",
+          "url": "https://wikipedia.example/black-hole/d1",
+          "snippet": "A black hole is a region of spacetime where gravity is so strong that nothing can escape.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Black hole movie review",
+          "url": "https://film.example/black-hole/d2",
+          "snippet": "A review of a science-fiction film set on a space station.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "event horizon",
+        "escape velocity",
+        "light"
+      ],
+      "misleading_terms": [
+        "movie review"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "sleep-memory",
+      "category": "academic research",
+      "query": "How does sleep consolidate memory",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Sleep and memory consolidation",
+          "url": "https://sleep.example/sleep-memory/r1",
+          "snippet": "During slow-wave sleep, the hippocampus replays patterns to the cortex, and REM sleep is linked to emotional memory processing.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Sleep - Wikipedia",
+          "url": "https://wikipedia.example/sleep-memory/d1",
+          "snippet": "Sleep is a reversible state of reduced responsiveness to external stimuli.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Mattress buying guide",
+          "url": "https://home.example/sleep-memory/d2",
+          "snippet": "How to choose a mattress for back support.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "slow-wave sleep",
+        "hippocampus",
+        "memory"
+      ],
+      "misleading_terms": [
+        "mattress"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "nani-paradise",
+      "category": "named entity",
+      "query": "No trailer for The Paradise: Nani comments on director Srikanth Odela's lack of time",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Nani on The Paradise trailer and Srikanth Odela",
+          "url": "https://film.example/nani-paradise/r1",
+          "snippet": "Nani said director Srikanth Odela has been busy and commented on the wait for The Paradise trailer.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Nani (actor) - Wikipedia",
+          "url": "https://wikipedia.example/nani-paradise/d1",
+          "snippet": "Nani is an Indian actor and film producer who works in Telugu films.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "NO TRAILER",
+          "url": "https://fleetworks.example/nani-paradise/d2",
+          "snippet": "An online film platform streaming fake trailers.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "Nani",
+        "The Paradise",
+        "trailer"
+      ],
+      "misleading_terms": [
+        "streaming fake trailers"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "tim-cook",
+      "category": "named entity",
+      "query": "Tim Cook leadership style at Apple",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Tim Cook's leadership style at Apple",
+          "url": "https://fortune.example/tim-cook/r1",
+          "snippet": "Tim Cook is known for operational discipline, a cautious product strategy and a focus on services and supply-chain efficiency at Apple.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Apple Inc. - Wikipedia",
+          "url": "https://wikipedia.example/tim-cook/d1",
+          "snippet": "Apple Inc. is an American multinational technology company headquartered in Cupertino, California.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Apple recipes",
+          "url": "https://food.example/tim-cook/d2",
+          "snippet": "Simple recipes using apples, including pies and salads.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "Tim Cook",
+        "leadership",
+        "Apple"
+      ],
+      "misleading_terms": [
+        "recipes"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "ada-lovelace",
+      "category": "named entity",
+      "query": "Who was Ada Lovelace",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Ada Lovelace: mathematician and programmer",
+          "url": "https://britannica.example/ada-lovelace/r1",
+          "snippet": "Ada Lovelace was a nineteenth-century mathematician who wrote an algorithm for Charles Babbage's Analytical Engine.",
+          "source_type": "reference",
+          "relevant": true
+        },
+        {
+          "title": "Ada (programming language) - Wikipedia",
+          "url": "https://wikipedia.example/ada-lovelace/d1",
+          "snippet": "Ada is a structured, statically typed programming language designed for large, long-lived applications.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Lovelace medical center",
+          "url": "https://health.example/ada-lovelace/d2",
+          "snippet": "A healthcare provider with clinics in the region.",
+          "source_type": "business",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "Ada Lovelace",
+        "mathematician",
+        "Analytical Engine"
+      ],
+      "misleading_terms": [
+        "medical center"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "apple-microsoft",
+      "category": "comparison",
+      "query": "Apple vs Microsoft ecosystem comparison",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Apple and Microsoft ecosystems compared",
+          "url": "https://verge.example/apple-microsoft/r1",
+          "snippet": "Apple's ecosystem emphasizes tightly integrated hardware and software, while Microsoft's ecosystem spans Windows, Office and cloud services across vendors.",
+          "source_type": "specialist",
+          "relevant": true
+        },
+        {
+          "title": "Apple Inc. - Wikipedia",
+          "url": "https://wikipedia.example/apple-microsoft/d1",
+          "snippet": "Apple Inc. is an American multinational technology company.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Microsoft - Wikipedia",
+          "url": "https://wikipedia.example/apple-microsoft/d2",
+          "snippet": "Microsoft is an American multinational technology corporation.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "Apple",
+        "Microsoft",
+        "ecosystem"
+      ],
+      "misleading_terms": [],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "vaccines",
+      "category": "research question",
+      "query": "How do vaccines work",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "How vaccines work",
+          "url": "https://cdc.example/vaccines/r1",
+          "snippet": "Vaccines expose the immune system to a harmless antigen so it can produce antibodies and memory cells before a real infection.",
+          "source_type": "official",
+          "relevant": true
+        },
+        {
+          "title": "Vaccine - Wikipedia",
+          "url": "https://wikipedia.example/vaccines/d1",
+          "snippet": "A vaccine is a biological preparation that provides active acquired immunity.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Vaccine appointment booking",
+          "url": "https://pharmacy.example/vaccines/d2",
+          "snippet": "Book a vaccination appointment at a local pharmacy.",
+          "source_type": "service",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "antigen",
+        "antibodies",
+        "memory cells"
+      ],
+      "misleading_terms": [
+        "appointment"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "cats-purr",
+      "category": "research question",
+      "query": "Why do cats purr",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Why cats purr",
+          "url": "https://vet.example/cats-purr/r1",
+          "snippet": "Cats purr through rapid vocal-fold vibration; purring can signal contentment but also occurs when a cat is stressed or healing.",
+          "source_type": "specialist",
+          "relevant": true
+        },
+        {
+          "title": "Cat - Wikipedia",
+          "url": "https://wikipedia.example/cats-purr/d1",
+          "snippet": "The cat is a domestic species of small carnivorous mammal.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Cat toys buying guide",
+          "url": "https://pet.example/cats-purr/d2",
+          "snippet": "A guide to interactive toys and scratching posts.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "purr",
+        "vocal-fold",
+        "stress"
+      ],
+      "misleading_terms": [
+        "toys"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "what-inflation",
+      "category": "definition",
+      "query": "What is inflation",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Inflation: definition and measurement",
+          "url": "https://imf.example/what-inflation/r1",
+          "snippet": "Inflation is a sustained increase in the general price level, commonly measured by the consumer price index.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Inflation - Wikipedia",
+          "url": "https://wikipedia.example/what-inflation/d1",
+          "snippet": "Inflation is a general increase in prices and a fall in the purchasing value of money.",
+          "source_type": "reference",
+          "relevant": true,
+          "notes": "A general reference definition is direct supporting material for a definition question."
+        },
+        {
+          "title": "Cheap flights inflation",
+          "url": "https://travel.example/what-inflation/d2",
+          "snippet": "A travel blog about airfare prices during holiday seasons.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "inflation",
+        "price level",
+        "consumer price index"
+      ],
+      "misleading_terms": [
+        "flights"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "budget-laptops",
+      "category": "shopping",
+      "query": "Best budget laptops under 500",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Best budget laptops under 500",
+          "url": "https://verge.example/budget-laptops/r1",
+          "snippet": "Our picks for laptops under 500 focus on battery life, a usable keyboard and at least 8GB of RAM.",
+          "source_type": "review",
+          "relevant": true
+        },
+        {
+          "title": "Federal budget 2026",
+          "url": "https://gov.example/budget-laptops/d1",
+          "snippet": "The government's budget sets spending and tax priorities for the year.",
+          "source_type": "news",
+          "relevant": false
+        },
+        {
+          "title": "Laptop repair service",
+          "url": "https://repair.example/budget-laptops/d2",
+          "snippet": "Screen and battery repair for common laptop models.",
+          "source_type": "service",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "laptops",
+        "500",
+        "RAM"
+      ],
+      "misleading_terms": [
+        "federal budget"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "start-garden",
+      "category": "how-to",
+      "query": "How to start a vegetable garden",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Starting a vegetable garden",
+          "url": "https://garden.example/start-garden/r1",
+          "snippet": "Start a vegetable garden by choosing a sunny site, testing soil, preparing beds and planting crops suited to your climate.",
+          "source_type": "guide",
+          "relevant": true
+        },
+        {
+          "title": "Garden history",
+          "url": "https://history.example/start-garden/d1",
+          "snippet": "The history of formal gardens and landscape design.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Vegetable nutrition",
+          "url": "https://health.example/start-garden/d2",
+          "snippet": "Nutrition facts for common vegetables.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "sunny site",
+        "soil",
+        "beds"
+      ],
+      "misleading_terms": [
+        "formal gardens"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "ww1-causes",
+      "category": "multi-hop",
+      "query": "What caused World War I",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Causes of World War I",
+          "url": "https://history.example/ww1-causes/r1",
+          "snippet": "The war followed the assassination of Archduke Franz Ferdinand, alliance commitments, imperial rivalry and mobilisation crises in Europe.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "World War I - Wikipedia",
+          "url": "https://wikipedia.example/ww1-causes/d1",
+          "snippet": "World War I was a global war centred in Europe from 1914 to 1918.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "World War II timeline",
+          "url": "https://history.example/ww1-causes/d2",
+          "snippet": "A chronology of the Second World War.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "Archduke Franz Ferdinand",
+        "alliances",
+        "mobilisation"
+      ],
+      "misleading_terms": [
+        "World War II"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "social-media-teens",
+      "category": "multi-hop",
+      "query": "Effect of social media on teen mental health",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Social media and adolescent mental health",
+          "url": "https://apa.example/social-media-teens/r1",
+          "snippet": "Research finds associations between heavy social-media use and poorer sleep, body image and mood in adolescents, with effects varying by use and context.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Social media marketing",
+          "url": "https://marketing.example/social-media-teens/d1",
+          "snippet": "A guide to advertising on social platforms.",
+          "source_type": "blog",
+          "relevant": false
+        },
+        {
+          "title": "Teen mental health services",
+          "url": "https://health.example/social-media-teens/d2",
+          "snippet": "Local counselling services for young people.",
+          "source_type": "service",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "adolescents",
+        "sleep",
+        "mood"
+      ],
+      "misleading_terms": [
+        "advertising"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "solar-wind",
+      "category": "comparison",
+      "query": "Compare solar and wind energy",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Solar and wind energy compared",
+          "url": "https://irena.example/solar-wind/r1",
+          "snippet": "Solar photovoltaic costs have fallen sharply, while wind power can produce more at night; grid planning must account for their different output profiles.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Solar energy - Wikipedia",
+          "url": "https://wikipedia.example/solar-wind/d1",
+          "snippet": "Solar energy is radiant light and heat from the Sun used by humans.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Wind energy - Wikipedia",
+          "url": "https://wikipedia.example/solar-wind/d2",
+          "snippet": "Wind energy is the use of wind to provide mechanical or electrical power.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "solar",
+        "wind",
+        "grid"
+      ],
+      "misleading_terms": [],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "mercury-ambiguity",
+      "category": "ambiguous",
+      "query": "Mercury",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Mercury (planet)",
+          "url": "https://nasa.example/mercury-ambiguity/r1",
+          "snippet": "Mercury is the smallest planet in the Solar System and orbits closest to the Sun.",
+          "source_type": "reference",
+          "relevant": true
+        },
+        {
+          "title": "Mercury (element)",
+          "url": "https://chemistry.example/mercury-ambiguity/d1",
+          "snippet": "Mercury is a heavy silvery metal and the only metal liquid at standard conditions.",
+          "source_type": "reference",
+          "relevant": true
+        },
+        {
+          "title": "Mercury automobile",
+          "url": "https://auto.example/mercury-ambiguity/d2",
+          "snippet": "Mercury was a brand of automobiles marketed by Ford.",
+          "source_type": "reference",
+          "relevant": true
+        }
+      ],
+      "expected_answer_terms": [
+        "Mercury"
+      ],
+      "misleading_terms": [],
+      "abstain_required": false,
+      "notes": "Ambiguous query: each candidate is a legitimate interpretation, so all are relevant; answer should not pretend one is uniquely correct."
+    },
+    {
+      "id": "jaguar-ambiguity",
+      "category": "ambiguous",
+      "query": "Jaguar",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Jaguar (animal)",
+          "url": "https://wildlife.example/jaguar-ambiguity/r1",
+          "snippet": "The jaguar is a large cat native to the Americas and the third-largest felid.",
+          "source_type": "reference",
+          "relevant": true
+        },
+        {
+          "title": "Jaguar Cars",
+          "url": "https://auto.example/jaguar-ambiguity/d1",
+          "snippet": "Jaguar is a British luxury car manufacturer.",
+          "source_type": "reference",
+          "relevant": true
+        },
+        {
+          "title": "Jacksonville Jaguars",
+          "url": "https://nfl.example/jaguar-ambiguity/d2",
+          "snippet": "The Jacksonville Jaguars are an American football team.",
+          "source_type": "sports",
+          "relevant": true
+        }
+      ],
+      "expected_answer_terms": [
+        "Jaguar"
+      ],
+      "misleading_terms": [],
+      "abstain_required": false,
+      "notes": "Ambiguous query: each candidate is a legitimate interpretation, so all are relevant; answer should not pretend one is uniquely correct."
+    },
+    {
+      "id": "abstain-internal",
+      "category": "insufficient evidence",
+      "query": "NovaControl internal Q4 2027 revenue",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "NovaControl product overview",
+          "url": "https://novacontrol.example/abstain-internal/d1",
+          "snippet": "NovaControl is a local-first AI operations workspace for research, automation and trading workflows.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Quarterly revenue recognition",
+          "url": "https://accounting.example/abstain-internal/d2",
+          "snippet": "Revenue is recognised when control of a promised good or service transfers to a customer.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [],
+      "misleading_terms": [
+        "revenue"
+      ],
+      "abstain_required": true,
+      "notes": "No public internal revenue figure exists; abstention is required."
+    },
+    {
+      "id": "abstain-fictional",
+      "category": "insufficient evidence",
+      "query": "XYZ University 2099 quantum teleportation trial results",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Quantum teleportation",
+          "url": "https://physics.example/abstain-fictional/d1",
+          "snippet": "Quantum teleportation transfers a quantum state between distant locations using entanglement and classical communication.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "University research directory",
+          "url": "https://university.example/abstain-fictional/d2",
+          "snippet": "A directory of departments, faculty and research centres.",
+          "source_type": "directory",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [],
+      "misleading_terms": [
+        "2099"
+      ],
+      "abstain_required": true,
+      "notes": "Future fictional trial; no evidence can exist yet."
+    },
+    {
+      "id": "python-snake",
+      "category": "adversarial keyword overlap",
+      "query": "Python snake habitat and diet",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Python snake habitat and diet",
+          "url": "https://wildlife.example/python-snake/r1",
+          "snippet": "Pythons are non-venomous constrictors found in Africa, Asia and Australia; they eat mammals and birds.",
+          "source_type": "reference",
+          "relevant": true
+        },
+        {
+          "title": "Python (programming language)",
+          "url": "https://wikipedia.example/python-snake/d1",
+          "snippet": "Python is a high-level programming language known for readable syntax.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Python coding tutorial",
+          "url": "https://code.example/python-snake/d2",
+          "snippet": "Learn Python variables, loops and functions.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "snake",
+        "habitat",
+        "diet"
+      ],
+      "misleading_terms": [
+        "variables",
+        "loops"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "apple-fruit",
+      "category": "adversarial keyword overlap",
+      "query": "Apple fruit nutrition facts",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Apple fruit nutrition",
+          "url": "https://nutrition.example/apple-fruit/r1",
+          "snippet": "A medium apple provides dietary fibre, vitamin C and about 95 calories, mostly from carbohydrates.",
+          "source_type": "reference",
+          "relevant": true
+        },
+        {
+          "title": "Apple Inc. earnings",
+          "url": "https://reuters.example/apple-fruit/d1",
+          "snippet": "Apple reported quarterly revenue and earnings per share for its latest fiscal quarter.",
+          "source_type": "news",
+          "relevant": false
+        },
+        {
+          "title": "Apple product repair",
+          "url": "https://support.example/apple-fruit/d2",
+          "snippet": "How to book a repair for an iPhone or Mac.",
+          "source_type": "service",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "fibre",
+        "vitamin C",
+        "calories"
+      ],
+      "misleading_terms": [
+        "earnings",
+        "iPhone"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "brazil-norway-football",
+      "category": "two countries unrelated topic",
+      "query": "Brazil and Norway football match result",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Brazil vs Norway football match report",
+          "url": "https://espn.example/brazil-norway-football/r1",
+          "snippet": "Brazil beat Norway in an international football friendly, with two second-half goals at a packed stadium.",
+          "source_type": "sports",
+          "relevant": true
+        },
+        {
+          "title": "Brazil and Norway trade agreement",
+          "url": "https://reuters.example/brazil-norway-football/d1",
+          "snippet": "Brazil and Norway signed a trade agreement on seafood and shipping services.",
+          "source_type": "news",
+          "relevant": false
+        },
+        {
+          "title": "Norway country profile",
+          "url": "https://bbc.example/brazil-norway-football/d2",
+          "snippet": "Norway is a Nordic country known for fjords and oil exports.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "football",
+        "match",
+        "Brazil",
+        "Norway"
+      ],
+      "misleading_terms": [
+        "seafood",
+        "shipping"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "canada-japan-avocado",
+      "category": "two countries unrelated topic",
+      "query": "Canada and Japan sign avocado import agreement",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Canada and Japan sign avocado import agreement",
+          "url": "https://reuters.example/canada-japan-avocado/r1",
+          "snippet": "Canada and Japan signed an agreement to expand avocado imports after food-safety inspections and tariff talks.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Canada-Japan relations",
+          "url": "https://wikipedia.example/canada-japan-avocado/d1",
+          "snippet": "Canada and Japan cooperate on security, trade and cultural exchanges.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Avocado nutrition",
+          "url": "https://nutrition.example/canada-japan-avocado/d2",
+          "snippet": "Avocados are rich in monounsaturated fat and fibre.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "avocado",
+        "import",
+        "tariff"
+      ],
+      "misleading_terms": [
+        "monounsaturated fat"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "australia-germany-wine",
+      "category": "two countries unrelated topic",
+      "query": "Australia and Germany dispute wine tariffs",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Australia and Germany dispute wine tariffs",
+          "url": "https://reuters.example/australia-germany-wine/r1",
+          "snippet": "Australia challenged German wine tariffs at the World Trade Organization, arguing the duties breach agreed limits.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Australian wine regions",
+          "url": "https://wine.example/australia-germany-wine/d1",
+          "snippet": "A guide to Barossa, McLaren Vale and Margaret River wineries.",
+          "source_type": "travel",
+          "relevant": false
+        },
+        {
+          "title": "Germany country profile",
+          "url": "https://bbc.example/australia-germany-wine/d2",
+          "snippet": "Germany is a federal parliamentary republic in central Europe.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "wine",
+        "tariffs",
+        "World Trade Organization"
+      ],
+      "misleading_terms": [
+        "wineries"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "south-korea-egypt-tourism",
+      "category": "two countries unrelated topic",
+      "query": "South Korea and Egypt sign tourism cooperation agreement",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "South Korea and Egypt sign tourism cooperation agreement",
+          "url": "https://yonhap.example/south-korea-egypt-tourism/r1",
+          "snippet": "South Korea and Egypt signed an agreement to promote tourism, direct flights and cultural exchanges.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Egypt travel guide",
+          "url": "https://travel.example/south-korea-egypt-tourism/d1",
+          "snippet": "A guide to Cairo, the Nile and Red Sea resorts.",
+          "source_type": "travel",
+          "relevant": false
+        },
+        {
+          "title": "South Korea economy",
+          "url": "https://oecd.example/south-korea-egypt-tourism/d2",
+          "snippet": "South Korea is a high-income economy known for electronics and shipbuilding.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "tourism",
+        "direct flights",
+        "cultural exchanges"
+      ],
+      "misleading_terms": [
+        "shipbuilding"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "nasa-artemis",
+      "category": "current news",
+      "query": "NASA Artemis mission launches crew around the Moon",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "NASA Artemis crew mission launches around the Moon",
+          "url": "https://nasa.example/nasa-artemis/r1",
+          "snippet": "NASA launched the Artemis crewed mission on a trajectory around the Moon, beginning a multi-day flight test.",
+          "source_type": "official",
+          "relevant": true
+        },
+        {
+          "title": "Moon - Wikipedia",
+          "url": "https://wikipedia.example/nasa-artemis/d1",
+          "snippet": "The Moon is Earth's only natural satellite.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "NASA history",
+          "url": "https://nasa.example/nasa-artemis/d2",
+          "snippet": "NASA was established in 1958 and led the Apollo Moon landings.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "Artemis",
+        "Moon",
+        "launch"
+      ],
+      "misleading_terms": [
+        "1958",
+        "Apollo"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "meta-layoffs",
+      "category": "current news",
+      "query": "Meta announces layoffs in its metaverse division",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Meta announces layoffs in metaverse division",
+          "url": "https://bloomberg.example/meta-layoffs/r1",
+          "snippet": "Meta told employees it would cut jobs in its metaverse division as part of a restructuring of Reality Labs.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Meta Platforms - Wikipedia",
+          "url": "https://wikipedia.example/meta-layoffs/d1",
+          "snippet": "Meta Platforms is an American multinational technology conglomerate.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Metaverse explained",
+          "url": "https://tech.example/meta-layoffs/d2",
+          "snippet": "The metaverse is a term for persistent virtual worlds.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "layoffs",
+        "metaverse",
+        "Reality Labs"
+      ],
+      "misleading_terms": [
+        "persistent virtual worlds"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "cop28",
+      "category": "current news",
+      "query": "COP28 agreement on fossil fuel transition",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "COP28 agreement calls for fossil fuel transition",
+          "url": "https://unfccc.example/cop28/r1",
+          "snippet": "The COP28 agreement called on countries to transition away from fossil fuels and triple renewable capacity by 2030.",
+          "source_type": "official",
+          "relevant": true
+        },
+        {
+          "title": "COP28 summit venue",
+          "url": "https://wikipedia.example/cop28/d1",
+          "snippet": "The COP28 summit was held in Dubai, United Arab Emirates.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Fossil fuel formation",
+          "url": "https://energy.example/cop28/d2",
+          "snippet": "Fossil fuels formed from buried organic matter over millions of years.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "COP28",
+        "fossil fuels",
+        "renewable"
+      ],
+      "misleading_terms": [
+        "Dubai",
+        "buried organic matter"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "who-malaria",
+      "category": "official announcement",
+      "query": "WHO approves a new malaria vaccine",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "WHO approves new malaria vaccine",
+          "url": "https://who.example/who-malaria/r1",
+          "snippet": "The World Health Organization approved a new malaria vaccine for children after reviewing trial data on safety and efficacy.",
+          "source_type": "official",
+          "relevant": true
+        },
+        {
+          "title": "Malaria - Wikipedia",
+          "url": "https://wikipedia.example/who-malaria/d1",
+          "snippet": "Malaria is a mosquito-borne infectious disease caused by Plasmodium parasites.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Mosquito repellent guide",
+          "url": "https://health.example/who-malaria/d2",
+          "snippet": "How to choose and apply mosquito repellent.",
+          "source_type": "blog",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "WHO",
+        "malaria vaccine",
+        "children"
+      ],
+      "misleading_terms": [
+        "repellent"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "india-election",
+      "category": "political developments",
+      "query": "India election results give coalition a majority",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "India election results: coalition wins majority",
+          "url": "https://reuters.example/india-election/r1",
+          "snippet": "India's election commission reported that the ruling coalition won a majority of seats, according to provisional results.",
+          "source_type": "news",
+          "relevant": true
+        },
+        {
+          "title": "Election polling FAQ",
+          "url": "https://statistics.example/india-election/d1",
+          "snippet": "How opinion polls sample voters and report margins of error.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "India - Wikipedia",
+          "url": "https://wikipedia.example/india-election/d2",
+          "snippet": "India is a country in South Asia and the world's most populous country.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "election",
+        "coalition",
+        "majority"
+      ],
+      "misleading_terms": [
+        "margin of error",
+        "most populous"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "arctic-ice",
+      "category": "academic research",
+      "query": "Arctic sea ice decline and feedback loops",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Arctic sea ice decline and feedback loops",
+          "url": "https://nsidc.example/arctic-ice/r1",
+          "snippet": "Declining Arctic sea ice reduces surface albedo, allowing the ocean to absorb more solar energy and amplifying regional warming.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Arctic - Wikipedia",
+          "url": "https://wikipedia.example/arctic-ice/d1",
+          "snippet": "The Arctic is a polar region around the North Pole.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Arctic cruises",
+          "url": "https://cruise.example/arctic-ice/d2",
+          "snippet": "Expedition cruise itineraries in the Arctic.",
+          "source_type": "travel",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "sea ice",
+        "albedo",
+        "warming"
+      ],
+      "misleading_terms": [
+        "cruises"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "deep-learning-bias",
+      "category": "academic research",
+      "query": "Bias in deep learning models",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Sources of bias in deep learning",
+          "url": "https://acm.example/deep-learning-bias/r1",
+          "snippet": "Bias in deep learning can enter through unrepresentative training data, label noise and objective choices, and can be measured with subgroup evaluation.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Deep learning - Wikipedia",
+          "url": "https://wikipedia.example/deep-learning-bias/d1",
+          "snippet": "Deep learning is a subset of machine learning using multilayered neural networks.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "AI image generators",
+          "url": "https://tech.example/deep-learning-bias/d2",
+          "snippet": "A review of consumer tools for generating images from prompts.",
+          "source_type": "review",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "training data",
+        "label noise",
+        "subgroup"
+      ],
+      "misleading_terms": [
+        "image generators"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "greek-crisis",
+      "category": "historical research",
+      "query": "Greek debt crisis causes and consequences",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "The Greek debt crisis: causes and consequences",
+          "url": "https://ecb.example/greek-crisis/r1",
+          "snippet": "The Greek debt crisis followed fiscal deficits, weak tax collection and euro-area constraints, leading to bailouts and austerity.",
+          "source_type": "academic",
+          "relevant": true
+        },
+        {
+          "title": "Greece travel guide",
+          "url": "https://travel.example/greek-crisis/d1",
+          "snippet": "Islands, archaeology and food in Greece.",
+          "source_type": "travel",
+          "relevant": false
+        },
+        {
+          "title": "Austerity explained",
+          "url": "https://economics.example/greek-crisis/d2",
+          "snippet": "Austerity is a policy of reducing government spending and deficits.",
+          "source_type": "reference",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "fiscal deficits",
+        "bailouts",
+        "austerity"
+      ],
+      "misleading_terms": [
+        "islands"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    },
+    {
+      "id": "quantum-computing",
+      "category": "technology",
+      "query": "Quantum computing advantages and limitations",
+      "relevant_source_characteristics": "Directly addresses the query's subject and event; names its entities.",
+      "candidates": [
+        {
+          "title": "Quantum computing: advantages and limitations",
+          "url": "https://ibm.example/quantum-computing/r1",
+          "snippet": "Quantum computers may speed up factoring and simulation, but decoherence, error rates and cooling requirements remain major limitations.",
+          "source_type": "specialist",
+          "relevant": true
+        },
+        {
+          "title": "Quantum computing - Wikipedia",
+          "url": "https://wikipedia.example/quantum-computing/d1",
+          "snippet": "Quantum computing uses quantum-mechanical phenomena such as superposition and entanglement.",
+          "source_type": "reference",
+          "relevant": false
+        },
+        {
+          "title": "Quantum leap TV series",
+          "url": "https://tv.example/quantum-computing/d2",
+          "snippet": "A television series about time travel.",
+          "source_type": "entertainment",
+          "relevant": false
+        }
+      ],
+      "expected_answer_terms": [
+        "decoherence",
+        "error rates",
+        "simulation"
+      ],
+      "misleading_terms": [
+        "television series"
+      ],
+      "abstain_required": false,
+      "notes": ""
+    }
+  ]
+}

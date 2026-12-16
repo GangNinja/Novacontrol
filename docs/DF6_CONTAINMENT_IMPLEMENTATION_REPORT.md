@@ -193,3 +193,41 @@ Until then:
 * interactive keyboard profile: **BEST_EFFORT**;
 * DF-6: **PARTIAL**;
 * Group 1: **NOT CLOSED**.
+
+## Action-layer door for the UIA profile (2026-11-28)
+
+The live-verified transport was, until this pass, reachable only from tests: no
+`DesktopActionType` carried an element-scoped operation, so `containment: "uia"`
+could not be requested by a plan, a skill step, an agent action or a route, and
+`UiaOperation.SELECT`/`TOGGLE` had no caller anywhere.
+
+Added (`desktop/models.py`, `desktop/controller.py`):
+
+* `UIA_SET_VALUE`, `UIA_INVOKE`, `UIA_SELECT`, `UIA_TOGGLE` action types.
+* `LocalDesktopRunner._uia_action(operation, target, text="")` — availability
+  check, `UiaTarget` from the action parameters (`window_handle`/`window_pid`
+  plus `automation_id`/`element_name`/`control_type`), one adapter call, and a
+  `containment: uia` / `guaranteed: true` / `keyboard_events: 0` payload whose
+  `destination_identity` is the resolved element's window and pid.
+* `UiaContainmentError`, carrying the refusal record so a refusal stays evidence.
+
+No fallback exists on this path. A target with no window identity, an
+unavailable backend, and a control that is stale, ambiguous, disabled, owned by
+another process or missing the required pattern all raise; the tests assert the
+simulated transport recorded nothing (`backend.ledger.events == []`). This keeps
+the profile's own rule — unsupported controls are reported by name, never typed
+into — intact at the new entry point.
+
+Tests: `tests/test_df6_dispatch_ledger.py::UiaActionTests` (five tests, subtests
+per operation). `containment: "uia"` is now requestable by any `DesktopAction`
+producer; selecting *which* control from natural language or a UI remains
+outstanding, and the isolated-session profile is unchanged and still BLOCKED.
+
+## UIA call bound: a hung provider is a refusal, not a hang (2026-11-28)
+
+A hung UI Automation provider could block a request forever: `uia.py` had one concurrency construct (`asyncio.to_thread`) and **no timeout**, so an unresponsive target application parked the worker thread and the awaiting caller, leaking a thread per retry. Now `UIA_CALL_TIMEOUT_SECONDS = 10.0`, injectable via `UiaAdapter(timeout_seconds=...)`, with a new `UiaRefusal.TIMED_OUT`. The refusal says plainly that the worker thread is **abandoned, not killed** (a blocking COM call cannot be cancelled), and nothing is retried through the keyboard. Pinned by `test_a_hung_provider_refuses_instead_of_hanging_the_request`.
+
+This belongs to DF-6, not to a new feature: an operation with no upper bound cannot
+be called fail-closed, and a frozen caller reads as success-adjacent to anyone
+watching the UI. Ten seconds is an order of magnitude above every measured call on
+this host, so it does not truncate real work.

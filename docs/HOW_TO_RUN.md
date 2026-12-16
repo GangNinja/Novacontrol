@@ -2,24 +2,15 @@
 
 This guide explains how to execute NovaControl through every completed phase.
 
-The project is currently working through:
+The project now includes the original 15-phase foundation, the staged build (Phases 1–39), NovaForge, the companion/isometric/orb UI extras, Explore remediation, and regression/remediation groups. See [STATUS.md](STATUS.md) for current verdicts and limits.
 
-- Phase 1: Project foundation
-- Phase 2: Core engine
-- Phase 3: Memory
-- Phase 4: Tool system
-- Phase 5: Agents
-- Phase 6: Planning
-- Phase 7: Desktop automation
-- Phase 8: Browser automation
-- Phase 9: Vision
-- Phase 10: Voice
-- Phase 11: GUI
-- Phase 12: API
-- Phase 13: Plugin marketplace
-- Phase 14: Performance optimization
-- Phase 15: Documentation and release readiness
-- Additional requested feature: Explore backend for online research, explanations, and videos
+Main surfaces included below:
+
+- Core desktop, browser, phone, vision, chat and Explore application with the web UI
+- Staged intelligence, memory, planning, operations, skills, plugins, automation, models and self-management
+- Phases 35–39 business validation, product pipeline, customer growth, finance and portfolio management
+- NovaForge game workspace, observation/control/verification phases, and Extra 1/2/4 UI work
+- Explore backend for online research, explanations and videos (current status: PARTIAL — not closed)
 
 ## 1. Open The Project
 
@@ -55,14 +46,14 @@ $env:PYTHONPATH='src'
 ## 4. Verify The Completed Work
 
 ```powershell
-python -m unittest discover -s tests
+$env:PYTHONPATH='src'
+python -m pytest tests/ -q
+python scripts/generate_api_reference.py --check
+python -m mypy src
+python -m mypy src --platform win32
 ```
 
-Expected result:
-
-```text
-OK
-```
+The full pytest suite is large and is normally run in non-overlapping file batches. Latest recorded totals and current verdicts are in [STATUS.md](STATUS.md); the API reference check currently reports **667 routes** in sync.
 
 ## 5. Check NovaControl Status
 
@@ -286,4 +277,4 @@ Expected response:
 
 ## What Comes Next
 
-Next work should focus on real external adapters, packaging, and deeper UI polish.
+See [STATUS.md](STATUS.md) for the current open gates: Group 1 is NOT CLOSED (hardware/environment rows and isolated session transport), Group 3 is NOT PASS (Package A PARTIAL), Explore Phase 2 is PARTIAL, and Phase 39 has stated limits. Packaging and additional external adapters remain open. No report alone authorizes a commit, push or deployment.

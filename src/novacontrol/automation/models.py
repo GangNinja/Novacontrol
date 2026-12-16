@@ -252,6 +252,10 @@ class AutomationTask:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     last_outcome: str = ""
     runs: tuple[AutomationRun, ...] = ()
+    #: Policy A (operator-approved 2026-12-04): every automatic schedule change,
+    #: with the interval it replaced, the reason, the evidence and when it
+    #: happened — the record a rollback reads. Bounded by the engine.
+    schedule_history: tuple[Mapping[str, Any], ...] = ()
     metadata: Mapping[str, Any] = field(default_factory=dict)
     id: str = field(default_factory=lambda: uuid4().hex)
 
@@ -298,6 +302,7 @@ class AutomationTask:
             "last_outcome": self.last_outcome,
             "runs": [run.to_dict() for run in self.runs],
             "metadata": dict(self.metadata),
+            "schedule_history": [dict(item) for item in self.schedule_history],
         }
 
     @classmethod
@@ -333,6 +338,11 @@ class AutomationTask:
             ),
             last_outcome=str(payload.get("last_outcome", "")),
             runs=tuple(AutomationRun.from_dict(item) for item in payload.get("runs", ())),
+            schedule_history=tuple(
+                dict(item)
+                for item in payload.get("schedule_history", ())
+                if isinstance(item, Mapping)
+            ),
             metadata=dict(payload.get("metadata", {})),
             id=str(payload["id"]),
         )

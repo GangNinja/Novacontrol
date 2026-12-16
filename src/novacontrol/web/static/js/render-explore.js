@@ -110,7 +110,9 @@ function renderVerification(target, verification) {
   section.appendChild(el("h3", "", "Verification"));
   const confidence = verification.confidence || "unknown";
   const row = el("div", "pill-row");
-  row.appendChild(el("span", `pill ${confidence === "medium" ? "ok" : "warn"}`, `Confidence: ${label(confidence)}`));
+      // Medium is the highest confidence Explore can support from cross-domain
+    // evidence; anything weaker must not look like a healthy green result.
+    row.appendChild(el("span", `pill ${confidence === "medium" ? "ok" : "warn"}`, `Confidence: ${label(confidence)}`));
   row.appendChild(el("span", "pill", `${verification.source_count || 0} sources`));
   row.appendChild(el("span", "pill", `${verification.independent_domains?.length || 0} domains`));
   section.appendChild(row);
@@ -252,6 +254,8 @@ function railCard(item, type, description) {
     image.loading = "lazy";
     card.appendChild(image);
   }
+  const provenance = [item.source_class, item.published_at].filter(Boolean).join(" · ");
+  if (provenance) card.appendChild(el("span", "rail-meta", provenance));
   if (description) card.appendChild(el("p", "", description));
   return card;
 }

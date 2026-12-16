@@ -135,6 +135,7 @@ class ApprovalKind(StrEnum):
     PLAN = "plan"
     RELEASE = "release"
     LAUNCH = "launch"
+    SENSITIVE_TASK = "sensitive_task"
 
 
 RELEASE_TARGETS = ("local", "desktop", "web", "api", "container")

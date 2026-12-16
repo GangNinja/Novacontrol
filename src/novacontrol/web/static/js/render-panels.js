@@ -187,21 +187,184 @@ function renderGeneralAiPage(target, { query, summary, route, payload }) {
 
 /* ── Approval Banner (shared by command + workflow) ────────── */
 
-function approvalBanner(approval, doneTitle, doneText) {
-  const banner = el("div", `approval-banner ${approval.approved ? "approved" : "pending"}`);
-  banner.appendChild(el("strong", "", approval.approved ? doneTitle : "Approval needed"));
+function approvalBanner(approval, doneTitle, doneText, tone) {
+  // `tone` is the EXECUTION's verdict ("ok" | "warn" | "err"), never a guess
+  // from the token: a consumed approval whose action failed is amber or red,
+  // not green. Only a fully successful execution earns the "approved" skin.
+  const executed = Boolean(approval && approval.approved);
+  const skin = !executed
+    ? "pending"
+    : tone === "ok"
+      ? "approved"
+      : tone === "err"
+        ? "failed"
+        : "pending";
+  const banner = el("div", `approval-banner ${skin}`);
+  banner.appendChild(el("strong", "", executed ? doneTitle : "Approval needed"));
   // Once executed, drop the pre-approval caution text — it reads as if nothing ran yet.
-  banner.appendChild(el("span", "", approval.approved ? doneText : (approval.message || "")));
+  banner.appendChild(el("span", "", executed ? doneText : (approval.message || "")));
   return banner;
 }
 
+/* ── Execution status: ONE authority for the banner and the summary ────────
+
+A token proves the operator authorized the plan. What actually happened is the
+per-action result list and nothing else, so both the banner and the summary line
+read this function: a consumed approval whose action failed can never render
+"all planned actions completed", and a read-only discovery is reported as an
+inspection, never as a completed desktop action. */
+function executionStatus(data) {
+  if (!data || !data.approval || !data.approval.approved) return null; // plan stage
+  const results = Array.isArray(data.execution_results) ? data.execution_results : [];
+  const planned = new Map((((data.workflow || {}).actions) || []).map((item) => [item.id, item]));
+  const total = results.length;
+  if (total === 0) {
+    return {
+      tone: "warn",
+      title: "Approved — nothing was dispatched",
+      detail: "The approval was consumed, but the workflow carried no action to run.",
+      summary: "No action was dispatched.",
+      // Nothing ran, so the server has no outcome to describe: state it plainly.
+      serverSummary: false,
+    };
+  }
+  const completed = results.filter((item) => item.status === "completed").length;
+  const denied = results.filter((item) => item.status === "denied").length;
+  const didNotRun = total - completed;
+  const inspections = results.filter((item) => (planned.get(item.action_id) || {}).type === "uia_discover");
+  // Discovery is an INSPECTION: it locates one control or refuses, and either
+  // way it activated nothing — so it is never phrased as a completed action.
+  if (inspections.length === total) {
+    const discovery = (results[0].output || {}).discovery || {};
+    const outcome = discovery.outcome || (completed === total ? "unique_match" : "");
+    const element = (discovery.chosen || {}).element || {};
+    if (completed === total && outcome === "unique_match") {
+      const typed = element.name
+        ? `'${element.name}'${element.control_type ? ` (${element.control_type})` : ""}`
+        : "the requested control";
+      return {
+        tone: "ok",
+        title: "Inspection complete — nothing was activated",
+        detail: `Located ${typed}. Discovery is read-only: no keyboard, mouse or pattern action was performed.`,
+        summary: "Discovery completed: unique match. Nothing was activated.",
+        // The server words this as "Executed 1/1 action(s) successfully.", which
+        // would read as a completed desktop action: discovery must say otherwise.
+        serverSummary: false,
+      };
+    }
+    return {
+      tone: "err",
+      title: "Inspection refused — nothing was activated",
+      detail: `${outcome ? `${label(String(outcome).replace(/_/g, " "))}: ` : ""}${discovery.detail || results[0].error || "Discovery did not resolve one control."}`,
+      summary: `Discovery completed: ${String(outcome || "no result").replace(/_/g, " ")}. Nothing was activated.`,
+      serverSummary: false,
+    };
+  }
+  if (completed === total) {
+    return {
+      tone: "ok",
+      title: "Completed successfully",
+      detail: `Approved and executed: all ${total} required action(s) completed.`,
+      summary: `Executed ${completed}/${total} action(s) successfully.`,
+      // The server's own summary can carry the answer itself (a browser search
+      // composes "Top 6 web results: …" there), so keep it when it has one.
+      serverSummary: true,
+    };
+  }
+  if (completed > 0) {
+    return {
+      tone: "warn",
+      title: "Partially completed",
+      detail: `${completed} of ${total} action(s) completed; ${didNotRun} did not.`,
+      summary: `Executed ${completed}/${total} action(s) successfully; ${didNotRun} did not complete.`,
+      serverSummary: true,
+    };
+  }
+  if (denied === total) {
+    return {
+      tone: "warn",
+      title: "Refused",
+      detail: `All ${total} action(s) were denied; nothing ran.`,
+      summary: `Executed 0/${total} action(s): denied.`,
+      serverSummary: true,
+    };
+  }
+  return {
+    tone: "err",
+    title: "Failed",
+    detail: `No action completed; ${didNotRun - denied} failed${denied ? `, ${denied} denied` : ""}.`,
+    summary: `Executed 0/${total} action(s) successfully.`,
+    serverSummary: true,
+  };
+}
+
 /* ── Command Rendering ──────────────────────────────────────── */
+
+// Control discovery is an INSPECTION: it must read as one. These helpers
+// render the requested criteria and the typed outcome, and never reuse the
+// "Action completed successfully" wording an executed action gets.
+function discoveryCriteria(parameters) {
+  const params = parameters || {};
+  const rows = [];
+  if (params.name) rows.push(["Name", params.name]);
+  if (params.automation_id) rows.push(["Automation ID", params.automation_id]);
+  if (params.control_type) rows.push(["Control type", params.control_type]);
+  if (params.context && params.context.length) rows.push(["Dialog context", params.context.join(", ")]);
+  if (params.operation) rows.push(["Required pattern", params.operation]);
+  return rows;
+}
+
+function renderDiscoveryCard(action) {
+  const card = el("article", "info-card discovery-card");
+  card.appendChild(el("h4", "", "Control Discovery — inspection only"));
+  card.appendChild(el("p", "", "Finds one control in the window observed at execution and returns its addressing evidence. It sends no keyboard or mouse input and performs no action."));
+  discoveryCriteria(action.parameters).forEach(([key, value]) => {
+    const row = el("p", "criteria-row");
+    row.appendChild(el("strong", "", `${key}: `));
+    row.appendChild(el("span", "", String(value)));
+    card.appendChild(row);
+  });
+  card.appendChild(el("span", "pill warn", "No input"));
+  if (action.parameters && action.parameters.action_requested) {
+    card.appendChild(el("p", "criteria-note", "The request also asked for an action. That action is a separate step and is not part of this inspection."));
+  }
+  return card;
+}
+
+function renderDiscoveryResult(result, action) {
+  const discovery = (result.output && result.output.discovery) || null;
+  const outcome = (discovery && discovery.outcome) || (result.status === "completed" ? "unique_match" : "");
+  const card = el("div", "result-item discovery-result");
+  const tone = outcome === "unique_match" ? "ok" : "warn";
+  card.appendChild(el("span", `pill ${tone}`, outcome ? label(String(outcome).replace(/_/g, " ")) : label(result.status || "result")));
+  if (outcome === "unique_match" && discovery && discovery.chosen) {
+    const found = discovery.chosen.element || {};
+    const typed = found.control_type ? ` (${found.control_type})` : "";
+    card.appendChild(el("p", "", `Resolved '${found.name || found.automation_id || action.target}'${typed}. Nothing was activated.`));
+  } else {
+    card.appendChild(el("p", "", (discovery && discovery.detail) || result.error || "Discovery did not resolve one control."));
+  }
+  if (discovery && Array.isArray(discovery.candidates)) {
+    card.appendChild(el("p", "criteria-note", `${discovery.candidates.length} matching control(s); ${discovery.inspected || 0} inspected in the observed window.`));
+  }
+  card.appendChild(el("p", "criteria-note", "Read-only: no keyboard, mouse or pattern action was performed."));
+  const details = el("pre", "result-details");
+  details.textContent = JSON.stringify(discovery || result, null, 2);
+  card.appendChild(details);
+  return card;
+}
 
 function renderCommand(target, data) {
   // Any freshly previewed action becomes the stored approval for the sidebar's
   // "Approve And Run"; executed results (approval.approved) are skipped.
   rememberApproval(data);
-  target.appendChild(el("p", "summary", data.summary || "Command prepared."));
+  // The execution's own verdict, read once and reused by the summary and the
+  // banner so the two can never disagree about what happened.
+  const status = executionStatus(data);
+  const summaryText = status
+    ? (status.serverSummary ? (data.summary || status.summary) : status.summary)
+    : (data.summary || "Command prepared.");
+  target.appendChild(el("p", "summary", summaryText));
 
   // Settings → Auto-approve & run: a freshly planned, tokened command executes
   // immediately through the exact same approve flow (one click saved). Only
@@ -245,7 +408,11 @@ function renderCommand(target, data) {
   if (bridgeBlocked) {
     target.appendChild(bridgeBlockedCard(data.bridge));
   } else if (data.approval) {
-    target.appendChild(approvalBanner(data.approval, "Approved & Executed", "All planned actions completed."));
+    target.appendChild(
+      status
+        ? approvalBanner(data.approval, status.title, status.detail, status.tone)
+        : approvalBanner(data.approval, "Approved", "Review the actions before running them on your computer."),
+    );
   }
 
   // No inline Approve And Run while the bridge is blocked: the plan carries no
@@ -268,11 +435,25 @@ function renderCommand(target, data) {
     target.appendChild(row);
   }
 
+  // Which planned actions were inspections: their results are rendered as a
+  // typed discovery outcome, never as an executed action's success.
+  const discoveryActions = new Map(
+    (data.workflow?.actions || [])
+      .filter((item) => item.type === "uia_discover")
+      .map((item) => [item.id, item]),
+  );
+
   // Show execution results
   if (data.execution_results && data.execution_results.length > 0) {
+    const onlyDiscovery = data.execution_results.every((r) => discoveryActions.has(r.action_id));
     const resultsCard = el("article", "info-card");
-    resultsCard.appendChild(el("h4", "", "Execution Results"));
+    resultsCard.appendChild(el("h4", "", onlyDiscovery ? "Discovery Result" : "Execution Results"));
     data.execution_results.forEach((r) => {
+      const planned = discoveryActions.get(r.action_id);
+      if (planned) {
+        resultsCard.appendChild(renderDiscoveryResult(r, planned));
+        return;
+      }
       const resultEl = el("div", "result-item");
       const statusClass = r.status === "completed" ? "ok" : r.status === "denied" ? "warn" : "err";
       resultEl.appendChild(el("span", `pill ${statusClass}`, label(r.status)));
@@ -304,6 +485,10 @@ function renderCommand(target, data) {
   }
 
   (data.workflow?.actions || []).forEach((item) => {
+    if (item.type === "uia_discover") {
+      grid.appendChild(renderDiscoveryCard(item));
+      return;
+    }
     const card = el("article", "info-card");
     card.appendChild(el("h4", "", item.description || item.type));
     card.appendChild(el("p", "", item.target || ""));

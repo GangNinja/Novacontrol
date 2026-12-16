@@ -1,5 +1,13 @@
 # Extra 1 — Animated Companion & Interactive Workspace
 
+
+> **Current status — 2026-12-01.** The 2026-10-31/11-01 acceptance below is
+> superseded by the experience transformation. Extra 1 was re-implemented and
+> re-scored at **9.0/10** (not 10/10; no 10 is claimed). Evidence, design,
+> limitations and the weighted score are in
+> `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/README.md` and `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/SCORES.md`. The current suite is
+> **34 tests**, all passing.
+
 **Acceptance report.** Scope is Extra 1 only. NovaForge gameplay was not modified:
 this specification reserves that workstream.
 
@@ -27,16 +35,24 @@ export step, not an embeddable runtime component for a non-React host.
 | npm packages `@bible-strong/avatar-web`, `@bible-strong/avatar-react`, `@bible-strong/avatar-core` | npm registry, latest `0.1.0` |
 | Repository | `github.com/smontlouis/bible-strong-avatar-lab` (TypeScript, 1,048 stars, not archived) |
 
-**Licence, verified.** npm metadata for all three packages reports
-`AGPL-3.0-only`; the GitHub licence API reports `AGPL-3.0`
-(GNU Affero General Public License v3.0). There is no separate permissive
-licence for the packages.
+**Licence — CORRECTED 2026-12-01.** This section originally claimed that npm
+metadata for all three packages reports `AGPL-3.0-only` and that "there is no
+separate permissive licence for the packages". **Both statements are false.**
+Each runtime package (`@bible-strong/avatar-web`, `avatar-core`,
+`avatar-react`, version 1.3.0) ships `"license": "MIT"` in its `package.json`
+and an MIT `LICENSE` file; the repository README says the same ("four
+MIT-licensed npm packages render a character"). The **AGPL-3.0** licence at the
+repository root covers the Studio application only. The npm version cited above
+(`0.1.0`) was also out of date at the time of writing; the packages are at
+1.3.0.
 
-**Integration decision.** NovaControl is pure Python with hand-written ES
-modules and no npm toolchain (`AGENTS.md`: never npm). Linking AGPL-3.0-only
-JavaScript into the served static tree would put the combined distribution under
-AGPL obligations, and the resource exposes no hosting-neutral embed API.
-Therefore **no code or assets from the project are copied or linked**.
+**Integration decision — SUPERSEDED 2026-12-01.** The original conclusion ("no
+code or assets from the project are copied or linked") rested on the licence
+error above. It has been replaced: the official MIT runtime is now instantiated
+in both applications, and the exported avatar is rendered by that runtime rather
+than by a hand-written SVG face. See
+`docs/EXTRA1_AVATAR_LAB_INTEGRATION_REPORT.md` for the current state and
+licence verification.
 
 The integration consumes only the **data format**: the operator exports an
 avatar definition from the Avatar Lab, and NovaControl validates and renders it
@@ -216,7 +232,7 @@ observations the runtime could not produce.
 | 13 | Face opens Chat and focuses the composer | live: click from System panel | `chatPanel` active, `chatInput` focused | **PASS** |
 | 14 | Speak reads the last real answer | live: click with a real answer present | real `speakLast()` path invoked, utterance accepted | **PASS** (audibility unverifiable here) |
 | 15 | Avatar Lab definition import | live: real file through the real input | applied, persisted, foreign file refused with a reason | **PASS** |
-| 16 | Resource assessed; licence verified; nothing unlicensed copied | registries + GitHub API + bundle inspection | AGPL-3.0-only confirmed; data-only integration | **PASS** |
+| 16 | Resource assessed; licence verified; nothing unlicensed copied | registries + GitHub API + bundle inspection | ~~AGPL-3.0-only confirmed; data-only integration~~ **CORRECTED 2026-12-01: runtime packages are MIT; data + official runtime integrated, Studio (AGPL) excluded** | **PASS** (rationale superseded) |
 | 17 | Responsive with animations/background work | live: interactions during animation and while runs were in flight | no blocking or lost controls | **PASS** (not benchmarked) |
 | 18 | No regression in the surrounding suites | tests above | all green | **PASS** |
 
@@ -236,8 +252,11 @@ Qualifications, stated rather than hidden:
    runtime row could not be produced.
 2. **Speech audibility was not confirmed**; the real speech path was invoked and
    the engine accepted the utterance.
-3. The Avatar Lab is integrated through its **exported definition format**, not
-   its AGPL-3.0-only code; that is the documented, licence-safe deviation.
+3. ~~The Avatar Lab is integrated through its **exported definition format**,
+   not its AGPL-3.0-only code.~~ **Corrected 2026-12-01:** the runtime packages
+   are MIT, so both the exported file *and* the official runtime are integrated;
+   only the AGPL Studio is excluded. See
+   `docs/EXTRA1_AVATAR_LAB_INTEGRATION_REPORT.md`.
 
 The report's claims distinguish live observation (section C, rows 1–12) from
 automated tests (section C, test table) and code inspection. No criterion above
@@ -258,3 +277,71 @@ rather than hidden:
    Nova.
 
 Neither issue affects any of the 18 objectives.
+
+---
+
+## Addendum — 2026-12-01 experience transformation
+
+Extra 1 was rebuilt and verified live. The companion is now an angular
+holographic operator painted from one geometry into both the compact card and
+the large workspace portrait. The workspace contains a real conversation over
+the same `/ask` brain as Chat, deterministic explanations of the selected
+Atrium facility, a live `/system/health` answer, an attention answer derived
+from `NovaAtrium.summary()`, session-only history, a visible Mic control and the
+real operation timeline.
+
+- Twelve states are entered by real events and remain visually and textually
+distinct; approval, uncertainty, cancellation and failure are never shown as
+success.
+- Outcome gating, app-wide activity isolation, avatar import/rejection, focus
+  handling and reduced motion are unchanged in intent and still pinned.
+- 34 tests pass (including new conversation, health, facility, attention and
+  voice-transcript tests). `mypy src/novacontrol/web` passes; `node --check`
+  passes for `companion.js` and `voice.js`.
+- Evidence: 12 state captures, real conversation and facility-explain captures,
+  reduced motion, 160% zoom, five responsive widths, and four before captures in
+  `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/`.
+- Remaining limits: microphone audio and speech output were not heard, the
+  conversation is session-only, no screen-reader pass was run. See
+  `LIMITATIONS.md`. The weighted score is **9.0/10**, not 10/10.
+
+## Independent audit correction — 2026-12-01
+
+An independent audit re-measured Extra 1 live and found one truthful-feedback
+defect, now fixed: the workspace note and the earlier transformation report
+implied the conversation would not survive a reload. The conversation is stored
+in `sessionStorage` (`novacontrol.companion.chat`), so it **does** survive a
+reload and is lost when the tab closes. The chat note now says exactly that, and
+`test_the_conversation_states_where_it_is_kept` pins it. The earlier
+`LIMITATIONS.md` claim "Reloading clears the companion conversation by design"
+is incorrect and is superseded by this note.
+
+Measured live: a real `/ask` question returned "The result of 2+2 is 4."; the
+facility brief read the live Vision `DEGRADED — OCR only` state; a real offline
+window produced "That request failed: Failed to fetch. Nothing was executed."
+with an `ERROR` companion state; eight distinct states were captured. The suite
+is now **35 tests**, all passing (the transcription banner above says 34).
+
+Not verified: microphone capture and audible speech, screen-reader output, real
+browser zoom, and a long live operation. Full evidence and the separate score
+(8.7) are in
+`docs/evidence/extra1-extra2-independent-audit-2026-12-01/AUDIT_REPORT.md`.
+Extra 1 is conditionally accepted, not fully accepted.
+
+## Functional completion addendum — 2026-12-06
+
+Visual appearance and the five controls were not changed. The remaining functional gaps from the obsidian-sentinel pass were closed:
+
+- **Automatic sleeping and waking (PASS).** `companion.js` now sleeps the stationary NOVA from the page's real `visibilitychange` lifecycle (with `pageshow` and window `focus` as reconciliations for a host that hides the view silently), and wakes her on the way back. It is not a timer: a local run in flight, any working state, a live microphone, a spoken answer and the approval gate all outrank sleep; a duplicate hidden event is ignored; any real state event clears the sleep; and waking restores the state she slept from. A page opened in a background tab sleeps from its first visibility read. Motion OFF and reduced motion are untouched. `sleeping` was added to the transitions of `success`, `uncertainty`, `error` and `cancelled`, which can now sleep legitimately. Verified live with genuine browser tab switches (see Real-device acceptance below): `success` with Motion OFF → `Sleeping` with card and panel still paused → restored on return.
+- **Speak (PASS).** The control drives the real `window.speechSynthesis` path and its `onstart`/`onend` callbacks set the visible state. A browser that reports a voice but never starts playback used to leave the control silently "successful"; `voice.js` now handles `utterance.onerror` and runs a 1.6 s start watchdog that reports `Speech did not start` with an operator-facing notice (verified live with `speak()` stubbed so no device was touched). Audible output was then confirmed on the machine (see Real-device acceptance below); the procedure is step-by-step in §10.2 of `docs/STATIONARY_NOVA_OBSIDIAN_SENTINEL_2026-12-05.md`.
+- **Avatar Lab failure (resolved, test only).** `test_reduced_motion_is_respected` required a literal line in the roaming bridge that the bridge deliberately replaced with an `exploreAllowed()` gate; the roaming companion was left untouched and the test now asserts that real gate (and that the stored preference is not overwritten).
+
+Tests: `tests/test_extra1_companion.py` 38 passed / 18 subtests; `tests/test_extra1_avatar_lab.py` 24 passed / 62 subtests; `node --check` on `companion.js` and `voice.js`; `compileall` clean. Live sweep at 1440/1180/390/320 px: five controls present and inside the card, no horizontal overflow, core inside its stage, no duplicate SVG ids, no console errors. No commit, push, reset, stash, revert or deploy was performed; NovaMarket, Explore, navigation and the roaming companion files were not touched.
+
+## Real-device acceptance — 2026-12-06
+
+Genuine browser tab switches (a second real tab opened and closed; no simulated visibility event) close the sleep/wake item as **PASS**: `success` with Motion OFF → `Sleeping` (card and panel still paused) → `Idle` after the success dwell expired; held `error` → `Sleeping` → exact `error`; and `executing` (run in flight), `listening`, `speaking` and `waiting_for_approval` were never interrupted in either direction.
+
+Spoken output is **PASS**. With a real `/ask` answer as the last message, **Speak** produced a real utterance the engine rendered (`start` 941 ms, nine `boundary` events to character 25, `end` 3,702 ms, state `success → speaking → idle`), and the default Windows output endpoint (`Speakers`, active, 2 ch, 40 %, unmuted) measured peak `0.999924` with 50/100 samples above the audibility threshold during the utterance versus `0.000000` and 0/100 in a silent control window. Audio therefore reached the laptop's own output, and the operator at the machine confirmed hearing it ("yeah i can hear the audio it spoke"), so the requirement is PASS.
+
+A real defect was found by that run and fixed: a stale `Speech did not start` notice persisted through a later successful utterance. Voice notices are now cleared when an utterance is issued and on `onstart`. Tests remain 62 passed / 80 subtests; `node --check` clean. Evidence: `docs/evidence/stationary-nova-sentinel-2026-12-05/device-acceptance-2026-12-06.md`.

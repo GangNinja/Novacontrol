@@ -1,7 +1,13 @@
 # Extra 1 — Animated Companion (NovaControl): re-audit and blocked implementation
 
+
+> **Current status — 2026-12-01.** No longer blocked. The companion was
+> re-implemented as an angular operator with a real `/ask` conversation,
+> `/system/health`, Atrium facility explanations, attention summaries, session
+> history, a microphone route and a redesigned workspace. See
+> `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/IMPLEMENTATION.md`; score **9.0/10**.
 - Date: 2026-11-28
-- Status: **AUDITED, IMPLEMENTATION BLOCKED** — the Coastal/NovaControl working
+- Status: **HISTORICAL — superseded 2026-12-01; see current status above** — the Coastal/NovaControl working
   tree is being modified by another active task (DF-6 containment). Per the
   concurrency rules for this mission, no NovaControl source file was modified.
 - Evidence classes: **code** (inspection), **test** (previous reports only —
@@ -140,3 +146,30 @@ mapping, and "success requires a non-refusal payload". Keep the existing 24.
 **Verdict: Extra 1 in NovaControl is INCOMPLETE against this mission's eight-state
 requirement.** The work is planned in §D and blocked by Part A, not by any
 technical unknown.
+
+---
+
+## Addendum — 2026-12-01 implementation
+
+Extra 1 was rebuilt and verified live. The companion is now an angular
+holographic operator painted from one geometry into both the compact card and
+the large workspace portrait. The workspace contains a real conversation over
+the same `/ask` brain as Chat, deterministic explanations of the selected
+Atrium facility, a live `/system/health` answer, an attention answer derived
+from `NovaAtrium.summary()`, session-only history, a visible Mic control and the
+real operation timeline.
+
+- Twelve states are entered by real events and remain visually and textually
+distinct; approval, uncertainty, cancellation and failure are never shown as
+success.
+- Outcome gating, app-wide activity isolation, avatar import/rejection, focus
+  handling and reduced motion are unchanged in intent and still pinned.
+- 34 tests pass (including new conversation, health, facility, attention and
+  voice-transcript tests). `mypy src/novacontrol/web` passes; `node --check`
+  passes for `companion.js` and `voice.js`.
+- Evidence: 12 state captures, real conversation and facility-explain captures,
+  reduced motion, 160% zoom, five responsive widths, and four before captures in
+  `docs/evidence/extra1-extra2-experience-transformation-2026-11-30/`.
+- Remaining limits: microphone audio and speech output were not heard, the
+  conversation is session-only, no screen-reader pass was run. See
+  `LIMITATIONS.md`. The weighted score is **9.0/10**, not 10/10.

@@ -221,6 +221,8 @@ class EventType(StrEnum):
     # first, one that wants a single run's history keys on the second.
     AUTOMATION_CREATED = "automation.created"
     AUTOMATION_UPDATED = "automation.updated"
+    #: Policy A: an automatic, recorded and reversible schedule change.
+    AUTOMATION_SCHEDULE_ADAPTED = "automation.schedule_adapted"
     AUTOMATION_CANCELLED = "automation.cancelled"
     AUTOMATION_STARTED = "automation.started"
     AUTOMATION_COMPLETED = "automation.completed"
@@ -413,6 +415,7 @@ EVENT_PAYLOAD_FIELDS: Mapping[EventType, tuple[str, ...]] = {
     EventType.WORLD_PREDICTION_FAILED: ("status", "error"),
     EventType.AUTOMATION_CREATED: ("automation_id",),
     EventType.AUTOMATION_UPDATED: ("automation_id", "status"),
+    EventType.AUTOMATION_SCHEDULE_ADAPTED: ("automation_id", "detail"),
     EventType.AUTOMATION_CANCELLED: ("automation_id",),
     EventType.AUTOMATION_STARTED: ("automation_id",),
     EventType.AUTOMATION_COMPLETED: ("automation_id", "run_id", "status"),

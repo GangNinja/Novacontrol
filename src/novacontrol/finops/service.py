@@ -436,6 +436,7 @@ class FinOpsService:
 
     def _linked_context(self, venture: Mapping[str, Any]) -> dict[str, Any]:
         products = []
+        opportunity_ids: list[str] = []
         for product_id in venture.get("linked_products", [])[:10]:
             if self._products is None:
                 products.append({"product_id": product_id, "available": False, "reason": "product reader not configured"})
@@ -448,12 +449,37 @@ class FinOpsService:
                     continue
                 summary = row.get("summary", {}) if isinstance(row, Mapping) else {}
                 products.append({"product_id": product_id, "available": True, "name": summary.get("name", ""), "state": summary.get("state", "")})
+                opportunity_id = str(row.get("opportunity_id") or "") if isinstance(row, Mapping) else ""
+                if opportunity_id and opportunity_id not in opportunity_ids:
+                    opportunity_ids.append(opportunity_id)
             except Exception:  # noqa: BLE001 - a missing link is reported, not invented
                 products.append({"product_id": product_id, "available": False, "reason": "linked product was not found"})
+        opportunities = []
+        for opportunity_id in opportunity_ids:
+            if self._opportunities is None:
+                opportunities.append({"opportunity_id": opportunity_id, "available": False, "reason": "opportunity reader not configured"})
+                continue
+            try:
+                row = self._opportunities(opportunity_id)
+                if inspect.isawaitable(row):
+                    row.close() if hasattr(row, "close") else None
+                    opportunities.append({"opportunity_id": opportunity_id, "available": False, "reason": "opportunity reader is asynchronous"})
+                    continue
+                source = row if isinstance(row, Mapping) else {}
+                report = source.get("report", {}) if isinstance(source.get("report"), Mapping) else {}
+                opportunities.append({
+                    "opportunity_id": opportunity_id,
+                    "available": True,
+                    "title": str(source.get("title") or ""),
+                    "stage": str(source.get("stage") or ""),
+                    "verdict": str(source.get("verdict") or report.get("verdict") or ""),
+                })
+            except Exception:  # noqa: BLE001 - a missing link is reported, not invented
+                opportunities.append({"opportunity_id": opportunity_id, "available": False, "reason": "linked opportunity was not found"})
         customers = []
         for reference in venture.get("customer_refs", [])[:10]:
             customers.append({"customer_ref": reference, "reader": "phase37" if self._customers else "not configured"})
-        return {"products": products, "customer_references": customers, "note": "These are read-only references; no Phase 35/36/37 record is copied into the ledger."}
+        return {"products": products, "opportunities": opportunities, "customer_references": customers, "note": "These are read-only references; no Phase 35/36/37 record is copied into the ledger."}
 
     def set_operating_status(self, venture_id: str, status: str, *, actor: str | None = None) -> dict[str, Any]:
         venture = self._get(venture_id)

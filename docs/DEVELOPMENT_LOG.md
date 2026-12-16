@@ -5,6 +5,90 @@ Work record from the routing-explorer + phone-control checkpoint (`580ae07`,
 anchored to the commit that carries it. For feature-level docs see the rest of
 `docs/`; this file is the "what changed, when, and why" record.
 
+## Group 3 complete remediation and closure — Phases 35–38 (2026-12-10)
+
+Completed the Group 3 closure campaign. Final consolidated result: **103 PASS /
+7 PARTIAL / 1 BLOCKED / 0 NOT TESTED / 0 FAIL / 1 NOT APPLICABLE** (112 rows).
+The visual rows (35.15, 36.24, 37.18, 38.28), roadmap row 38.32 and full-suite
+row 38.35 were closed with evidence.
+
+Fixed five real UI defects: the Business and Product detail wrappers called
+themselves and froze the page (D-G3-3, D-G3-4); product mutation refresh called
+the same wrapper and broke launch readiness (D-G3-5); the phone top deck consumed
+697 of 844 px and left a 147 px workspace (D-G3-6); long evidence JSON forced
+horizontal overflow (D-G3-7). Added frontend/CSS regressions. Real Chrome passes
+cover list, detail, filter-empty, loading/error, launch readiness, customer stage
+advance and finance health/forecast/report at 1440×900 and 390×844.
+
+Cross-phase real-service flow is 8/8; 146/146 routes are declared and
+authenticated; mypy is clean on 563 files; API reference, `py_compile` and
+`git diff --check` pass. The post-fix full suite ran in three non-overlapping batches over 193 test
+files: **7,165 passed, 4 skipped, 0 failed** (4,769 subtests); logs are
+`tmp/group3_complete_remediation_2026-12-09/suite_batch_1_final.log`,
+`suite_batch_2_final2.log` and `suite_batch_3_final.log`. Remaining
+PARTIALs are scope/provider limits (autonomous synthesis, model code generation,
+dependency installation, non-pytest gate execution, scheduler autonomy, live
+communication, full finance mutation grid); Explore is the only BLOCKED row and
+payment/banking is NOT APPLICABLE. Group 2 remains frozen; no commit, push,
+deploy, paid call, NovaMarket or Phase 39 work.
+
+## Group 3 initial baseline audit — Phases 35–38 (2026-12-09)
+
+The Group 3 baseline was audited without changing Group 2, NovaMarket, Explore,
+worktrees or Phase 39. Scope is Phases 35–38, confirmed by the Group 1 closure
+mapping; Phase 39 is Group 4. The matrix has 112 rows: **97 PASS, 13 PARTIAL,
+1 BLOCKED, 0 NOT TESTED, 0 FAIL, 1 NOT APPLICABLE**. Verdict: **PASS WITH
+LIMITATIONS**.
+
+Two defects were closed. **D-G3-1** (Medium): `FinOpsService` accepted a Phase 35
+opportunity reader but never used it. `_linked_context()` now resolves each
+linked product's opportunity id and returns read-only
+`links.opportunities[]`; a regression was added. **D-G3-2** (Low): the Phase 37
+report undercounted `/customer*` routes as 41; the current table has 45 and was
+corrected.
+
+Evidence: all seven Group 3 test files pass (**144 tests**); a disposable
+real-service Phase 35→36→37→38 flow passes **8/8** checks with temporary state;
+route counts are 17/35/45/49; `mypy src` is clean on 563 files; API reference,
+compile and diff checks pass. The cross-phase flow uses deterministic evidence
+and runner fixtures, not live Explore, email, payment or bank providers. No
+commit, push or deploy was made.
+
+Report: `docs/GROUP3_INITIAL_BASELINE_AUDIT_2026-12-09.md`.
+
+## Explore — 5-second deadline and answer quality (uncommitted work tree, 2026-12-06)
+
+The reported Explore failures (roughly 20% correct answers, 3–4 minute
+responses) were reproduced and traced to concrete defects rather than to the
+synthesis prompt alone. A one-letter article alternative in the search-topic
+clipper deleted the rest of any phrase after "of a…" (`capital of Australia`
+became `capital`); the direct-evidence gate required the question's grammar
+words (`work`) and every part of a multi-part question; the provider stack was
+walked sequentially and then selected by priority rather than relevance, so
+Bing's generic encyclopedia pages beat the exact trade stories Google News RSS
+had already returned; Bing's bot page was parsed as search results; and no
+stage shared a request clock, so independent caps (20 s search, 15 s page
+reads, 10 s per provider attempt, 25 s model calls) could add up to minutes.
+
+Fixes: one 5 s request deadline with per-stage budgets and cancellation
+(`explore/service.py`), a concurrent merged provider race with a 0.6 s grace,
+1.8 s per-provider timeouts and 120 s cooldowns for 403/429/503
+(`explore/providers.py`), a keyless Google News RSS provider and Wikipedia in
+the race, Wikipedia content-search first (`web_search.py`), word-bounded query
+clipping plus a two-focus-or-entity gate (`query.py`), bounded model synthesis
+with partial-answer labelling and cross-source contradiction detection
+(`explainer.py`, `evidence.py`, `source_helpers.py`), and a page-read deadline
+(`page_reader.py`). Reports now carry `verification.timings`, `deadline_seconds`,
+`deadline_met`, `evidence_sufficient` and `contradictions`.
+
+Verification: live matrix cold p50 2.97 s / p95 3.91 s / max 3.91 s, 9/10
+categories sourced; exact Bangladesh–Pakistan query returns six trade sources
+with citations and no cricket/history at 3.5–4.0 s; 204 focused tests + 154
+subtests pass; `mypy src/novacontrol/explore` clean. Free search surfaces
+rate-limit a burst from one IP, which is documented, and the engine abstains
+inside the deadline instead of padding. Full record:
+`docs/EXPLORE_5S_DEADLINE_AND_QUALITY_REPORT.md`.
+
 ## Group 1 — Phases 27–31 audit and remediation (uncommitted work tree, 2026-11-26)
 
 Audited the five phases the repository calls 27 Continual Learning, 28 Multi-Agent
@@ -6987,3 +7071,762 @@ suite was recovered, and running it found a real defect.
   outside the profile — the probe's Panel exposing no pattern is the measured example.
   The preserved failed evidence is byte-identical (sha256
   `2dfb0a4e18ecf0c50916e107e75fd91c8d3c47bb2d46413719f2e58d0e31cf34`).
+
+### 2026-11-28 (second pass) - post-UIA audit, session-transport decision
+
+* **Independent verification of `dc01bca`.** Verified on `origin/main` (not merely
+  reported), tree clean, archived evidence re-hashed rather than trusted: 23 PASS / 0
+  FAIL, probe JSONL `ready -> text -> apply(clicks 1) -> closed` with `keys 0` /
+  `mouse 0` throughout, `cleanup.window_still_open: false`. The four live-discovered
+  corrections and the fifth (re-acquisition) are in the committed source with seven
+  regression tests whose assertions were read individually.
+* **Focused revalidation:** `test_df6_uia_live_defects`, `test_df6_dispatch_ledger`,
+  `test_desktop`, `test_desktop_input`, `test_phase29_computer` -> **230 passed, 50
+  subtests**, exit 0; ruff clean; `mypy src` and `mypy src --platform win32` both clean
+  over 555 files. (The previously reported 208/50 run is historical and is not
+  re-counted here.)
+* **Dedicated-session investigation, measured:** edition `CoreSingleLanguage` (Windows 11
+  Home), build `26300.9974`, session `1`; `WindowsSandbox.exe` absent, `vmconnect.exe`
+  absent, `vmcompute` stopped. Microsoft documents that Windows Sandbox is unsupported on
+  Home and that the Hyper-V role cannot be installed on Home. The remaining supported
+  mechanism - a second interactive logon session (`LogonUser` + `CreateProcessAsUser`) or
+  RDP - is genuine isolation but requires an operator-stored credential and elevation.
+  Decision **B: supported implementation requires external setup**; the profile stays
+  **BLOCKED (`no_session_transport`)**, `CreateDesktop`/hidden-desktop/`PostMessage`
+  substitutes stay refused, and `no_session_credentials` is recorded as a gap rather than
+  claimed.
+* **Statuses unchanged:** Phase 29 **PARTIAL**, Phase 30 **PARTIAL**, Phase 31
+  **PARTIAL**, interactive keyboard **BEST_EFFORT**, isolated session **BLOCKED**, DF-6
+  **PARTIAL**, Group 1 **NOT CLOSED**. NovaMarket untouched. Nothing committed or pushed
+  (not authorized).
+
+### 2026-11-28 (later pass) — Group 1 remediation: credential blocker, UIA action layer
+
+Closed two software gaps that the previous pass had recorded but not fixed, and
+then verified them:
+
+* **`no_session_credentials`** is now a real distinct blocker in
+  `computer/session.py` (`credentials_available` flag + `_missing_credentials_blocker`,
+  Windows-only, emitted only alongside a missing transport). `no_session_transport`
+  stays first so `start()` is fail-closed; the profile stays `blocked`; four tests
+  pin the distinction, the declared-credential case and the off-Windows case.
+  No credential is read, stored or serialized.
+* **The UIA profile was unreachable** — the real defect this pass found.
+  `containment: "uia"` could only be requested by calling a private runner method;
+  no `DesktopActionType` carried an element-scoped operation, so no plan, skill or
+  agent could reach the live-verified transport. Added
+  `UIA_SET_VALUE/UIA_INVOKE/UIA_SELECT/UIA_TOGGLE`, `_uia_action` and
+  `UiaContainmentError` (carries the refusal record; separate from
+  `PasteContainmentError` because no paste exists on this path). Every refusal
+  path is pinned to leave the transport ledger empty — no keyboard fallback.
+* **Verification:** dispatch ledger 52 passed / 7 subtests; Phase 29/30/31 +
+  desktop 218 passed / 24 subtests; Phase 27/28 111 passed; ruff clean on changed
+  files (controller.py's 61 findings are pre-existing and identical on a
+  `git show HEAD:` copy); both mypy views clean over 555 files.
+* **Unchanged:** Phase 29 **PARTIAL**, Phase 30 **PARTIAL**, Phase 31 **PARTIAL**,
+  keyboard **BEST_EFFORT**, session **BLOCKED**, DF-6 **PARTIAL**, Group 1
+  **NOT CLOSED**. No commit or push (not authorized).
+
+* **Third fix, same pass — a hung UIA provider no longer hangs the caller.** A hung UI Automation provider could block a request forever: `uia.py` had one concurrency construct (`asyncio.to_thread`) and **no timeout**, so an unresponsive target application parked the worker thread and the awaiting caller, leaking a thread per retry. Now `UIA_CALL_TIMEOUT_SECONDS = 10.0`, injectable via `UiaAdapter(timeout_seconds=...)`, with a new `UiaRefusal.TIMED_OUT`. The refusal says plainly that the worker thread is **abandoned, not killed** (a blocking COM call cannot be cancelled), and nothing is retried through the keyboard. Pinned by `test_a_hung_provider_refuses_instead_of_hanging_the_request`.
+  Dispatch-ledger + UIA suites: 59 passed / 7 subtests; ruff clean on `uia.py`; both mypy
+  views clean over 555 files. No phase status changed; Group 1 still NOT CLOSED. The
+  campaign's three documents are `GROUP1_FINAL_REMEDIATION_REPORT.md`,
+  `GROUP1_FINAL_ACCEPTANCE_MATRIX.md` and
+  `GROUP1_REMAINING_BLOCKERS_AND_OPERATOR_ACTIONS.md`.
+
+### 2026-11-28 (later pass) — DF-6 UIA element discovery, live-verified
+
+Closed the last software-only DF-6 gap: a control could be addressed but not
+found. Added `enumerate_window` to the backend seam, the typed
+`UiaDiscoveryRequest`/`UiaDiscovery` contract with seven explicit outcomes,
+explainable additive ranking (a tie is `AMBIGUOUS` and selects nothing),
+`UiaAdapter.discover()` with the existing bounded timeout and a reacquisition
+before returning, `DesktopActionType.UIA_DISCOVER` + `_uia_discover` (raises on
+every non-unique outcome), and `ActionEngine.discover_element` / `uia_action`.
+
+**Element discovery (source, uncommitted).** `UiaBackend.enumerate_window`, the
+`UiaDiscoveryRequest` / `UiaDiscovery` / `UiaDiscoveryOutcome` contract,
+`rank_candidates()`, `UiaAdapter.discover()`, `DesktopActionType.UIA_DISCOVER` →
+`LocalDesktopRunner._uia_discover`, and `ActionEngine.discover_element` /
+`uia_action` in the agentic action engine. Nothing parallel was added; the four
+existing `UIA_*` action types, the ownership check, the pattern refusal and the
+dispatch ledger are the path a discovery result takes.
+
+**Tests:** `tests/test_df6_uia_discovery.py` — 26 tests / 4 subtests, all passing.
+
+**Live Windows evidence (executed, read-only):** 13/13 checks against the
+disposable WinForms probe — unique by automation id, stable reacquisition,
+operation-aware match, duplicate-id ambiguity (2 candidates, nothing chosen),
+nonexistent control, disabled control, pattern-less control, foreign-process
+refusal, and probe counters `keys 0 / mouse 0 / clicks 0` proving no input was
+sent. Evidence: `docs/evidence/df6_uia_discovery_20261128T233613/`
+(`evidence_discovery.json` sha256 `458b17b0…`, `probe_state.jsonl` sha256 `7a7b8f98…`).
+
+**Still not built:** natural-language translation of a description into a
+`UiaDiscoveryRequest` (owner: the interpreter/planner), and name-mapping for
+`control_type` in the COM backend (live values are numeric ids such as `50004`).
+Both are recorded, not hidden. **No requirement row changed status**, and Group 1
+remains **NOT CLOSED**.
+
+
+### 2026-11-29 — DF-6 control-type mapping, typed producer, cheaper reacquisition
+
+Windows reports control types as numbers; requests use names, so a human-readable
+filter silently never matched a live element. Added one mapping module (41
+`UIA_*ControlTypeId` identifiers, verified against the installed typelib), normalized
+control types in `UiaElement` so COM and simulated elements share semantics, and made
+the ranking and COM `resolve` compare normalized keys and fail closed on unknowns.
+Then wired the missing producer: a deterministic language reader
+(`intelligence/control_target.py`), a planner `StepKind.DISCOVER` step with typed
+parameters, an orchestrator branch that takes the window from the observation only, and
+the existing `UIA_DISCOVER` action underneath. Discovery stays read-only.
+
+**Control-type mapping (source, uncommitted).** `desktop/uia_control_types.py` is the
+ONE table: 41 `UIA_*ControlTypeId` identifiers → canonical names, with
+`control_type_name` / `control_type_key` / `control_type_id` and an explicit
+`Unknown(<id>)` for anything outside the table (empty key, so it can never satisfy a
+requested type). `UiaElement.__post_init__` normalizes every backend, so COM, simulated
+and test elements share one semantic; `rank_candidates` and `ComtypesUiaBackend.resolve`
+compare keys and fail closed on an unrecognized request type. The table is proven
+against the installed `UIAutomationCore` typelib (set equality, 41 constants), not
+against a recollection.
+
+**Typed producer (source, uncommitted).** `intelligence/control_target.py` reads a
+discovery sentence into a typed description; `AdaptivePlanner` turns it into one
+`StepKind.DISCOVER` step carrying typed `parameters`; `AgenticOrchestrator._dispatch`
+takes the window from the OBSERVED binding (a plan cannot name it) and calls
+`ActionEngine.discover_element` → the existing `UIA_DISCOVER` action → the existing
+adapter. Discovery stays read-only; acting is a separate `UIA_*` action behind the
+approval gateway.
+
+**Tests:** 37 new (`tests/test_df6_uia_control_types.py` 18,
+`tests/test_df6_uia_producer.py` 19).
+
+**Live Windows evidence (executed, read-only):** 13/13 checks — a live Edit reports
+`Edit`/50004, human-readable `Edit`, `CheckBox` and `Button` filters match real
+elements, types stay distinct, an unknown type matches nothing, a sentence-derived
+request reaches the real backend and finds `chkInclude`, ambiguity returns no
+actionable target, and the probe's counters stayed `keys 0 / mouse 0 / clicks 0`.
+Evidence: `docs/evidence/df6_uia_mapping_20261129T000143/` (sha256 `6ff89d91…`).
+
+**Performance:** the reacquisition pass is selector-scoped instead of a second full
+enumeration — measured 373.34 ms → 261.51 ms and 22 → 12 elements described on the same
+live 9-control tree, with the freshness comparison unchanged.
+
+**Still not integrated:** the JARVIS desktop parser (its own token-gated workflow
+surface) and any stored plan/skill that would emit `UIA_DISCOVER`. **No requirement row
+changed status**; Group 1 remains **NOT CLOSED**.
+
+## 2026-11-29 (later pass) — JARVIS discovery: parser, renderer, stored plan
+
+**Context.** The previous pass closed the control-type mapping and the agentcore producer
+but named the JARVIS desktop parser and stored plans as not integrated. This pass
+integrates them without a second discovery engine.
+
+**Design decisions.**
+- One reader, two producers: the JARVIS parser delegates to
+  `intelligence/control_target.parse_control_request`; the only JARVIS-specific rules are
+  "never claim a search phrasal" and "require a selector".
+- The step is typed: `DesktopStep(kind="discover", control=ControlRequest)` carries the
+  request, so `describe()`/`plan()` stay the single place a step kind is added.
+- Original-case fragments travel beside the lowered ones, so a control name keeps its
+  case while chain splitting stays byte-compatible with the existing parser.
+- The window is never the plan's: `plan_uia_discover` stores criteria only;
+  `execute_workflow` strips identity keys (`_plan_scoped_action`);
+  `_discovery_scope` observes the focused window and records `binding_source`. A missing
+  observation refuses instead of scanning "the desktop".
+- `execute_action` keeps a containment failure's `dispatch_record` as its output, so the
+  panel can show `ambiguous`/`no_match` as typed outcomes rather than only an error line.
+- The renderer gets a dedicated discovery card and result; it never reuses the executed
+  action success wording.
+
+**Tests.** `tests/test_df6_jarvis_discovery.py` (27 tests, 12 subtests) covers recognition,
+preservation, action boundaries, unrelated commands, plan shape, JSON round trip, plan
+file → approval store → execution, identity stripping, no-window refusal, unique/ambiguous/
+no-match, no pattern call, gateway restoration, a denied follow-up action, and the renderer
+source contract. Targeted 185 passed / 192 subtests; 16-suite regression 598 passed / 417
+subtests, exit 0.
+
+**Live.** `tmp/campaign1/verify_jarvis_discovery_live.py`: 16/16 PASS against
+`NovaUiaProbe` with the real COM backend; probe counters `0/0/0`; ambiguity refused with
+no chosen element; `no_match` for a nonexistent id; a follow-up `UIA_TOGGLE` DENIED.
+Evidence: `docs/evidence/df6_jarvis_discovery_20261129T211705/`.
+
+**Static.** mypy clean in both views (557 files); ruff no new findings in
+`controller.py` (60 vs 61 at HEAD); `control_target.py` and the new test file clean; API
+reference in sync.
+
+**Status.** DF-6 C6 PASS; DF-6 overall PARTIAL; Phase 29/30/31 PARTIAL; Group 1 NOT
+CLOSED, 78/8/4 of 90. No commit, push, deploy, reset, stash or revert.
+
+---
+
+## 2026-11-29 — DF-6 JARVIS discovery: browser verification
+
+**Scope.** Verification only: drive the real JARVIS panel through plan → approval →
+execution → typed discovery result. No production code, route, approval rule or UIA
+transport changed; the only fixture change is an `-OmitInclude` switch on the
+disposable probe.
+
+**Harness.** `tmp/campaign1/jarvis_browser_app.py` serves the real app on
+`127.0.0.1:8001` with `data_dir` redirected into `tmp/` and auth enabled so the page
+used the loopback session cookie. `tmp/campaign1/foreground.ps1` /
+`activate_window.ps1` prove which OS window is focused before each execution;
+`tmp/campaign1/verify_browser_scenario_d.py` runs the token checks over real HTTP.
+
+Date: 2026-11-29 (later pass, same working tree; nothing committed or pushed).
+
+Environment: the real app served on `127.0.0.1:8001` through
+`tmp/campaign1/jarvis_browser_app.py` (system Python 3.13, comtypes 1.4.8, `data_dir`
+redirected into `tmp/`, auth enabled so the page unlocked itself with the short-lived
+loopback session cookie). The browser was the Freebuff Local Chromium panel. No
+production module, route, approval rule or UIA transport was modified for this pass;
+the only fixture change is an `-OmitInclude` switch on the disposable
+`tmp/group1/uia_probe_app.ps1`.
+
+| Scenario | Request sent from the panel | What the browser showed |
+| --- | --- | --- |
+| A unique match | `Find the Include subfolders checkbox in the Export dialog.` | "Control Discovery — inspection only" card (Name / Control type / Dialog context / No input) → Approve And Run → `Discovery Result` with **Unique Match**, "Resolved 'Include subfolders' (CheckBox). Nothing was activated.", `1 matching control(s); 9 inspected`, chosen `chkInclude` / 50002, `binding_source: observed_foreground`, `bound_identity [3212740, 20796]`, `keyboard_events 0` |
+| B no match | the same sentence, against the probe variant with `chkInclude` absent | inspection card → **No Match**, "No control in the bound window matches the description.", `0 matching control(s); 8 inspected`, `candidates: []`, `chosen: null`, no first-match fallback |
+| C ambiguous | `find automation id btnDuplicate` (two controls share the id) | **Ambiguous**, "2 controls match equally well ('Duplicate A', 'Duplicate B'); a caller must choose one. Nothing was selected.", both candidates listed, `chosen: null` |
+| D approval/security | live HTTP against the same server, loopback session cookie | 11/11: replay 403, token bound to its command 403 (the other command never ran), still valid for its own command 200, missing token 403, unknown token 403, plan carries no window identity |
+
+In every scenario the executed result card said "Read-only: no keyboard, mouse or pattern
+action was performed", never "Action completed successfully", and both probes' own
+counters stayed `0 keys / 0 mouse / 0 clicks` with zero `keydown`/`mousedown`/`apply`
+rows — the transport ledger is empty.
+
+Screenshots: `A1_unique_plan_card_comtypes.png`, `A2_unique_match_result.png`,
+`B1_no_match_full.png`, `C1_ambiguous_result_top.png`, `E1_narrow_viewport.png`.
+Structured evidence: `browser_evidence.json`, `scenario_d_approval_security.json`,
+`probe_state_default.jsonl`, `probe_state_without_include.jsonl`, `MANIFEST.sha256`.
+
+Console: a fresh page load produced **zero** console messages; the only console noise in
+the session was `ERR_CONNECTION_REFUSED`/`ERR_CONNECTION_RESET` bursts while the server was
+being restarted mid-run plus one 401 from a pre-restart session cookie. Layout: no
+horizontal overflow at 1500x1150 or at 760x935 (narrow panel width 512, result width 420);
+the command input keeps its `JARVIS command input` aria-label at both sizes.
+
+**Findings (recorded, not changed — they are outside a verification pass):**
+
+1. The approval banner reads "Approved & Executed / All planned actions completed." even
+   when the only action failed (B and C), while the summary line above it correctly says
+   "Executed 0/1 action(s) successfully." The typed discovery outcome is correct; the two
+   sentences contradict each other.
+2. After the out-of-band HTTP execution in scenario D, the companion still showed
+   "WORKING / Running action 1/1: Locate btnDuplicate" because those SSE progress events
+   belonged to a run the page did not start.
+3. `.venv/Scripts/python.exe` has no `comtypes`, so a server started from the project venv
+   reports `outcome: unavailable` (honestly, with zero reads) instead of discovering. The
+   browser pass therefore ran on the system interpreter; no package was installed.
+
+Tests for this pass: targeted DF-6 + desktop + JARVIS + web platform
+**258 passed / 872 subtests** in the venv, with one environment-only failure
+(`test_the_table_matches_the_installed_typelib`, which needs `comtypes`; it passes 18/18
+under the system interpreter). Consolidated regression across nine suites (DF-6 dispatch
+ledger, JARVIS discovery, UIA control types, UIA discovery, UIA producer, desktop, JARVIS
+vision fixes, web API, web platform): **391 passed / 995 subtests, 0 failed** in 342.96 s.
+
+**Status.** DF-6 C6 PASS (browser-verified); DF-6 overall PARTIAL; Phase 29/30/31
+PARTIAL; Group 1 NOT CLOSED (78/8/4 of 90). No commit, push, deploy, reset, stash or
+revert.
+
+---
+
+## 2026-11-29 — DF-6 JARVIS discovery: browser verification
+
+**Scope.** Verification only: drive the real JARVIS panel through plan → approval →
+execution → typed discovery result. No production code, route, approval rule or UIA
+transport changed; the only fixture change is an `-OmitInclude` switch on the
+disposable probe.
+
+**Harness.** `tmp/campaign1/jarvis_browser_app.py` serves the real app on
+`127.0.0.1:8001` with `data_dir` redirected into `tmp/` and auth enabled so the page
+used the loopback session cookie. `tmp/campaign1/foreground.ps1` /
+`activate_window.ps1` prove which OS window is focused before each execution;
+`tmp/campaign1/verify_browser_scenario_d.py` runs the token checks over real HTTP.
+
+Date: 2026-11-29 (later pass, same working tree; nothing committed or pushed).
+
+Environment: the real app served on `127.0.0.1:8001` through
+`tmp/campaign1/jarvis_browser_app.py` (system Python 3.13, comtypes 1.4.8, `data_dir`
+redirected into `tmp/`, auth enabled so the page unlocked itself with the short-lived
+loopback session cookie). The browser was the Freebuff Local Chromium panel. No
+production module, route, approval rule or UIA transport was modified for this pass;
+the only fixture change is an `-OmitInclude` switch on the disposable
+`tmp/group1/uia_probe_app.ps1`.
+
+| Scenario | Request sent from the panel | What the browser showed |
+| --- | --- | --- |
+| A unique match | `Find the Include subfolders checkbox in the Export dialog.` | "Control Discovery — inspection only" card (Name / Control type / Dialog context / No input) → Approve And Run → `Discovery Result` with **Unique Match**, "Resolved 'Include subfolders' (CheckBox). Nothing was activated.", `1 matching control(s); 9 inspected`, chosen `chkInclude` / 50002, `binding_source: observed_foreground`, `bound_identity [3212740, 20796]`, `keyboard_events 0` |
+| B no match | the same sentence, against the probe variant with `chkInclude` absent | inspection card → **No Match**, "No control in the bound window matches the description.", `0 matching control(s); 8 inspected`, `candidates: []`, `chosen: null`, no first-match fallback |
+| C ambiguous | `find automation id btnDuplicate` (two controls share the id) | **Ambiguous**, "2 controls match equally well ('Duplicate A', 'Duplicate B'); a caller must choose one. Nothing was selected.", both candidates listed, `chosen: null` |
+| D approval/security | live HTTP against the same server, loopback session cookie | 11/11: replay 403, token bound to its command 403 (the other command never ran), still valid for its own command 200, missing token 403, unknown token 403, plan carries no window identity |
+
+In every scenario the executed result card said "Read-only: no keyboard, mouse or pattern
+action was performed", never "Action completed successfully", and both probes' own
+counters stayed `0 keys / 0 mouse / 0 clicks` with zero `keydown`/`mousedown`/`apply`
+rows — the transport ledger is empty.
+
+Screenshots: `A1_unique_plan_card_comtypes.png`, `A2_unique_match_result.png`,
+`B1_no_match_full.png`, `C1_ambiguous_result_top.png`, `E1_narrow_viewport.png`.
+Structured evidence: `browser_evidence.json`, `scenario_d_approval_security.json`,
+`probe_state_default.jsonl`, `probe_state_without_include.jsonl`, `MANIFEST.sha256`.
+
+Console: a fresh page load produced **zero** console messages; the only console noise in
+the session was `ERR_CONNECTION_REFUSED`/`ERR_CONNECTION_RESET` bursts while the server was
+being restarted mid-run plus one 401 from a pre-restart session cookie. Layout: no
+horizontal overflow at 1500x1150 or at 760x935 (narrow panel width 512, result width 420);
+the command input keeps its `JARVIS command input` aria-label at both sizes.
+
+**Findings (recorded, not changed — they are outside a verification pass):**
+
+1. The approval banner reads "Approved & Executed / All planned actions completed." even
+   when the only action failed (B and C), while the summary line above it correctly says
+   "Executed 0/1 action(s) successfully." The typed discovery outcome is correct; the two
+   sentences contradict each other.
+2. After the out-of-band HTTP execution in scenario D, the companion still showed
+   "WORKING / Running action 1/1: Locate btnDuplicate" because those SSE progress events
+   belonged to a run the page did not start.
+3. `.venv/Scripts/python.exe` has no `comtypes`, so a server started from the project venv
+   reports `outcome: unavailable` (honestly, with zero reads) instead of discovering. The
+   browser pass therefore ran on the system interpreter; no package was installed.
+
+Tests for this pass: targeted DF-6 + desktop + JARVIS + web platform
+**258 passed / 872 subtests** in the venv, with one environment-only failure
+(`test_the_table_matches_the_installed_typelib`, which needs `comtypes`; it passes 18/18
+under the system interpreter). Consolidated regression across nine suites (DF-6 dispatch
+ledger, JARVIS discovery, UIA control types, UIA discovery, UIA producer, desktop, JARVIS
+vision fixes, web API, web platform): **391 passed / 995 subtests, 0 failed** in 342.96 s.
+
+**Status.** DF-6 C6 PASS (browser-verified); DF-6 overall PARTIAL; Phase 29/30/31
+PARTIAL; Group 1 NOT CLOSED (78/8/4 of 90). No commit, push, deploy, reset, stash or
+revert.
+
+## 2026-11-29 — Explore reliability audit and remediation
+
+Traced the production `ExploreService` path and reproduced the reported
+Bangladesh–Pakistan query. The deterministic headline planner reduced the story
+to `bangladesh pakistan`, and `is_relevant()` accepted any page naming either
+country; all trade, cricket and East Pakistan candidates scored 3.0. Evidence
+ranking had no event-relation gate.
+
+Changed `explore/query.py` to preserve event words in search planning, reject
+entity-only pages for event/headline/question queries, and keep leading common
+nouns out of entity detection. Added sentence-level event filtering in
+`evidence.py`, numbered claim citations in `synthesizer.py`, an honest
+no-evidence fallback in `explainer.py`, source provenance fields and
+source classification in `models.py` / `source_helpers.py`, and confidence that
+requires actual page reads. The UI rail now shows source class/date where
+present.
+
+Added `tests/fixtures/explore_benchmark.json` (61 manually labelled cases) and
+`scripts/explore_benchmark.py` (offline deterministic runner with `--baseline`).
+Before/after: precision@3 0.681 → 0.831, irrelevant-result rate 0.260 → 0.000,
+misleading-answer cases 18 → 0, abstention 0/2 → 2/2; recall 0.881 → 0.831 and
+expected-answer terms 0.827 → 0.755 as the deliberate cost of rejecting padding.
+Exact live query returned six trade sources, no cricket/history, two trade
+videos, 3/6 pages read and 4.7–8.5 s runtime.
+
+Focused regression: 158 passed / 89 subtests; API reference sync 6 passed / 666
+subtests. No commit, push, deploy, reset, stash or revert; unrelated dirty files
+preserved. Full evidence and remaining
+PARTIAL limitations are in
+`docs/EXPLORE_RELIABILITY_AUDIT_AND_REMEDIATION_REPORT.md`.
+
+### 2026-11-30 - DF-6 truthfulness remediation (defects A and B)
+
+Two defects surfaced by the DF-6 browser verification are fixed at their cause,
+without touching the verified discovery transport, approval security or window
+binding.
+
+- Defect A: the banner said "Approved & Executed / All planned actions completed"
+  whenever the approval token had been consumed, while the summary counted real
+  results - a refused discovery read as a completed run. `render-panels.js` now
+  derives one `executionStatus` from `execution_results` and both the summary line
+  and the banner read it; discovery is worded as an inspection that activated
+  nothing, and failures/refusals get `.approval-banner.failed`.
+- Defect B: the activity channel is app-wide, so another client's frame set the
+  companion to WORKING and nothing could ever clear it. `onActivityEvent` now
+  requires a run slot this page owns; a run's slot closes when its response
+  arrives, and finished ids are remembered so a late frame cannot revive the run or
+  be adopted by another one. The JARVIS execute flow now sends its correlation id
+  and the activity adapter keys the local activity by it; an app-wide idle view
+  clears a working face.
+- Tests: `ExecutionStatusBannerDomTests`, `ActivityEventScopingDomTests`,
+  `CompanionFaceIdleDomTests` in `tests/test_web_platform.py` (all drive the real
+  static JS through the shared DOM shim). 133 passed / 777 subtests across the web
+  platform, companion, isometric and live browser token-reuse e2e files.
+- Evidence: `docs/evidence/df6_truthfulness_20261129/` (README, scenario JSON,
+  screenshots, test log). One item remains open and is recorded there: after a
+  refused discovery the companion face can settle on "Waiting for approval" while
+  the panel correctly shows the refusal.
+
+### 2026-12-01 - Group 1 closure pass: face state, token routing, type gate
+
+- **Companion kept "Waiting for approval" after a refused discovery.** A plan's
+  activity is non-terminal by design, and the supersede loop scanned `localRuns`, whose
+  entry is deleted when a run reports its result - so the plan could never be
+  superseded, and a `waiting` activity (unlike a terminal one) never fades, so it
+  outlived the newer result and won the view. `runStart` now supersedes a non-terminal
+  local activity of its own family by scanning the activities; `family` rides each local
+  activity. A gate still stands when nothing supersedes it.
+- **`/command/execute` dropped an approved desktop plan.** It dispatched by brain intent
+  before consulting the token and could answer `not_an_action` (200) for a command that
+  `/desktop/plan` had planned and tokened (`find automation id btnApply`): the inline
+  Approve And Run button posts that route, so a valid approval was silently discarded.
+  `_approval_family` validates a pending token without consuming it and `execute_command`
+  dispatches on the plan's own family first; an unusable token now reports its 403
+  reason instead of being re-routed. `/desktop/execute` was never affected.
+- **Strict mypy failed** on `explore/synthesizer.py` (`join_sentences_with`'s untyped
+  `transform`); annotated with `Callable[[Sentence], str]`. Both CI views clean.
+- Verification: 432 passed / 57 subtests (Phases 27-31, desktop, DF-6 ledger); 304
+  passed / 957 subtests (web platform, web API, API, application, LIM-2, route
+  contract, companion, isometric, live browser token reuse); D12 targeting 28 passed;
+  full suite in `docs/evidence/group1_closure_20261201/full_suite.txt`. Browser: face
+  `success` -> `idle` with zero open activities after a refused run.
+- One transient recorded, not "fixed": a focus-visible test failed once because
+  `styles.css` was being edited by another session during the run (mtime inside the run,
+  duplicate `.nova-float-close:focus-visible` rule); it passes alone, file-level and in
+  the rerun.
+
+### Same pass - two more software findings (2026-12-01)
+
+Running the full suite (rather than only the Group 1 files) surfaced two more defects,
+both fixed:
+
+* `tests/test_event_correlation.py` still called `releaseActivitySlot`, deleted when the
+  DF-6 remediation replaced it with `finishActivitySlot` + the finished-run set, so the
+  Node driver threw before asserting anything. The driver now uses the current API; the
+  assertions are unchanged and additionally cover "a finished run's own late frames are
+  dropped".
+* Three focus-ring contract failures: `:focus-visible` sat inside the
+  `.nova-float-close:hover` selector group without declaring an outline; a
+  `.companion-face:focus-visible` rule existed for a class no markup carries (and the
+  same dead class suppressed `outline`); and classless interactive elements (bare
+  inputs, a `<summary>`) had no ring in a keyboard walk. Fixed by splitting the hover
+  group, adding one element-level `input/select/textarea/summary:focus-visible` fallback
+  (class rules stay more specific), and removing the dead companion rule and its
+  `outline: none` with a comment to restore both with the markup.
+
+## Group 1 — final remediation and acceptance closure (uncommitted work tree, 2026-12-04)
+
+Ran the full remediation brief on the same working tree (`main @ f62b8e2`, nothing
+committed, pushed or deployed) and closed every software item that was still open.
+
+**Two test-environment failures, fixed at the cause.** `tests/test_telemetry.py` was
+timing out because `application.status()` ran `adb devices` on every call and
+`/system/telemetry` builds a status per poll; `AdbPhoneRunner` now caches the device
+list for `DEVICE_CACHE_SECONDS` (2 s) and `connect()` — the pairing button — always
+clears it and probes once, so pairing still sees a newly attached phone immediately.
+`tests/test_df6_uia_control_types.py` needed `comtypes`, which `.venv` did not have;
+`comtypes>=1.4; sys_platform == 'win32'` is now declared in the `dev` extra and
+installed. That install surfaced a defect no simulated suite could see: comtypes 1.5.0
+moved `GUID` from `comtypes.client` to the package root, so the live app answered every
+discovery with `outcome: unavailable`. `desktop/uia.py` accepts either location and
+`test_connect_accepts_either_guid_location` pins both layouts; after the fix the real
+transport is available and returns evidence-backed refusals again.
+
+**Three AUTOMATIC autonomy policies, implemented inside the existing subsystems**
+(no new package): schedule adaptation in `automation/engine.py` (+ `schedule_history`
+and the `automation.schedule_adapted` event), live agent pipelines as a `PipelineExecutor`
+seam in `operations/service.py` wired through `application._run_operation_pipeline`, and
+skill curation (`autonomy_review`/`restore_autonomy_action`) in `skills/service.py`.
+Each records its action, is reversible, is bounded by explicit thresholds, and cannot
+bypass an approval or a permission layer. 17 new tests; 155 passed across the owning
+suites.
+
+**One controlled full-suite run** over a frozen 734-path manifest, 14 file groups, one
+pytest process each: 6,922 passed, 0 failed, 0 skipped, 4,750 subtests, 14/14 groups
+exit 0 (3,458 s). Counts reconcile exactly with the 6,922-test collection (the JUnit
+XML's 11,672 testcases are 6,922 tests + 4,750 subtests). The machine went offline
+twice mid-run; `tmp/fullsuite2/run_rest.sh` resumed from the interrupted group, and the
+evidence records which groups re-ran. The other session's edits to `companion-avatar.js`
+and `styles.css` fell inside the run window, so the CSS/companion-sensitive files were
+re-tested on the final tree with static hashes captured before and after (268 passed,
+859 subtests, hashes identical).
+
+**Live verification** on `127.0.0.1:8003`: the plan gated (`waiting_for_approval`), the
+approved discovery executed with live progress, the result was a truthful refusal
+("nothing was activated"), the companion settled to `idle` with zero open activities,
+and a replayed approval token was refused 403. Ambiguous discovery and a successful
+match remain test-only for this pass (no live window exposed the control); screenshots
+were unavailable because the tab is not foreground, so the DOM readouts are the record.
+
+**Verdict: GROUP 1 — NOT CLOSED / OPERATOR ACTION REQUIRED**, 81 PASS / 5 PARTIAL /
+4 BLOCKED / 0 FAIL of 90. The nine open rows need a second display, a resolution/DPI
+change, a sleep cycle, an hour-scale soak, an authorized OS reboot, an isolated logon
+session or an authorized editor workflow.
+
+Evidence: `docs/evidence/group1_final_20261204/`; report §16 of
+`docs/GROUP_1_FINAL_CLOSURE_REPORT.md`.
+
+
+## Stationary NOVA premium holographic redesign (uncommitted work tree, 2026-12-05)
+
+Redesigned only the original stationary NOVA in the bottom-left sidebar and the same character's workspace portrait. The roaming Nova and NovaMarket were left untouched.
+
+- Replaced the simple oval outline with a layered SVG android bust: sculpted jaw and cheek shading, deep-cyan ring irises with glints, brows, nose, lips, ears, circlet/crest, faceplate seams, cheek circuits, a fine dot mesh, layered shoulder armour and a glowing chest core. The card now uses dark-glass gradients, a masked gradient rim, a slow sheen, refined typography and glass controls.
+- Kept all five controls and their behavior: Talk to Nova, Workspace, Motion, Speak and Avatar. API-key entry, Refresh, status text, the panel and the `data-cp` expression hooks are intact.
+- Added CSS-only ambient motion (breathing, scan, aura, filament sway, core glow, particles, sheen). Listening uses cyan, thinking/analyzing/planning violet with a faster scan, speaking cyan, success teal and error pink. Motion OFF pauses the ambient animations; `prefers-reduced-motion` computes every ambient animation name to `none`.
+- Updated stationary eye/mouth geometry and the Avatar-Lab import expectation in `tests/test_extra1_companion.py`.
+
+Verification: `node --check` and `compileall` pass; clicking Refresh completed and set `Ready | 21 modules` with no API key entered; `tests/test_extra1_companion.py` is 35 passed / 7 subtests; targeted web API and platform static suites pass; the real-Chromium five-control/motion/keyboard/reduced-motion/responsive audit reports `CONTROLS_PASS:true` at 1440, 1180, 390 and 320 px. `tests/test_extra1_avatar_lab.py` remains 23 passed / 1 failed because of the pre-existing stale roaming assertion `if (state.reducedMotion) state.prefs.autoExplore = false;`; the roaming bridge was not edited.
+
+Evidence: `docs/evidence/stationary-nova-premium-2026-12-05/`; report: `docs/STATIONARY_NOVA_FACE_RESTORATION_2026-12-05.md`.
+
+## Stationary NOVA energy-core replacement (uncommitted work tree, 2026-12-05)
+
+Superseded the stationary android face with the approved abstract energy-core direction. Only the bottom-left NOVA card and its same-character workspace portrait were edited; the roaming NOVA, Bible Strong avatar runtime/files, NovaMarket, Explore workspace and sidebar navigation were not touched.
+
+- Replaced both stationary SVGs with one namespaced template (`nc*` card, `np*` panel): a clipped cyan/blue/violet sphere, three tilted orbital planes, a front band, outer shell and beam paths, corona, plasma filaments, scanline, particles and a glowing projection platform. The card keeps its NOVA wordmark, status, `Autonomous operator · NovaControl` label, live detail and all five controls; the API-key field and Refresh remain in the sidebar footer. No canvas, WebGL, bitmap character or new dependency.
+- `companion.js` no longer paints eyes, mouth, blinks or expressions. It keeps the existing state machine and event wiring, and `companionPaint()` now only applies the imported avatar palette through `--core-primary`/`--core-secondary`. Idle/listening/thinking/speaking/executing/success/error drive CSS lighting; Motion OFF pauses every ambient layer (including the added shell and beams), and reduced motion computes every ambient animation to `none`.
+- Updated `tests/test_extra1_companion.py` for the core; 36 passed / 16 subtests. One stationary static expectation in `tests/test_extra1_avatar_lab.py` was updated; that suite remains 23 passed / 1 failed / 62 subtests because of the pre-existing stale roaming assertion `if (state.reducedMotion) state.prefs.autoExplore = false;` in the untouched roaming bridge.
+- Real-Chromium audit: `CONTROLS_PASS:true` at 1440, 1180, 390 and 320 px (Talk, Workspace, Motion click + Enter, Speak stub, Avatar picker, API-key field, Refresh); no horizontal overflow, no clipped core, all controls inside the card. `refresh-check.json` reports `REFRESH_PASS:true` with an empty key and Ready status.
+- Performance sample: 26 animated nodes / 132 DOM nodes / no canvas; whole-page TaskDuration was 2,078 ms with motion on and 433 ms paused over separate 5 s idle windows. This is not a core-only benchmark; the page's own polling and SSE activity also vary.
+- `compileall` and `node --check` pass; both SVGs parse and have no duplicate IDs; final served stamp `UI v6b108e7d`.
+
+Evidence: `docs/evidence/stationary-nova-energy-core-2026-12-05/`; report: `docs/STATIONARY_NOVA_ENERGY_CORE_2026-12-05.md`. The earlier face report is retained with a superseded banner.
+
+## Stationary NOVA obsidian sentinel (uncommitted work tree, 2026-12-05)
+
+Replaced the stationary energy core with an original non-human obsidian sentinel. Only the bottom-left NOVA card and the same character's workspace portrait were edited; the roaming NOVA, its avatar runtime/files, Bible Strong vendor runtime, NovaMarket, Explore workspace and navigation were not touched.
+
+- Both stationary SVGs are generated from `tmp/build_nova_sentinel.py` with separate `nc*`/`np*` namespaces: a faceted vertical shard body, split-wing shell planes, five floating crown shards, one narrow faceted optical aperture (no round eyeball), two gyroscopic rings, three energy veins, drift particles and a holographic plinth. The first pass read as a helmet; the aperture was narrowed, face-like crest/collar removed and rear shell/specular layers added.
+- The card keeps its NOVA wordmark, state badge, `Autonomous operator · NovaControl` label, live detail and all five controls; the API-key field and Refresh remain in the sidebar footer. No canvas, WebGL, bitmap character, animation library or new dependency was added.
+- `companion.js` gained the `sleeping` state/transitions, a state-aware core `aria-label` and Enter/Space activation on the core. Sleep is reachable through `window.NovaCompanion.setState("sleeping")`; no automatic idle timer was invented because the application has no natural sleeping event.
+- State lighting: idle `#7df9ff/#8b5cf6`, listening and speaking cyan, thinking violet, executing ice blue, success teal, error pink, sleeping dim slate. Motion OFF pauses 17 tested ambient layers; reduced motion computes 31 tested layers to `animation-name: none`.
+- Real-Chromium audit: `SENTINEL_AUDIT_PASS:true` at 1440, 1180, 390 and 320 px; five controls visible and inside the card, no horizontal overflow, core inside its stage, panel portrait inside its hero, gyro/optic transforms changing over 700 ms, all paused layers paused, all reduced-motion layers `none`.
+- `tests/test_extra1_companion.py` is 36 passed / 18 subtests. `tests/test_extra1_avatar_lab.py` is 23 passed / 1 failed / 62 subtests; the failure is the pre-existing stale roaming assertion `if (state.reducedMotion) state.prefs.autoExplore = false;`, and the roaming bridge was not edited. `node --check` and `compileall` pass; both SVGs parse with no duplicate IDs.
+
+Evidence: `docs/evidence/stationary-nova-sentinel-2026-12-05/`; report: `docs/STATIONARY_NOVA_OBSIDIAN_SENTINEL_2026-12-05.md`. Final audit stamp: `UI v153b7ffa`.
+
+## Stationary NOVA functional completion — sleep/wake, Speak and the Avatar Lab test (uncommitted work tree, 2026-12-06)
+
+Closed the functional gaps left by the obsidian-sentinel pass without touching the accepted appearance, the five controls, the roaming companion, NovaMarket, Explore or navigation.
+
+- `companion.js`: the stationary NOVA now sleeps and wakes from the real tab lifecycle (`visibilitychange`, reconciled by `pageshow` and window `focus`) instead of waiting for a manual `setState("sleeping")`. Sleep is refused while a local run is in flight, in any working state, while listening/speaking, or at an approval gate; duplicate hidden events are ignored; any real state event clears the sleep; waking restores the state she slept from, and a page opened in a background tab sleeps from its first visibility read. `sleeping` joined the transitions of `success`, `uncertainty`, `error` and `cancelled`. No timer was added.
+- `voice.js`: `speakLast()` now handles `utterance.onerror` and runs a 1.6 s start watchdog, so a browser that reports a voice and never begins playback reports `Speech did not start` with a notice instead of failing silently. Audible output was not confirmed and is not claimed.
+- `tests/test_extra1_avatar_lab.py`: the one failing assertion required a literal in the roaming bridge that was deliberately replaced by the `exploreAllowed()` reduced-motion gate; the test now asserts that gate and that the stored preference is not overwritten. The roaming bridge itself was not edited.
+- Tests: `test_extra1_companion.py` 38 passed / 18 subtests, `test_extra1_avatar_lab.py` 24 passed / 62 subtests, `node --check` on both modules, `compileall` clean. Live sweep at 1440/1180/390/320 px: five controls inside the card, no overflow, no duplicate SVG ids, no console errors. Served stamp at verification: `UI v05bbf9b6`.
+- Sleep/wake was verified on the served page by dispatching the real `visibilitychange` event (the automation browser keeps tabs permanently hidden and never delivers a genuine transition). Motion OFF stayed paused through sleep and wake.
+
+Report section: `docs/STATIONARY_NOVA_OBSIDIAN_SENTINEL_2026-12-05.md` §10.
+
+## Stationary NOVA real-device acceptance (uncommitted work tree, 2026-12-06)
+
+- Genuine tab-switch verification (second real tab opened/closed, no simulated events): sleeping on hide and waking on return work on the real browser; a held `error` restored exactly, a `success` correctly settled to idle once its 4.2 s dwell expired, and `executing`/`listening`/`speaking`/`waiting_for_approval` were never interrupted. Motion OFF stayed paused throughout. Item closed as PASS.
+- Speak: a real `/ask` answer was spoken by the real Web Speech engine (`start` 941 ms, nine boundary events to character 25, `end` 3,702 ms, `success → speaking → idle`). Because callbacks alone are not proof of output, the default Windows render endpoint's peak meter was sampled every 100 ms: 50/100 samples above threshold and peak 0.999924 while speaking, versus 0/100 and 0.000000 in a silent control window, on the active `Speakers` endpoint at 40 % volume, unmuted. The operator then confirmed hearing the audio, so the item is PASS and functional acceptance is closed.
+- Defect found and fixed: `voice.js` left a stale `Speech did not start` notice on screen while a later utterance spoke. Notices are now cleared when an utterance is issued and again on `onstart` (`clearVoiceNotice()`); re-verified live.
+- Probes used: `tmp/audio-default-device.ps1`, `tmp/audio-peak-sampler.ps1`, `tmp/audio-endpoint-probe.ps1`. Evidence: `docs/evidence/stationary-nova-sentinel-2026-12-05/device-acceptance-2026-12-06.md`.
+
+## Explore quality remediation — Phase 2 (uncommitted work tree, 2026-12-07)
+
+Addressed the quality defects reproduced by the 36-query acceptance campaign without
+changing the 5 s deadline, provider cooldowns, unrelated modules, NovaMarket or the
+original campaign evidence.
+
+- Wikipedia: `generator=search` + `prop=extracts|info` returns the lead and canonical URL
+  in one request; admission validates title and lead against subject anchors, rejects
+  related-links/slang/biography contamination and malformed `+` URLs, and uses a compact
+  question query (`rag fine-tuning`) while judging admission against the full question.
+- Query: possessive/generic-subject handling, acronym expansion, named-subject guard on
+  the clause clipper (`what caused the fall of the Roman Empire` no longer becomes `what
+  caused fall`), comparison-aware subject checks.
+- Evidence/synthesis: intent-aware scoring, biography/history and cause filters, acronym
+  homonym filter, 0.70 lead floor, mechanism-led how-answers, self-contained/heading
+  rejection, pronunciation/etymology and bot-check cleanup, schedule-date preferred leads.
+- New `coverage.py`: comparison sides, advantages/disadvantages, dimensions and
+  independent sub-questions; missing components make the answer partial. New
+  `temporal.py`: UTC windows for last 24 h/7 d/30 d/12 months, upcoming/next 3 months and
+  explicit years; publication-date filtering, schedule evidence, tentative/confirmed
+  distinction and diagnostics in `verification`.
+- Service: temporal filter before and after page reads with deduplicated notes; Wikipedia
+  subject defence/downweight for current events; fixed candidate pool truncation; bounded
+  fallback budget.
+- Tests: `tests/test_explore_quality_phase2.py` (47) plus page-reader bot-check regression.
+  Full Explore-focused run **252 passed / 154 subtests**, mypy clean (17 files). Live run:
+  max 2.674 s, all `deadline_met`; final batch quality was PARTIAL because free providers
+  throttled this IP (documented separately). Report and traces:
+  `docs/EXPLORE_QUALITY_REMEDIATION_PHASE2_2026-12-07.md`,
+  `tmp/explore_quality_remediation_phase2/`.
+
+## Explore provider recovery and live acceptance — Phase 3 (uncommitted work tree, 2026-12-08)
+
+Recovered provider capacity without bypassing any restriction, then ran one bounded
+cold eight-category campaign (12 s spacing, real providers/pages, 5 s deadline).
+DuckDuckGo returned six results across six domains in 0.9 s; Wikipedia answered;
+Google HTML returned zero; Bing returned navigation/chrome results that the service
+correctly rejected; Google News RSS returned aggregator links and later 429s.
+
+- Provider race: priority grace raised **0.6 → 1.6 s** (below the 1.8 s provider
+timeout). A fast RSS set had cancelled DuckDuckGo's six Python/Java pages, leaving
+zero sources; after the change the same question returned six domains and full
+coverage.
+- Temporal: schedule evidence now extracts the parenthetical event clause around
+the in-window date and rejects clauses that still contain past/out-of-window dates.
+The conference answer now cites Qatar (Jan/Feb 2027) and Cybertech (25 Jan 2027)
+only, not Lisbon/Vancouver/Rio.
+- Coverage: “learning difficulty” is covered by learning curve/ease/tricky
+phrasing, fixing the live Python/Java false negative.
+- Synthesis cleanup: contrast/dangling lead removal, SEO meta-description and
+“this report/edition” filtering, orphaned pronunciation punctuation and repeated
+terminal punctuation normalization.
+- Final campaign: **3 GOOD, 2 GOOD WITH LIMITATION, 2 PARTIAL, 1 HONEST
+ABSTENTION**; all eight `deadline_met`, max **4.936 s**. Checks: **258 passed /
+154 subtests**, mypy clean (17 files). Remaining defects: CRISPR did not recover
+the guide-RNA/Cas9 mechanism and carries two Google News redirects; recent-news
+answered from one undated July page instead of abstaining. Verdict: **PARTIAL**.
+- Report/traces: `docs/EXPLORE_PHASE3_PROVIDER_RECOVERY_AND_LIVE_ACCEPTANCE_2026-12-08.md`,
+  `tmp/explore_phase3_provider_recovery/`. No commit, push, deploy or 36-query run.
+
+## Explore Phase 4 — answer quality and evidence integrity (uncommitted work tree, 2026-12-08)
+
+Closed the Phase 3 live answer defects and re-ran the exact eight Phase 3
+questions. Each selected trace is cold in its own fresh process; provider-thin
+rows were rechecked on fresh ports rather than filled from cache.
+
+- Coverage/synthesis: CRISPR how-questions get a mechanism rubric (guide RNA
+targeting, Cas9 cutting, repair after the cut) and a component-first lead.
+Comparison leads promote a current dated sentence only when it names a compared
+subject; unrelated current-year sentences are dropped, historical targets get a
+period note. Hatnotes, licence boilerplate, publisher tails and page chrome are
+removed.
+- Temporal/service: undated sources are rejected after page reading (pre-read
+`allow_undated` only lets a page supply a date); unresolved `news.google.com`
+redirects are rejected; schedule extraction handles multiple events and labels
+confirmed vs tentative.
+- Final cold table: **3 GOOD, 3 GOOD WITH LIMITATION, 2 HONEST ABSTENTION, 0
+PARTIAL**; all `deadline_met`, selected max **4.508 s**. CRISPR has all three
+mechanism components and no redirect/licence citations; recent news abstains
+instead of using an undated page; India now leads with 2025 figures and labels
+the 2020 target; the conference answer labels its one in-window event tentative.
+- Checks: **75** focused tests; **280 passed / 154 subtests** in the established
+Explore-focused set; mypy clean (17 files); `git diff --check` clean. No full
+repository suite, provider recovery, paid API or LLM claimed. Residual limits:
+DuckDuckGo intermittent/SSL, Bing site chrome, Google empty, News redirects,
+India's current figures are total passenger vehicles rather than EV-only, and
+one future event. Shared-process diagnostic latency outliers are reported in the
+Phase 4 report rather than hidden.
+- Report/traces: `docs/EXPLORE_PHASE4_ANSWER_QUALITY_AND_EVIDENCE_INTEGRITY_2026-12-08.md`,
+  `tmp/explore_phase4_answer_quality/`. No commit, push, deploy or NovaMarket
+  change.
+
+## Explore Independent Holdout (uncommitted work tree, 2026-12-08)
+
+Ran 12 new questions cold (fresh uvicorn per query, ports 8051–8062, empty
+cache, real providers/page reads, 12 s spacing). The baseline exposed and the
+work tree repaired: whole-question search focus, historical-range precedence
+over "future projections", after-date scope and dated-sentence filtering,
+multi-part component extraction, "Compare X with Y" frames, premise grounding,
+chrome/period-note cleanup, and a 24,000-char page-text cap. Q12 no longer
+fabricates an NSF/UNESCO answer; it rejects unrelated candidates and abstains.
+Q10 now leads with the 2 August 2027 next-eclipse sentence. Added 18 regressions
+in `tests/test_explore_holdout_regressions.py`.
+
+- Selected cold table: 3.053–4.622 s, 12/12 `deadline_met`, 2 good with
+  limitation, 7 partial, 3 honest abstentions, 0 fabricated answers. Q05 still
+  misses independently verifiable Kourou launch dates; Q10's path/regions are
+  incomplete; Q03/Q10 coverage diagnostics are miscalibrated.
+- Shared-process pass: 11/12 deadline; **Q10 5.287 s false** (retrieval 2.217 s,
+  synthesis 1.426 s). Not hidden or replaced with the isolated result.
+- Checks: **242 passed / 98 subtests**, mypy clean (17 files). No commit, push,
+  deploy, migration or NovaMarket change.
+- Report/evidence: `docs/EXPLORE_INDEPENDENT_HOLDOUT_ACCEPTANCE_2026-12-08.md`,
+  `tmp/explore_independent_holdout_2026-12-08/`. Verdict: **PARTIAL**.
+
+## Explore holdout defect closure (uncommitted work tree, 2026-12-08)
+
+Closed the four named Explore holdout defects. Q05 reads Launch Library 2 as one ordinary source and separates confirmed from tentative rows. Q10 reads the NASA decade catalogue, path page, timeanddate regions, and glossary, with the Wikipedia API as fallback; `filter_sentences_after` now drops 2026/2028/2030/2035 contamination and undated path sentences from multi-event pages. Coverage splits imperative deliverable lists into independent components, so Q03 reports 0.2 isolated / 0.6 with page reads and Q10 reports a true 1.0. Shared-process latency: 36/36 under 5.0 s, median 3.857–3.926 s, max 4.593 s. Focused checks: 169 passed, 35 subtests passed; mypy clean on 20 Explore files; `git diff --check` clean. Final verdict: **PARTIAL** because free search surfaces returned zero sources for 11 of 12 isolated questions during the final run. Record: `docs/EXPLORE_HOLDOUT_DEFECT_CLOSURE_2026-12-08.md`.
+
+## Explore 40-question diverse holdout (uncommitted work tree, 2026-12-09)
+
+Ran 40 new questions across 10 categories, one fresh process per question and one
+shared process, with live providers and no replays. Fixed general defects found by
+the campaign: month-window schedule handling, current-status classification,
+explicit month-year filtering, abbreviation-safe sentence splitting, subject tails,
+comparison sides, Roman-numeral identifiers, unresolved-news-redirect filtering,
+Wikipedia fallback budget, contradiction token precomputation, a historical period
+filter, and an annual-quantity coverage guard. Added 16 regressions in
+`tests/test_explore_40q_regressions.py`.
+
+Scorecard: **10 PASS, 27 PARTIAL, 2 ABSTAIN, 1 FAIL**. q14 still answers with
+September 3.7% for a November 2025 question, so the campaign is **PARTIAL**.
+Isolated median 3.977 s, max 5.560 s (q03 miss). Shared median 3.675 s, max
+5.074 s (q39 miss); six shared requests had zero sources. Focused checks: **185
+passed, 35 subtests passed**; mypy clean on 20 Explore files; `git diff --check`
+clean. No commit, push, deploy, migration or NovaMarket change. Record:
+`docs/EXPLORE_40_QUESTION_DIVERSE_HOLDOUT_ACCEPTANCE_2026-12-09.md`.
+
+## Explore 40-question remediation (uncommitted work tree, 2026-12-12)
+
+Added a BLS CPI adapter (requested month, prior-month comparison or the official
+missing-data reason, food/energy/shelter changes), one-publisher period
+selection, an annual-rate conflict filter, and a named-report-edition filter
+that requires the title to identify the requested edition. Providers gained
+Bing News RSS, click-URL decoding, shorter cooldowns and a 2.8 s timeout/2.0 s
+grace; reference sources outrank news on non-current questions. q14 now leads
+with 2.7% for November 2025 and states October 2025 was not published; q23
+safely abstains because no page identifies the 2025 report. q03/q39 are under
+5 s in isolated, shared and three fresh-process trials each. q13/q15/q16 have
+sources in both modes. Isolated p50 3.933 s, p95 4.150 s, max 4.713 s, 0/40
+over 5 s; shared p50 3.966 s, p95 4.598 s, max 5.220 s, 1/40 over 5 s (q32).
+Independent grading of all 40 isolated answers: **2 PASS, 19 PARTIAL, 10 ABSTAIN,
+9 FAIL**; zero sources 10/40 isolated and 6/40 shared. Cold boot also showed a
+native Pydantic import crash/hang; retries succeeded. Checks: **122 passed, 2
+subtests**; mypy clean on 21 Explore files. Verdict: **PARTIAL**, not closed.
+No commit, push, deploy or NovaMarket change. Record:
+`docs/EXPLORE_40_QUESTION_REMEDIATION_2026-12-12.md`.
+
+## Explore Phase 2 final remediation (uncommitted work tree, 2026-12-15)
+
+Added OpenAlex scholarly retrieval, bounded provider HTTP work, per-provider
+timeouts, transient retries, diagnostics, query fixes for years/quoted
+entities, evidence ranking fixes, claim-level verification with passages and
+contradiction notes, and a shared Ollama miss cache that fixes the about 42 s
+default cold start. Evaluator rubric: 10 criteria; baseline and after runs
+compared in `tmp/explore_phase2_2026-12-15/evaluations/`. Cold starts 20/20
+healthy, 20/20 clean, 9.7–15.0 s. Shared p50 3.926 s, p95 4.202 s, max 4.375 s,
+0/40 over 5 s; isolated p50 4.053 s, max 4.299 s; fresh-process p50 3.995 s,
+max 4.512 s. 0 invalid citations, 0 irrelevant-citation PASSes, 0
+unsupported-claim PASSes. Answer quality: 2 PASS shared, 2 PASS isolated, 3 PASS
+fresh-process; q25 wrong Wikipedia evidence, q29/q39/q24/q19/q03 incomplete,
+provider abstentions q11/q23/q28. Focused checks: **372 passed, 39 subtests**;
+mypy clean on 10 files; compileall and diff-check exit 0. Verdict: **PARTIAL**,
+not closed. No commit, push, deploy or NovaMarket change. Record:
+`docs/EXPLORE_PHASE2_FINAL_REMEDIATION_2026-12-15.md`.
+
+## 2026-12-15 — Group 3 Package A
+
+Added deterministic synthesis (`business/synthesis.py`), product autonomy tick
+(`product/autonomy.py`, `ProductService`, `application.py`, `ProductAutonomySettings`).
+Added 37 tests in `tests/test_group3_package_a_autonomy.py` (all pass). Fixed concurrent
+double-count with per-product claims. Focused suite 145 passed; `test_web_api.py` 80 passed.
+Isolated integration script 18/18 checks. Verdicts: 35.22 PARTIAL, 36.22 PARTIAL, integration PARTIAL, overall PARTIAL.
+Open: Ollama test flake seen once (cause not proven); Package D subtest gap unresolved. No commit, push or deploy.
+
+## Group 3 Package A closure pass (2026-12-15)
+
+Verdict: PARTIAL, NOT CLOSED. Group 3 stays NOT PASS.
+
+- Added sensitive-role gate in `ProductService.run_task` (browser, desktop_automation need a named, unexpired approval). Added `POST /product/projects/{product_id}/tasks/{task_id}/sensitive-approval` (667 routes; `docs/API.md` regenerated).
+- Fixed stale `review_reason` after a task passes the gate.
+- Synthesis bridge in `BusinessOpportunityService.research()`; metadata only.
+- Isolated acceptance: `integration_acceptance.py` 20/20, exit 0. Focused 166 passed; web API 80 passed; Phase 35 58 passed; mypy, compileall, diff-check exit 0.
+- Ollama: original failure kept; not reproduced in 5 isolated runs. Unresolved flake.
+- Limits: no live discovery or external providers; no HTTP launcher route for product autonomy tick.
+- Package D subtest gap (4,767 vs 4,769) remains unreconciled.
+- Evidence: `tmp/group3_package_a_2026-12-15/`.
+
+## Group 3 Package A final closure pass (2026-12-15)
+
+Verdict: PARTIAL — NOT CLOSED. Group 3 stays NOT PASS.
+
+- Scheduler: product autonomy tick stays internal (started in `NovaControlApplication.start()`, no HTTP route). Proven through the real ticker thread in `ProductAutonomyApplicationTests` (env tick 0.5 s). Fixed: the tick now parks a READY sensitive task only when the gate refuses it, writes `sensitive_task_refused` (actor `autonomy`, `authorized: false`) and persists; approved event carries `authorized: true`; `status()` adds `autonomy`; `render-product.js` renders `task.review_reason`.
+- Synthesis: `ApplicationResearchIntegrationTests` (4 tests) prove the real Explore pipeline through the app with local providers and `OfflinePageReader` (draft, citations, metadata only, weak source refused, conflict flagged, no fabrication on provider failure).
+- Authorization: tests 30–45 (expired, malformed, other role/task/product, restart does not extend validity, stale reason cleared, interrupted recovery, bounded retry) plus the HTTP tests.
+- Checks: focused 6 files 177 passed, 667 subtests, exit 0; `test_web_api.py` 80 passed, 75 subtests, exit 0; isolated acceptance 27/27 checks, exit 0; mypy, compileall, `git diff --check`, API reference in sync; Ruff 0 on added lines, 164 pre-existing HEAD findings (the 3 in `test_phase36_product_api.py` unchanged).
+- Ollama: UNRESOLVED. Original failure kept (`focused.log`); 10 loop runs (160 passed each) and 5 isolated runs (7 passed each) passed. No root cause, no assertion/timeout change.
+- Package D: passed count reconciled (7,187); subtest gap 4,767 vs 4,769 stays OPEN. New evidence: the 2 added files have 0 `subTest` calls; no test file changed in the window; current count equals the Group 2 baseline.
+- Remaining blockers: Ollama root cause; external/live discovery providers untested; no revoke route; Package D subtest gap.
+- Evidence: `tmp/group3_package_a_2026-12-15/` (`focused_final.log`, `web_api_final.log`, `app_path_tests.log`, `integration_acceptance_run3.log`, `integration_acceptance.json`, `ruff_delta.log`). No commit, push, deploy or production change.

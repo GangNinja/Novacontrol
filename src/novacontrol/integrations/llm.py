@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
 import json
 import logging
 import os
 import re
 import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -536,7 +536,11 @@ def _default_transport(url: str, headers: dict[str, str], payload: dict[str, Any
 # ── Ollama auto-detection ────────────────────────────────
 
 _OLLAMA_DEFAULT_URL = "http://127.0.0.1:11434"
+# The cache holds either a success {"url", "models"} or a short-lived miss
+# {"_miss_at"}. Tests clear _ollama_cache to start cold, so a miss must live in
+# the same slot rather than a second module global they would not reset.
 _ollama_cache: dict[str, Any] | None = None
+_OLLAMA_MISS_TTL_SECONDS = 15.0
 
 
 def ollama_disabled(environ: Mapping[str, str] | None = None) -> bool:
@@ -576,20 +580,34 @@ def detect_ollama(
     costs one quick miss instead of freezing every SSE stream and API route.
     """
     global _ollama_cache  # noqa: PLW0603
-    if _ollama_cache is not None and not refresh:
-        return _ollama_cache
+    if _ollama_cache is not None:
+        miss_at = _ollama_cache.get("_miss_at")
+        if miss_at is not None:
+            # The model-picker uses refresh=True with a 0.5s timeout and must
+            # always ask the runtime; boot probes (and other 1.5-2s probes)
+            # share a miss so one dead Ollama port costs one socket timeout,
+            # not one timeout per call site.
+            picker_bypass = refresh and timeout <= 0.5
+            if not picker_bypass and isinstance(miss_at, (int, float)) and (
+                time.monotonic() - miss_at
+            ) < _OLLAMA_MISS_TTL_SECONDS:
+                return None
+        elif not refresh:
+            return _ollama_cache
     try:
         request = Request(f"{base_url.rstrip('/')}/api/tags", method="GET")
         with urlopen(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
         models = [m["name"] for m in data.get("models", []) if "name" in m]
         if not models:
+            _ollama_cache = {"_miss_at": time.monotonic()}
             return None
         result: dict[str, Any] = {"url": base_url, "models": models}
         _ollama_cache = result
         logger.info("Ollama detected at %s with %d models: %s", base_url, len(models), models)
         return result
     except (URLError, OSError, json.JSONDecodeError, KeyError, TypeError):
+        _ollama_cache = {"_miss_at": time.monotonic()}
         return None
 
 

@@ -285,12 +285,59 @@ class PhoneConnectTests(unittest.TestCase):
 
         def _fake_adb(args: tuple) -> dict:
             calls.append(args)
-            return {"exit_code": 0, "stdout": "", "stderr": ""}
+            return {"exit_code": 0, "stdout": "List of devices attached\n", "stderr": ""}
 
         runner._run_adb = _fake_adb
-        runner._devices = lambda: ()  # no authorized device yet
-        status = runner.connect()
+        status = runner.connect()  # no authorized device yet
         self.assertIn(("start-server",), calls)
         self.assertIn(("devices", "-l"), calls)
         self.assertFalse(status.available)
         self.assertEqual(status.state, PhoneBridgeState.NO_DEVICE)
+
+
+class PhoneDeviceCacheTests(unittest.TestCase):
+    """A bridge status is a POLLED read: it must not spawn `adb` per read.
+
+    `application.status()` backs `/system/telemetry` and the System panel, so an
+    absent or wedged ADB server cost a full `timeout_seconds` on every GET (the
+    telemetry failure this pass). The device list is cached for
+    `DEVICE_CACHE_SECONDS`; the pairing button is the one path that must always
+    probe for real.
+    """
+
+    @staticmethod
+    def _runner() -> tuple[object, list[tuple[str, ...]]]:
+        from novacontrol.phone.controller import AdbPhoneRunner
+
+        runner = AdbPhoneRunner.__new__(AdbPhoneRunner)
+        runner.adb_path = "adb"
+        runner.timeout_seconds = 5
+        runner._devices_cache = None  # noqa: SLF001 - class default, per-instance here
+        calls: list[tuple[str, ...]] = []
+
+        def _fake_adb(args: tuple[str, ...]) -> dict[str, object]:
+            calls.append(args)
+            return {"exit_code": 0, "stdout": "List of devices attached\n", "stderr": ""}
+
+        runner._run_adb = _fake_adb  # type: ignore[method-assign]
+        return runner, calls
+
+    def test_status_reuses_one_probe_inside_the_window(self) -> None:
+        runner, calls = self._runner()
+        for _ in range(3):
+            runner.status()
+        self.assertEqual(calls.count(("devices", "-l")), 1)
+
+    def test_an_expired_window_probes_again(self) -> None:
+        runner, calls = self._runner()
+        runner.DEVICE_CACHE_SECONDS = 0.0
+        runner.status()
+        runner.status()
+        self.assertEqual(calls.count(("devices", "-l")), 2)
+
+    def test_connect_always_probes_so_a_new_phone_is_seen(self) -> None:
+        runner, calls = self._runner()
+        runner.status()  # warms the cache
+        runner.connect()
+        self.assertEqual(calls.count(("devices", "-l")), 2)
+        self.assertIn(("start-server",), calls)

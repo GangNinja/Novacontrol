@@ -18,6 +18,9 @@ class StepKind(StrEnum):
     OBSERVE = "observe"
     RESEARCH = "research"
     BROWSER = "browser"
+    #: Locate one control through UI Automation and say what was found. Read-only:
+    #: locating a control is never the same as being allowed to act on it.
+    DISCOVER = "discover"
     DESKTOP = "desktop"
     PHONE = "phone"
     REASON = "reason"
@@ -32,6 +35,10 @@ class AgentPlanStep:
     description: str
     target: str = ""
     expected: str = ""  # what success looks like; feeds the Verifier
+    #: Typed, step-specific input (for a DISCOVER step: the control description
+    #: from the language layer). Never a window identity — the bound window is
+    #: taken from what the orchestrator observed, not from a plan.
+    parameters: dict[str, Any] = field(default_factory=dict)
     id: str = field(default_factory=lambda: uuid4().hex)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +48,7 @@ class AgentPlanStep:
             "description": self.description,
             "target": self.target,
             "expected": self.expected,
+            "parameters": dict(self.parameters),
         }
 
     @classmethod
@@ -50,6 +58,7 @@ class AgentPlanStep:
             description=str(payload.get("description", "")),
             target=str(payload.get("target", "")),
             expected=str(payload.get("expected", "")),
+            parameters=dict(payload.get("parameters") or {}),
             id=str(payload.get("id") or uuid4().hex),
         )
 
@@ -73,6 +82,19 @@ class AgentPlan:
             elif step.id == step_id:
                 found = True
         return tuple(remaining) if found else self.steps
+
+
+def _control_request(fragment: str) -> Any:
+    """The typed control description in this fragment, or ``None``.
+
+    The language layer owns the sentence -> fields translation
+    (``novacontrol.intelligence.control_target``); the planner only decides that
+    a fragment asks for an inspection rather than an action. Imported lazily so
+    importing the planner never drags the whole language stack (or a cycle) in.
+    """
+    from novacontrol.intelligence.control_target import parse_control_request
+
+    return parse_control_request(fragment)
 
 
 _BROWSER_WORDS = r"(chrome|edge|firefox|brave|browser|website|url|github|youtube|gmail|http)"
@@ -181,6 +203,18 @@ class AdaptivePlanner:
                     expected="A UI state reflecting the new page content",
                 ),
             ]
+        # "Find the Include subfolders checkbox in the Export dialog" is an
+        # INSPECTION request: one DISCOVER step carrying the typed target, and
+        # no action step, because locating a control is not approving one.
+        control = _control_request(fragment)
+        if control is not None:
+            return [AgentPlanStep(
+                kind=StepKind.DISCOVER,
+                description=fragment,
+                target=control.name or control.automation_id or control.control_type,
+                expected="One uniquely identified control, or an explicit refusal",
+                parameters=control.to_parameters(),
+            )]
         if re.search(r"\bsearch\b", lowered):
             # "search for cats" means a WEB search: navigate the browser to a
             # results URL for the query, then observe the results page.

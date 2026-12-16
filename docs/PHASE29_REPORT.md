@@ -724,3 +724,57 @@ Evidence `tmp/group1/midaction_crash_evidence_20261127T010222.json` (sha256
   arbitrary applications. Reports: [DF6_LIVE_UIA_VERIFICATION_REPORT.md](DF6_LIVE_UIA_VERIFICATION_REPORT.md),
   [DF6_TEST_SUITE_RECOVERY_REPORT.md](DF6_TEST_SUITE_RECOVERY_REPORT.md),
   [DF6_SESSION_TRANSPORT_READINESS.md](DF6_SESSION_TRANSPORT_READINESS.md).
+
+## 19. Post-UIA audit and the session-transport decision (2026-11-28)
+
+* **The UIA profile is live-verified on the committed tree.** `dc01bca` is on
+  `origin/main`; the archived run reports 23/23 PASS with zero key and zero mouse
+  messages in the probe's own JSONL, and the four live-only defects it exposed (plus
+  the re-acquisition root) are fixed at the cause with seven regression tests. This
+  pass's revalidation: 230 passed / 50 subtests, ruff clean, both mypy views clean over
+  555 files.
+* **The dedicated-session profile stays BLOCKED.** Measured on this host: edition
+  `CoreSingleLanguage` (Windows 11 Home), session `1`, no `WindowsSandbox.exe`, no
+  `vmconnect.exe`, Hyper-V role not installed. Microsoft does not support Windows
+  Sandbox or Hyper-V on Home, so both VM-based candidates are unavailable here; the one
+  supported mechanism that would work (a second interactive logon session via
+  `LogonUser` + `CreateProcessAsUser`, or RDP) needs an operator-installed credential
+  and elevation. Recorded as outcome **B - supported implementation requires external
+  setup**, with the exact prerequisites and verification plan in
+  `DF6_SESSION_TRANSPORT_READINESS.md` §10. No hidden desktop, `PostMessage` substitute
+  or synthetic-input path was added.
+* **Row 20 remains PARTIAL.** Its UIA half is now evidenced; its arbitrary-application
+  half needs the session milestone, and DF-1 to DF-5 / DF-7 remain operator-gated.
+  Group 1 stays NOT CLOSED.
+
+## Row 20 follow-up: the UIA profile is now requestable (DF-6, 2026-11-28)
+
+The previous entry recorded row 20 as PARTIAL with its UIA half evidenced. That
+evidence covered the transport, not its reachability: a caller could only reach
+the UIA profile by invoking `LocalDesktopRunner._type_text` with
+`profile=ContainmentProfile.UIA` from a test. No action type carried an
+element-scoped operation, so no plan, skill step, agent action or API request
+could select it, and `UiaOperation.SELECT`/`TOGGLE` were implemented but
+uncalled.
+
+This pass adds the four `UIA_*` action types, `_uia_action` and
+`UiaContainmentError` (see `DF6_CONTAINMENT_IMPLEMENTATION_REPORT.md`
+"Action-layer door for the UIA profile"), with five tests in
+`tests/test_df6_dispatch_ledger.py` pinning the operations, the zero-keyboard
+payload and every refusal path (no fallback, empty transport ledger).
+
+Row 20 remains **PARTIAL**. Its arbitrary-application half still needs the
+isolated session, which needs an operator credential plus elevation (outcome B,
+readiness report §10/§11), and DF-1 to DF-5 / DF-7 remain operator- or
+hardware-gated. Element discovery (naming a control from a name or from the
+screen) is the next software step and is not implemented. Group 1 stays NOT
+CLOSED; nothing was committed or pushed.
+
+## Criterion 27 (long-running stability), partial support: UIA call bound (2026-11-28)
+
+Row 27 stays **BLOCKED** on an hour-scale soak, but one concrete long-run defect is
+closed. A hung UI Automation provider could block a request forever: `uia.py` had one concurrency construct (`asyncio.to_thread`) and **no timeout**, so an unresponsive target application parked the worker thread and the awaiting caller, leaking a thread per retry. Now `UIA_CALL_TIMEOUT_SECONDS = 10.0`, injectable via `UiaAdapter(timeout_seconds=...)`, with a new `UiaRefusal.TIMED_OUT`. The refusal says plainly that the worker thread is **abandoned, not killed** (a blocking COM call cannot be cancelled), and nothing is retried through the keyboard. Pinned by `test_a_hung_provider_refuses_instead_of_hanging_the_request`.
+
+This does not substitute for the soak: a bounded call is not evidence of sustained
+resource behaviour over hours. Row 27's blocker is unchanged and is an unattended
+window, recorded in `GROUP1_REMAINING_BLOCKERS_AND_OPERATOR_ACTIONS.md` §5.

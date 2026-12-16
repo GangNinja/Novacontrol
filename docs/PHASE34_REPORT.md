@@ -576,3 +576,90 @@ No mandatory requirement is marked PARTIAL, BLOCKED or FAIL.
 The implementation keeps authority in the existing permission, audit and
 approval architecture. It observes, diagnoses, tracks, recovers, maintains and
 rolls back within explicit bounds; it does not rewrite or re-permission itself.
+
+## Appendix — Independent Group 2 audit (2026-12-08)
+
+This appendix is additive; the historical acceptance text above is unchanged.
+
+**Independent Phase 34 verdict: PARTIAL.** Live health reported 34 components
+(27 ok / 4 degraded / 2 unknown / 1 skipped) in 54.2–69.7 ms internal,
+4 open incidents, configuration active 7/7, durable incidents across restart,
+concurrent health 3 × 200, pause/resume persistence, approved maintenance (2
+files / 12 bytes), configuration snapshot and boolean restore, and an
+unauthenticated 401 boundary. The UI rendered the real 34-component card and
+actions through DOM events.
+
+Three defects were found in this phase:
+
+- **D1 (High):** non-boolean approval/keep flags (`"false"`, `"true"`, 0, 1,
+  `null`) were accepted as truthy and executed a configuration restore or memory
+  resolution. Four routes now require a real boolean; non-booleans are 422 with
+  no side effect. Live post-fix retest confirmed versions unchanged.
+- **D3 (Medium):** the routing preview was erased by the catalogue refresh;
+  refresh now precedes rendering.
+- **D4 (Medium):** `recommend` marked incidents `recovery_pending` even with zero
+  actions. The transition now requires a non-empty action list; live RLVR
+  recommendation returned 0 actions and stayed `diagnosed`.
+
+Live execution of a real recovery action, failed-recovery escalation, a learning
+cycle and the advisory agent were not reproduced in this session; historical
+A–H and unit tests cover them. Those rows are **PARTIAL**. No screenshot was
+obtainable (`UnknownVizError`); UI evidence is DOM-level only.
+
+Verification: Phase 34 **47 passed**; affected suites **201 passed / 712
+subtests**. Full audit:
+[GROUP2_ACCEPTANCE_AUDIT_2026-12-08.md](GROUP2_ACCEPTANCE_AUDIT_2026-12-08.md);
+defects:
+[GROUP2_DEFECT_REGISTER_2026-12-08.md](GROUP2_DEFECT_REGISTER_2026-12-08.md).
+No commit or push was made.
+
+## Addendum — Group 2 residual closure (2026-12-08)
+
+No Phase 34 behavior or status changed. A real server restart retained five
+persisted incidents with stable IDs. Immediately after boot
+`GET /self-management` reported `health: null`/`health_checks: 0` because no
+check had run; a forced `POST /self-management/health` then returned **200**,
+overall **degraded**, Hardware manager “the resource governor reports a tight
+machine reading”, and Decision engine “route selection is answering (local)”,
+consistent with the Phase 33 route. The Phase 34 suite re-ran inside the
+304-test Group 2 command; mypy is clean.
+
+Phase 34 remains **14 PASS / 5 PARTIAL / 0 BLOCKED / 0 NOT TESTED / 0 FAIL**.
+Live recovery execution (34.5), failed-recovery escalation (34.6), a live
+learning cycle (34.12), the advisory agent (34.13) and the original A–H set
+(34.17) were not induced. Group 2 remains **PARTIAL**; no commit, push or deploy.
+
+## Addendum — Complete remediation (2026-12-08)
+
+Phase 34 is **19/19 PASS**. The prior residual addendum is preserved above.
+
+The remaining PARTIAL rows were reclassified on real-application tests, not on
+adjacent code changes:
+
+- **34.5 recovery:** `test_authorized_automatic_mode_recovers_a_safe_action_for_real`
+  and `test_success_resolves_after_live_verification_and_audits`.
+- **34.6 failure/escalation:** `test_failed_verification_does_not_claim_success`,
+  `test_retry_ceiling_escalates_instead_of_looping`,
+  `test_timeout_is_bounded_and_recorded`,
+  `test_cooldown_refuses_an_immediate_retry`.
+- **34.12 Phase 27 learning:** `test_real_scheduler_recovery_and_phase27_learning`.
+- **34.13 advisory agent:** `test_real_advisory_agent_uses_the_public_task_interface`
+  and `test_memory_reload_and_agent_advice_are_real_and_non_authoritative`.
+- **34.17 A–H:** re-exercised by equivalent application tests — A provider
+  outage/reconnect, B scheduler recovery, C tight-resource diagnosis, D corrupt
+  configuration restore, E interrupted-workflow restart/resume, F maintenance
+  preview/approval, G approval/refusal audit, H component diagnosis.
+
+No Phase 34 code changed in this pass. Verification: Phase 34 suite inside the
+**180 passed** Group 2 set and **519 passed + 108 subtests** cross-phase set;
+`mypy src` clean (560 files, default and win32); API reference in sync. Group 2
+verdict: **SOFTWARE REMEDIATION COMPLETE — ENVIRONMENTAL ACCEPTANCE PENDING**
+(33.C blocked). No commit, push or deploy.
+
+### Full repository regression addendum — 2026-12-09
+
+The complete suite ran in eight batches: **7,123 passed, 4 skipped, 0 failed**
+of 7,127. Phase 34’s 19 PASS rows are unchanged; no new product defect was
+found. T-01 is a test-only NovaForge autonomy wait correction. 33.C remains
+BLOCKED.
+[GROUP2_FINAL_FULL_REPOSITORY_REGRESSION_2026-12-09.md](GROUP2_FINAL_FULL_REPOSITORY_REGRESSION_2026-12-09.md).

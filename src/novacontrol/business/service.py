@@ -51,6 +51,7 @@ from novacontrol.business.models import (
     utcnow,
 )
 from novacontrol.business.scoring import DEFAULT_WEIGHTS, score_opportunity
+from novacontrol.business.synthesis import synthesise_source_draft
 
 NAMESPACE = "business_opportunities"
 SCHEMA_VERSION = 1
@@ -907,6 +908,22 @@ class BusinessOpportunityService:
                 added.append(evidence)
             if not added and not warnings:
                 warnings.append("Research returned no usable sourced results.")
+            # Deterministic synthesis reads only the sources that passed the checks
+            # above. Its draft is reported and stored; it never creates evidence or a verdict.
+            synthesis = synthesise_source_draft(
+                [
+                    {
+                        "url": row.source.url,
+                        "title": row.source.title,
+                        "excerpt": row.source.excerpt,
+                        "retrieved_at": row.source.retrieved_at.isoformat(),
+                    }
+                    for row in added
+                    if row.source is not None
+                ],
+                now=self._clock(),
+                expected_sources=min(len(items), self.max_research_sources),
+            )
             current = replace(
                 current,
                 evidence=(*current.evidence, *added),
@@ -933,6 +950,11 @@ class BusinessOpportunityService:
                     "last_research_error": "",
                     "last_research_added": len(added),
                     "last_research_warnings": warnings,
+                    "last_research_synthesis": {
+                        "status": synthesis["status"],
+                        "claims": len(synthesis["claims"]),
+                        "uncertainty": synthesis["uncertainty"],
+                    },
                 },
             )
             if current.stage is OpportunityStage.RESEARCHING:
@@ -970,6 +992,7 @@ class BusinessOpportunityService:
                 "query": query,
                 "sources_added": len(added),
                 "warnings": warnings,
+                "synthesis": synthesis,
                 "note": (
                     "Research references are unclassified secondary evidence until an operator "
                     "records a specific market, customer or competitor claim."

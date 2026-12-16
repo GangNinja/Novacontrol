@@ -26,6 +26,8 @@ profiles, which must show zero keyboard events because they generate none.
 
 from __future__ import annotations
 
+import asyncio
+import time
 import unittest
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -47,7 +49,12 @@ from novacontrol.desktop.containment import (
     IntegrityVerdict,
     compare_integrity,
 )
-from novacontrol.desktop.controller import LocalDesktopRunner, PasteContainmentError
+from novacontrol.desktop.controller import (
+    LocalDesktopRunner,
+    PasteContainmentError,
+    UiaContainmentError,
+)
+from novacontrol.desktop.models import DesktopAction, DesktopActionType
 from novacontrol.desktop.uia import (
     UiaAdapter,
     UiaElement,
@@ -718,10 +725,14 @@ class SimulatedUiaBackend:
         elements: tuple[UiaElement, ...] = (),
         available: bool = True,
         stale_after_first: bool = False,
+        delay_seconds: float = 0.0,
     ) -> None:
         self.elements = list(elements)
         self.available = available
         self.stale_after_first = stale_after_first
+        # A provider that never answers is a real failure mode (a hung target
+        # application); the delay lets a test reproduce it deterministically.
+        self.delay_seconds = delay_seconds
         self.resolves = 0
         self.values: dict[tuple[int, ...], str] = {}
         self.ledger = DispatchLedger()
@@ -733,6 +744,8 @@ class SimulatedUiaBackend:
     def resolve(self, target: UiaTarget) -> tuple[UiaElement, ...]:
         self.resolves += 1
         self.calls.append("resolve")
+        if self.delay_seconds:
+            time.sleep(self.delay_seconds)
         if self.stale_after_first and self.resolves > 1:
             return ()
         return tuple(
@@ -907,6 +920,45 @@ class IsolatedSessionTests(unittest.IsolatedAsyncioTestCase):
         # The report never claims the user's session is an isolated surface.
         self.assertTrue(report["interactive_session_is_not_isolation"])
 
+    def test_missing_credentials_are_a_separate_typed_blocker(self) -> None:
+        report = IsolatedSessionAdapter(transport=None, platform_name="Windows").feasibility()
+        self.assertFalse(report["supported"])
+        codes = [item["code"] for item in report["blockers"]]
+        # The transport stays the first blocker (the channel that is absent);
+        # the credential it would need is reported as its own reason.
+        self.assertEqual(codes, ["no_session_transport", "no_session_credentials"])
+        credentials = report["blockers"][1]
+        self.assertIn("logon credential", credentials["detail"])
+        self.assertIn("operator-supplied", credentials["dependency"])
+        self.assertNotEqual(
+            credentials["detail"], report["blockers"][0]["detail"],
+            "the credential blocker must not restate the transport blocker",
+        )
+
+    def test_a_declared_credential_removes_only_the_credential_blocker(self) -> None:
+        adapter = IsolatedSessionAdapter(
+            transport=None, platform_name="Windows", credentials_available=True
+        )
+        codes = [item["code"] for item in adapter.feasibility()["blockers"]]
+        self.assertEqual(codes, ["no_session_transport"])
+        # Credentials do not unblock the profile: the channel is still missing.
+        self.assertFalse(adapter.feasibility()["supported"])
+        self.assertIs(adapter.state, SessionState.BLOCKED)
+
+    async def test_credentials_alone_keep_the_profile_blocked(self) -> None:
+        adapter = IsolatedSessionAdapter(
+            transport=None, platform_name="Windows", credentials_available=True
+        )
+        with self.assertRaises(SessionUnavailable) as raised:
+            await adapter.start()
+        self.assertEqual(raised.exception.blocker.code, "no_session_transport")
+        self.assertIs(adapter.state, SessionState.BLOCKED)
+
+    def test_credentials_are_not_reported_as_the_blocker_off_windows(self) -> None:
+        report = IsolatedSessionAdapter(transport=None, platform_name="Linux").feasibility()
+        codes = [item["code"] for item in report["blockers"]]
+        self.assertEqual(codes, ["unsupported_platform", "no_session_transport"])
+
     async def test_start_without_a_transport_raises_the_blocker(self) -> None:
         adapter = IsolatedSessionAdapter(transport=None, platform_name="Windows")
         with self.assertRaises(SessionUnavailable) as raised:
@@ -971,6 +1023,128 @@ class IsolatedSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("CreateDesktop" in name for name in unsuitable))
         self.assertTrue(any("Hidden desktop" in name for name in unsuitable))
         self.assertTrue(any("PostMessage" in name for name in unsuitable))
+
+
+class UiaActionTests(unittest.IsolatedAsyncioTestCase):
+    """The action-layer door into the live-verified UIA profile (DF-6).
+
+    Before this, ``containment: "uia"`` could only be requested by calling the
+    runner's private method: no action type carried an element-scoped
+    operation, so a plan, skill step or agent could not reach the profile at
+    all. These tests pin the four operations, the zero-keyboard guarantee and
+    the refusal path (including that a refusal never degrades to a paste).
+    """
+
+    def _action(self, action_type: DesktopActionType, **parameters: Any) -> DesktopAction:
+        base: dict[str, Any] = {
+            "window_handle": BOUND.handle,
+            "window_pid": BOUND.pid,
+            "automation_id": "msg",
+        }
+        base.update(parameters)
+        return DesktopAction(
+            type=action_type,
+            target="Message",
+            description="Element-scoped UIA action",
+            parameters=base,
+        )
+
+    async def test_invoke_select_and_toggle_reach_the_element_with_zero_keyboard(self) -> None:
+        for action_type, operation, ledger_event in (
+            (DesktopActionType.UIA_INVOKE, "invoke", "uia.Invoke"),
+            (DesktopActionType.UIA_SELECT, "select", "uia.Select"),
+            (DesktopActionType.UIA_TOGGLE, "toggle", "uia.Toggle"),
+        ):
+            with self.subTest(action=action_type.value):
+                backend = SimulatedUiaBackend(
+                    elements=(
+                        _element(
+                            patterns=(
+                                "ValuePattern",
+                                "InvokePattern",
+                                "SelectionItemPattern",
+                                "TogglePattern",
+                            )
+                        ),
+                    )
+                )
+                runner = LocalDesktopRunner(windows_type_paste=True, uia_backend=backend)
+                output = await runner.run(self._action(action_type))
+                self.assertEqual(output["containment"], ContainmentProfile.UIA.value)
+                self.assertTrue(output["guaranteed"])
+                self.assertEqual(output["keyboard_events"], 0)
+                self.assertEqual(output["uia"]["operation"], operation)
+                self.assertEqual(output["destination_identity"], [BOUND.handle, BOUND.pid])
+                self.assertEqual(
+                    [item.event for item in backend.ledger.events], [ledger_event]
+                )
+                # Element-scoped means no paste: the clipboard path never ran.
+                self.assertNotIn("clipboard", output)
+
+    async def test_set_value_writes_through_the_pattern_and_reads_it_back(self) -> None:
+        backend = SimulatedUiaBackend(elements=(_element(),))
+        runner = LocalDesktopRunner(windows_type_paste=True, uia_backend=backend)
+        output = await runner.run(
+            self._action(DesktopActionType.UIA_SET_VALUE, text=TEXT)
+        )
+        self.assertEqual(output["uia"]["operation"], "set_value")
+        self.assertEqual(output["uia"]["value"], TEXT)
+        self.assertEqual(backend.values[(1, 2)], TEXT)
+        self.assertEqual(output["keyboard_events"], 0)
+
+    async def test_an_unsupported_control_refuses_instead_of_typing(self) -> None:
+        for action_type in (
+            DesktopActionType.UIA_SET_VALUE,
+            DesktopActionType.UIA_INVOKE,
+            DesktopActionType.UIA_SELECT,
+            DesktopActionType.UIA_TOGGLE,
+        ):
+            with self.subTest(action=action_type.value):
+                backend = SimulatedUiaBackend(elements=(_element(patterns=()),))
+                runner = LocalDesktopRunner(windows_type_paste=True, uia_backend=backend)
+                with self.assertRaises(UiaContainmentError) as raised:
+                    await runner.run(self._action(action_type, text=TEXT))
+                record = raised.exception.dispatch_record
+                self.assertEqual(record["containment"], ContainmentProfile.UIA.value)
+                self.assertEqual(record["keyboard_events"], 0)
+                self.assertEqual(
+                    record["uia"]["refusal"], UiaRefusal.UNSUPPORTED_CAPABILITY.value
+                )
+                # Nothing went out in any channel — the refusal is the outcome.
+                self.assertEqual(backend.ledger.events, [])
+
+    async def test_no_window_identity_refuses_before_touching_the_element(self) -> None:
+        backend = SimulatedUiaBackend(elements=(_element(),))
+        runner = LocalDesktopRunner(windows_type_paste=True, uia_backend=backend)
+        with self.assertRaises(UiaContainmentError) as raised:
+            await runner.run(
+                self._action(DesktopActionType.UIA_INVOKE, window_handle=0, window_pid=0)
+            )
+        self.assertIn("names no automation element", str(raised.exception))
+        self.assertEqual(backend.calls, [])
+
+    async def test_an_unavailable_backend_refuses_without_a_keyboard_fallback(self) -> None:
+        backend = SimulatedUiaBackend(elements=(_element(),), available=False)
+        runner = LocalDesktopRunner(windows_type_paste=True, uia_backend=backend)
+        with self.assertRaises(UiaContainmentError):
+            await runner.run(self._action(DesktopActionType.UIA_TOGGLE))
+        self.assertEqual(backend.ledger.events, [])
+
+    async def test_a_hung_provider_refuses_instead_of_hanging_the_request(self) -> None:
+        backend = SimulatedUiaBackend(elements=(_element(),), delay_seconds=0.5)
+        adapter = UiaAdapter(backend, timeout_seconds=0.05)
+        started = time.monotonic()
+        target = UiaTarget(
+            window_handle=BOUND.handle, window_pid=BOUND.pid, automation_id="msg"
+        )
+        result = await asyncio.wait_for(adapter.invoke(target), timeout=5)
+        elapsed = time.monotonic() - started
+        self.assertFalse(result.ok)
+        self.assertIs(result.refusal, UiaRefusal.TIMED_OUT)
+        self.assertEqual(result.keyboard_events, 0)
+        # Bounded by the adapter, not by the test's own outer timeout.
+        self.assertLess(elapsed, 1.0)
+        self.assertEqual(backend.ledger.events, [])
 
 
 if __name__ == "__main__":

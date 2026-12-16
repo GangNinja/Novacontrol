@@ -61,6 +61,12 @@ class NovaBrain:
         # endpoint; a bare declaration or an Echo fallback must not make chat
         # depend on a router that has nothing to call.
         self._model_router: Any | None = None
+        # Phase 32 → 33: a read-only callable supplied by the application. The
+        # brain never imports or mutates the memory service; a missing provider
+        # or a memory failure simply means no preference context.
+        self._routing_preference_provider: (
+            Callable[[str], Mapping[str, Any] | None] | None
+        ) = None
         self.scratch = ScratchReasoningEngine()
         self._conversation = conversation or ConversationManager(
             system_prompt=(
@@ -95,6 +101,25 @@ class NovaBrain:
     def set_model_router(self, router: Any | None) -> None:
         """Attach (or clear) the adaptive selector used by chat."""
         self._model_router = router
+
+    def set_routing_preference_provider(
+        self,
+        provider: Callable[[str], Mapping[str, Any] | None] | None,
+    ) -> None:
+        """Install the read-only Phase 32 preference provider for routing."""
+        self._routing_preference_provider = provider
+
+    def _routing_memory(self, text: str) -> Mapping[str, Any] | None:
+        """Read a bounded preference context; never let memory break chat."""
+        provider = self._routing_preference_provider
+        if provider is None:
+            return None
+        try:
+            context = provider(text)
+        except Exception as exc:
+            logger.warning("Routing preference context failed: %s", exc)
+            return None
+        return context if isinstance(context, Mapping) else None
 
     @property
     def effective_mode(self) -> str:
@@ -279,12 +304,15 @@ class NovaBrain:
         if self._model_router is not None and self.mode in {"auto", "llm"}:
             try:
                 messages = self._build_chat_messages(request)
+                memory_context = self._routing_memory(request.text)
                 outcome = await self._model_router.complete(
                     messages,
                     text=request.text,
                     # Privacy is enforced at the router too: a cloud preference
                     # or a stale provider record must not outlive LOCAL_ONLY.
                     local_only=not self.cloud_allowed,
+                    memory_preferences=(memory_context or {}).get("preferences"),
+                    memory_context=memory_context,
                 )
                 if outcome.answered and outcome.text.strip():
                     answer = outcome.text
@@ -296,6 +324,8 @@ class NovaBrain:
                         "rationale": list(outcome.decision.rationale),
                         "attempts": [attempt.to_dict() for attempt in outcome.attempts],
                     }
+                    if memory_context:
+                        routing["memory_context"] = dict(memory_context)
             except Exception as exc:  # routing is optional machinery
                 logger.warning("Adaptive model routing failed: %s", exc)
         if not answer:

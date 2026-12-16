@@ -1184,7 +1184,7 @@ class ModelManager:
             )
         self.begin_activity(name)
         try:
-            return self.load(name, force=force)
+            outcome = self.load(name, force=force)
         except Exception:  # pragma: no cover - load is already defensive
             self.end_activity(name)
             return ModelLoadOutcome(
@@ -1192,6 +1192,13 @@ class ModelManager:
                 loaded=False,
                 reason="the runtime could not be asked to load it",
             )
+        if not outcome.loaded:
+            # A refused or failed load never reached the caller's try/finally,
+            # so keeping the activity open would leave a phantom resident that
+            # no unload or keep-alive pass may release. The caller only owns the
+            # activity when there is a model to release.
+            self.end_activity(name)
+        return outcome
 
     def unload(self, model: str = "") -> tuple[str, ...]:
         """Release one model, or every resident one. Returns what was released."""
